@@ -36,6 +36,12 @@ The user should be asked to confirm:
 - Chapter approval before export or comic adaptation.
 - Character appearance and visual style before batch prompt generation.
 
+## Project Profile
+
+`studio_project_profile.json` is the user-editable production profile for the whole work. It stores platform, genre, reader promise, target length, pilot batch size, update cadence, taboos, writing style, and comic visual style.
+
+Generation features should read this profile before asking a model to produce long-form content or comic prompts. The profile is the user's coarse but explicit control surface: it turns "write me a web novel" into concrete production constraints the system can carry across factories.
+
 ## Artifacts
 
 The app should expose generated files inside the UI so users can understand current state:
@@ -47,5 +53,6 @@ The app should expose generated files inside the UI so users can understand curr
 - `production_chapters.json`
 - `refinery_state.json`
 - `comic_prompt_state.json`
+- `studio_project_profile.json`
 
 The current `创作中台` page is the first control surface for this: it shows the production spine, role-model matrix, and generated artifact previews.

@@ -17,6 +17,36 @@ export interface StudioArtifact {
   description: string
 }
 
+export interface StudioProjectProfile {
+  title: string
+  platform: string
+  genre: string
+  readerPromise: string
+  targetChapters: number
+  targetWordsPerChapter: number
+  pilotChapters: number
+  updateCadence: string
+  taboo: string
+  styleGuide: string
+  comicStyle: string
+}
+
+export function createDefaultStudioProjectProfile(): StudioProjectProfile {
+  return {
+    title: '',
+    platform: '番茄小说',
+    genre: '玄幻 / 西幻 / 系统流',
+    readerPromise: '每章有推进、爽点清晰、角色行动带动设定展开。',
+    targetChapters: 120,
+    targetWordsPerChapter: 2500,
+    pilotChapters: 10,
+    updateCadence: '日更 1-2 章',
+    taboo: '避免空洞互夸、重复解释、强行降智、长段设定灌输。',
+    styleGuide: '短句、快节奏、对话简洁，设定通过行动展示。',
+    comicStyle: '国风玄幻漫剧，电影感灯光，角色辨识度强，画面适合竖屏短剧'
+  }
+}
+
 export const STUDIO_STAGES: StudioStage[] = [
   {
     key: 'seed',
@@ -69,6 +99,13 @@ export const STUDIO_STAGES: StudioStage[] = [
 ]
 
 export const STUDIO_ARTIFACTS: StudioArtifact[] = [
+  {
+    key: 'studioProfile',
+    label: '项目画像',
+    filename: 'studio_project_profile.json',
+    source: 'shared',
+    description: '平台、题材、篇幅、试写批次、禁忌和漫剧画风等生产参数。'
+  },
   {
     key: 'script',
     label: '剧本工厂状态',

@@ -11,6 +11,63 @@
       </div>
     </header>
 
+    <section class="profile-panel">
+      <div class="section-heading">
+        <h2>项目生产画像</h2>
+        <span>{{ profileStatus }}</span>
+      </div>
+      <div class="profile-grid">
+        <label>
+          作品名
+          <input v-model="projectProfile.title" class="text-input" placeholder="未命名作品" />
+        </label>
+        <label>
+          目标平台
+          <input v-model="projectProfile.platform" class="text-input" placeholder="番茄小说 / 起点 / 自定义" />
+        </label>
+        <label>
+          题材类型
+          <input v-model="projectProfile.genre" class="text-input" placeholder="玄幻 / 都市 / 科幻 / 西幻" />
+        </label>
+        <label>
+          更新节奏
+          <input v-model="projectProfile.updateCadence" class="text-input" placeholder="日更 1-2 章" />
+        </label>
+        <label>
+          目标总章数
+          <input v-model.number="projectProfile.targetChapters" class="number-input" type="number" min="10" max="1000" step="10" />
+        </label>
+        <label>
+          单章字数
+          <input v-model.number="projectProfile.targetWordsPerChapter" class="number-input" type="number" min="1000" max="10000" step="100" />
+        </label>
+        <label>
+          试写章数
+          <input v-model.number="projectProfile.pilotChapters" class="number-input" type="number" min="1" max="50" step="1" />
+        </label>
+        <label>
+          漫剧画风
+          <input v-model="projectProfile.comicStyle" class="text-input" placeholder="国风玄幻漫剧、电影感灯光" />
+        </label>
+        <label class="wide">
+          读者承诺
+          <textarea v-model="projectProfile.readerPromise" class="textarea-input" rows="3" />
+        </label>
+        <label class="wide">
+          写作风格
+          <textarea v-model="projectProfile.styleGuide" class="textarea-input" rows="3" />
+        </label>
+        <label class="wide">
+          禁忌与雷区
+          <textarea v-model="projectProfile.taboo" class="textarea-input" rows="3" />
+        </label>
+      </div>
+      <div class="profile-actions">
+        <button class="btn" @click="resetProfile">恢复默认</button>
+        <button class="btn primary" @click="saveProfile">保存项目画像</button>
+      </div>
+    </section>
+
     <section class="studio-band">
       <div class="stage-grid">
         <article v-for="(stage, index) in stages" :key="stage.key" class="stage-panel">
@@ -77,7 +134,7 @@
         </label>
         <label>
           画面风格
-          <input v-model="comicStyle" class="text-input" placeholder="例：国风玄幻漫剧、厚涂、电影感灯光" />
+          <input v-model="projectProfile.comicStyle" class="text-input" placeholder="例：国风玄幻漫剧、厚涂、电影感灯光" />
         </label>
         <label>
           单章镜头数
@@ -115,7 +172,7 @@ import { computed, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { PROVIDER_PRESETS, useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
 import { useAgentStream } from '@/composables/useAgentStream'
-import { STUDIO_ARTIFACTS, STUDIO_STAGES, type StudioArtifact } from '@/utils/novelStudioArchitecture'
+import { createDefaultStudioProjectProfile, STUDIO_ARTIFACTS, STUDIO_STAGES, type StudioArtifact, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
 
 interface ArtifactState extends StudioArtifact {
   loaded: boolean
@@ -157,7 +214,8 @@ const loading = ref(false)
 const comicGenerating = ref(false)
 const comicStatus = ref('等待选择章节')
 const comicError = ref('')
-const comicStyle = ref('国风玄幻漫剧，电影感灯光，角色辨识度强，画面适合竖屏短剧')
+const profileStatus = ref('未保存')
+const projectProfile = ref<StudioProjectProfile>(createDefaultStudioProjectProfile())
 const shotTarget = ref(12)
 const selectedChapterKey = ref('')
 const chapterOptions = ref<ChapterOption[]>([])
@@ -212,6 +270,7 @@ const roleRows = computed(() => Object.entries(configStore.config.roles).map(([k
 
 onMounted(async () => {
   await configStore.loadConfig()
+  await loadProfile()
   await refreshArtifacts()
 })
 
@@ -271,6 +330,36 @@ async function refreshArtifacts() {
   }))
   rebuildChapterOptions()
   loading.value = false
+}
+
+async function loadProfile() {
+  try {
+    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      projectProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
+      profileStatus.value = '已加载'
+      return
+    }
+  } catch {
+    // 首次使用时文件不存在是正常状态。
+  }
+  projectProfile.value = createDefaultStudioProjectProfile()
+  profileStatus.value = '使用默认画像'
+}
+
+async function saveProfile() {
+  await invoke('write_shared_file', {
+    filename: 'studio_project_profile.json',
+    content: JSON.stringify(projectProfile.value, null, 2)
+  })
+  profileStatus.value = '已保存 studio_project_profile.json'
+  await refreshArtifacts()
+  selectedKey.value = 'studioProfile'
+}
+
+async function resetProfile() {
+  projectProfile.value = createDefaultStudioProjectProfile()
+  profileStatus.value = '已恢复默认，尚未保存'
 }
 
 function rebuildChapterOptions() {
@@ -341,7 +430,7 @@ async function generateComicPrompts() {
 
     const state: ComicPromptState = {
       generatedAt: new Date().toISOString(),
-      style: comicStyle.value,
+      style: projectProfile.value.comicStyle,
       shotTarget: shotTarget.value,
       sourceChapter: {
         source: chapter.source,
@@ -388,6 +477,14 @@ async function runComicStep(role: FactoryRoleKey, prompt: string, temperature: n
 function buildComicAdapterPrompt(chapter: ChapterOption): string {
   return `请把以下网文章节改编成 AI 漫剧分场脚本。
 
+【项目画像】
+作品名：${projectProfile.value.title || '未命名'}
+平台：${projectProfile.value.platform}
+题材：${projectProfile.value.genre}
+读者承诺：${projectProfile.value.readerPromise}
+写作风格：${projectProfile.value.styleGuide}
+禁忌雷区：${projectProfile.value.taboo}
+
 【章节标题】
 第${chapter.index + 1}章 ${chapter.title}
 
@@ -395,7 +492,7 @@ function buildComicAdapterPrompt(chapter: ChapterOption): string {
 ${chapter.summary || '无'}
 
 【画面风格】
-${comicStyle.value}
+${projectProfile.value.comicStyle}
 
 【要求】
 1. 保留章节主线、人物动机、关键反转和爽点。
@@ -418,7 +515,7 @@ function buildStoryboardPrompt(chapter: ChapterOption, sceneScript: string): str
 约 ${shotTarget.value} 个镜头。
 
 【画面风格】
-${comicStyle.value}
+${projectProfile.value.comicStyle}
 
 【要求】
 1. 每个镜头写清：镜头编号、所属分场、景别、人物、动作、表情、机位、运镜、画面情绪、字幕/旁白。
@@ -437,7 +534,7 @@ function buildVisualPromptPrompt(chapter: ChapterOption, sceneScript: string, st
 第${chapter.index + 1}章 ${chapter.title}
 
 【统一画风】
-${comicStyle.value}
+${projectProfile.value.comicStyle}
 
 【要求】
 1. 先输出 character_prompts：主要角色的外观、服饰、发型、气质、稳定识别词。
@@ -465,7 +562,7 @@ ${storyboard}`
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn:disabled { opacity: 0.5; cursor: wait; }
 
-.studio-band, .role-summary-band, .comic-panel { margin-bottom: 18px; }
+.studio-band, .role-summary-band, .comic-panel, .profile-panel { margin-bottom: 18px; }
 .stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .stage-panel { position: relative; min-height: 210px; border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
 .stage-index { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; margin-bottom: 12px; }
@@ -477,7 +574,7 @@ ${storyboard}`
 .stage-panel footer { color: var(--text-muted); font-size: 12px; }
 
 .workspace-layout { display: grid; grid-template-columns: 380px 1fr; gap: 16px; margin-bottom: 18px; }
-.artifact-list, .preview-pane, .role-summary-band, .comic-panel { border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
+.artifact-list, .preview-pane, .role-summary-band, .comic-panel, .profile-panel { border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .section-heading h2 { font-size: 15px; }
 .section-heading span { color: var(--text-muted); font-size: 12px; }
@@ -490,6 +587,13 @@ ${storyboard}`
 .file-preview { height: 430px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; color: var(--text); font-size: 12px; line-height: 1.55; }
 .empty-preview { height: 430px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-secondary); padding: 24px; }
 .empty-preview strong { color: var(--text); margin-bottom: 8px; }
+
+.profile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.profile-grid label { display: flex; flex-direction: column; gap: 6px; color: var(--text-secondary); font-size: 12px; min-width: 0; }
+.profile-grid .wide { grid-column: span 2; }
+.textarea-input { width: 100%; border: 1px solid var(--border); background: var(--bg-tertiary); color: var(--text); border-radius: var(--radius); padding: 9px 10px; font-size: 13px; resize: vertical; line-height: 1.5; }
+.textarea-input:focus { outline: none; border-color: var(--accent); }
+.profile-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 
 .comic-controls { display: grid; grid-template-columns: 1.5fr 1.5fr 120px auto; gap: 12px; align-items: end; }
 .comic-controls label { display: flex; flex-direction: column; gap: 6px; color: var(--text-secondary); font-size: 12px; min-width: 0; }
@@ -510,6 +614,7 @@ ${storyboard}`
   .stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-layout { grid-template-columns: 1fr; }
   .comic-controls { grid-template-columns: 1fr 1fr; }
+  .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -517,5 +622,7 @@ ${storyboard}`
   .stage-grid, .role-grid { grid-template-columns: 1fr; }
   .role-row { grid-template-columns: 96px 82px 1fr; }
   .comic-controls { grid-template-columns: 1fr; }
+  .profile-grid { grid-template-columns: 1fr; }
+  .profile-grid .wide { grid-column: span 1; }
 }
 </style>
