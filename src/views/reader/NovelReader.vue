@@ -1,0 +1,714 @@
+<template>
+  <div class="novel-reader">
+    <!-- 顶部导航 -->
+    <div class="reader-header">
+      <button v-if="currentView === 'reading'" class="btn-back" @click="goBack">
+        ← 返回书架
+      </button>
+      <h1 v-if="currentView === 'bookshelf'">📚 我的书架</h1>
+      <h1 v-else>{{ currentWork?.title }} - 第{{ currentChapterIndex + 1 }}章</h1>
+      
+      <div class="header-actions">
+        <button v-if="currentView === 'bookshelf'" class="btn-icon" @click="loadWorks" :disabled="isLoading" title="刷新">
+          🔄
+        </button>
+        <button v-if="currentView === 'reading'" class="btn-icon" @click="toggleSettings">
+          ⚙️
+        </button>
+      </div>
+    </div>
+
+    <!-- 书架视图 -->
+    <div v-if="currentView === 'bookshelf'" class="bookshelf">
+      <div v-if="isLoading" class="empty-bookshelf">
+        <p>⏳ 加载中...</p>
+      </div>
+      <div v-else-if="works.length === 0" class="empty-bookshelf">
+        <p>📖 暂无作品</p>
+        <p class="hint">在出版工厂中完成章节撰写后，作品将自动出现在这里</p>
+      </div>
+      
+      <div v-else class="works-grid">
+        <div 
+          v-for="work in works" 
+          :key="work.id" 
+          class="work-card"
+          @click="openWork(work)"
+        >
+          <div class="work-cover">
+            <div class="work-placeholder-cover">
+              📖
+            </div>
+          </div>
+          <div class="work-info">
+            <h3 class="work-title">{{ work.title }}</h3>
+            <p class="work-meta">{{ work.chapterCount }}章 · {{ work.totalWords }}字</p>
+            <p class="work-status">已生成：{{ work.generatedChapters }}章</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 阅读视图 -->
+    <div v-else class="reading-view">
+      <!-- 章节列表侧边栏 -->
+      <div class="chapter-sidebar" :class="{ open: sidebarOpen }">
+        <div class="sidebar-header">
+          <h3>目录</h3>
+          <button class="btn-close-sidebar" @click="sidebarOpen = false">✕</button>
+        </div>
+        <div class="chapter-list">
+          <div 
+            v-for="(chapter, index) in currentWork?.chapters" 
+            :key="index"
+            class="chapter-item"
+            :class="{ active: index === currentChapterIndex }"
+            @click="openChapter(index)"
+          >
+            <span class="chapter-num">第{{ index + 1 }}章</span>
+            <span class="chapter-title">{{ chapter.title }}</span>
+            <span v-if="chapter.status === 'approved'" class="chapter-status">✅</span>
+            <span v-else class="chapter-status pending">⏳</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 正文区域 -->
+      <div 
+        class="chapter-content" 
+        :style="{ 
+          fontSize: settings.fontSize + 'px',
+          lineHeight: settings.lineHeight,
+          backgroundColor: settings.bgColor,
+          color: settings.textColor
+        }"
+        @click="toggleSidebar"
+      >
+        <div class="content-inner">
+          <h2 class="chapter-heading">{{ currentChapter?.title }}</h2>
+          <div class="chapter-body">
+            <p 
+              v-for="(paragraph, pIndex) in parsedContent" 
+              :key="pIndex"
+              class="paragraph"
+            >
+              {{ paragraph }}
+            </p>
+          </div>
+        </div>
+
+        <!-- 翻页按钮 -->
+        <div class="page-nav">
+          <button 
+            class="btn-page btn-prev" 
+            :disabled="currentChapterIndex === 0"
+            @click="prevChapter"
+          >
+            ← 上一章
+          </button>
+          <span class="page-indicator">{{ currentChapterIndex + 1 }} / {{ currentWork?.chapters.length }}</span>
+          <button 
+            class="btn-page btn-next"
+            :disabled="currentChapterIndex === currentWork?.chapters.length - 1"
+            @click="nextChapter"
+          >
+            下一章 →
+          </button>
+        </div>
+      </div>
+
+      <!-- 阅读设置面板 -->
+      <div v-if="showSettings" class="settings-panel">
+        <div class="settings-content">
+          <h3>阅读设置</h3>
+          <button class="btn-close-settings" @click="showSettings = false">✕</button>
+          
+          <div class="setting-item">
+            <label>字体大小</label>
+            <input type="range" v-model.number="settings.fontSize" min="14" max="24" step="1">
+            <span>{{ settings.fontSize }}px</span>
+          </div>
+          
+          <div class="setting-item">
+            <label>行间距</label>
+            <select v-model="settings.lineHeight">
+              <option value="1.5">紧凑</option>
+              <option value="1.8">标准</option>
+              <option value="2.0">宽松</option>
+            </select>
+          </div>
+          
+          <div class="setting-item">
+            <label>背景色</label>
+            <div class="color-options">
+              <button 
+                v-for="color in bgColors" 
+                :key="color.value"
+                class="color-btn"
+                :class="{ active: settings.bgColor === color.value }"
+                :style="{ backgroundColor: color.value }"
+                @click="settings.bgColor = color.value"
+              ></button>
+            </div>
+          </div>
+          
+          <div class="setting-item">
+            <label>文字颜色</label>
+            <div class="color-options">
+              <button 
+                v-for="color in textColors" 
+                :key="color.value"
+                class="color-btn"
+                :class="{ active: settings.textColor === color.value }"
+                :style="{ backgroundColor: color.value }"
+                @click="settings.textColor = color.value"
+              ></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+
+// 当前视图：bookshelf | reading
+const currentView = ref('bookshelf')
+
+// 作品列表
+const works = ref<WorkItem[]>([])
+
+// 刷新状态
+const isLoading = ref(false)
+
+// 作品类型
+interface ChapterItem {
+  title: string
+  content: string
+  status: string
+  index: number
+  plan?: { title: string; scenes?: Array<{ location: string; action: string }> }
+}
+
+interface WorkItem {
+  id: string
+  title: string
+  chapterCount: number
+  totalWords: number
+  generatedChapters: number
+  chapters: ChapterItem[]
+}
+
+// 当前打开的作品
+const currentWork = ref<any>(null)
+
+// 当前章节索引
+const currentChapterIndex = ref(0)
+
+// 侧边栏状态
+const sidebarOpen = ref(false)
+
+// 设置面板
+const showSettings = ref(false)
+const settings = ref({
+  fontSize: 18,
+  lineHeight: '1.8',
+  bgColor: '#f5f0e8',  // 纸质感背景
+  textColor: '#333333'
+})
+
+// 背景色选项
+const bgColors = [
+  { name: '纸质', value: '#f5f0e8' },
+  { name: '纯白', value: '#ffffff' },
+  { name: '护眼', value: '#e8f5e8' },
+  { name: '夜间', value: '#1a1a1a' }
+]
+
+// 文字颜色选项
+const textColors = [
+  { name: '深灰', value: '#333333' },
+  { name: '纯黑', value: '#000000' },
+  { name: '深蓝', value: '#1a237e' },
+  { name: '浅灰', value: '#cccccc' }
+]
+
+// 当前章节
+const currentChapter = computed(() => {
+  if (!currentWork.value || !currentWork.value.chapters) return null
+  return currentWork.value.chapters[currentChapterIndex.value]
+})
+
+// 解析章节内容为段落数组
+const parsedContent = computed(() => {
+  if (!currentChapter.value?.content) return []
+  return currentChapter.value.content
+    .split('\n')
+    .filter((p: string) => p.trim().length > 0)
+})
+
+// 加载作品列表（从出版工厂状态文件读取）
+const loadWorks = async () => {
+  isLoading.value = true
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const content = await invoke<string>('read_shared_file', { filename: 'publishing_state.json' })
+    const state = JSON.parse(content)
+
+
+    if (!state.chapters || state.chapters.length === 0) {
+      works.value = []
+      return
+    }
+
+    // 从 outlineDataSnapshot 获取作品标题
+    const workTitle = state.outlineDataSnapshot?.title || '未命名作品'
+
+    // 从 allChapterPlans 获取章节标题（备用）
+    const planTitles: Record<number, string> = {}
+    if (state.allChapterPlans) {
+      state.allChapterPlans.forEach((plan: any, idx: number) => {
+        if (plan && plan.title) planTitles[idx] = plan.title
+      })
+    }
+
+    // 构建章节列表
+    const chapters: ChapterItem[] = state.chapters.map((ch: any) => ({
+      title: ch.title || planTitles[ch.index] || `第${ch.index + 1}章`,
+      content: ch.content || '',
+      status: ch.status || 'pending',
+      index: ch.index,
+      plan: ch.plan || null
+    }))
+
+    // 计算统计
+    const approvedCount = chapters.filter(c => c.status === 'approved').length
+    const totalWords = chapters.reduce((sum: number, c: ChapterItem) => sum + (c.content?.length || 0), 0)
+
+    works.value = [{
+      id: 'work_001',
+      title: workTitle,
+      chapterCount: chapters.length,
+      totalWords,
+      generatedChapters: approvedCount,
+      chapters
+    }]
+  } catch (e) {
+    console.error('加载作品失败:', e)
+    works.value = []
+  } finally {
+    isLoading.value = false
+  }
+}
+
+// 打开作品
+const openWork = (work: any) => {
+  currentWork.value = work
+  currentChapterIndex.value = 0
+  currentView.value = 'reading'
+}
+
+// 打开指定章节
+const openChapter = (index: number) => {
+  currentChapterIndex.value = index
+  sidebarOpen.value = false
+}
+
+// 上一章
+const prevChapter = () => {
+  if (currentChapterIndex.value > 0) {
+    currentChapterIndex.value--
+  }
+}
+
+// 下一章
+const nextChapter = () => {
+  if (currentWork.value && currentChapterIndex.value < currentWork.value.chapters.length - 1) {
+    currentChapterIndex.value++
+  }
+}
+
+// 返回书架
+const goBack = () => {
+  currentView.value = 'bookshelf'
+  currentWork.value = null
+  currentChapterIndex.value = 0
+}
+
+// 切换侧边栏
+const toggleSidebar = () => {
+  sidebarOpen.value = !sidebarOpen.value
+}
+
+// 切换设置面板
+const toggleSettings = () => {
+  showSettings.value = !showSettings.value
+}
+
+onMounted(() => {
+  loadWorks()
+})
+</script>
+
+<style scoped>
+.novel-reader {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #f0f0f0;
+}
+
+/* 顶部导航 */
+.reader-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: white;
+  border-bottom: 1px solid #e0e0e0;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+}
+
+.reader-header h1 {
+  font-size: 18px;
+  margin: 0;
+  flex: 1;
+  text-align: center;
+}
+
+.btn-back {
+  background: none;
+  border: 1px solid #ddd;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.btn-back:hover {
+  background: #f5f5f5;
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-icon {
+  background: none;
+  border: none;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+/* 书架视图 */
+.bookshelf {
+  flex: 1;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.empty-bookshelf {
+  text-align: center;
+  padding: 100px 20px;
+  color: #999;
+}
+
+.empty-bookshelf p:first-child {
+  font-size: 24px;
+  margin-bottom: 12px;
+}
+
+.hint {
+  font-size: 14px;
+  color: #bbb;
+}
+
+.works-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 20px;
+}
+
+.work-card {
+  background: white;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+}
+
+.work-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+}
+
+.work-cover {
+  aspect-ratio: 3/4;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.work-placeholder-cover {
+  font-size: 64px;
+}
+
+.work-info {
+  padding: 12px;
+}
+
+.work-title {
+  font-size: 16px;
+  margin: 0 0 8px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-meta {
+  font-size: 12px;
+  color: #999;
+  margin: 0 0 4px 0;
+}
+
+.work-status {
+  font-size: 12px;
+  color: #667eea;
+  margin: 0;
+}
+
+/* 阅读视图 */
+.reading-view {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+/* 章节侧边栏 */
+.chapter-sidebar {
+  width: 280px;
+  background: white;
+  border-right: 1px solid #e0e0e0;
+  display: flex;
+  flex-direction: column;
+  transform: translateX(-100%);
+  transition: transform 0.3s;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 10;
+}
+
+.chapter-sidebar.open {
+  transform: translateX(0);
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.sidebar-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.btn-close-sidebar {
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.chapter-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.chapter-item {
+  padding: 10px 12px;
+  cursor: pointer;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.2s;
+}
+
+.chapter-item:hover {
+  background: #f5f5f5;
+}
+
+.chapter-item.active {
+  background: #e3f2fd;
+  font-weight: bold;
+}
+
+.chapter-num {
+  font-size: 12px;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.chapter-title {
+  flex: 1;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-status {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* 正文区域 */
+.chapter-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 40px 20px;
+  cursor: pointer;
+}
+
+.content-inner {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.chapter-heading {
+  font-size: 24px;
+  margin-bottom: 24px;
+  text-align: center;
+}
+
+.chapter-body {
+  font-size: 18px;
+  line-height: 1.8;
+}
+
+.paragraph {
+  margin-bottom: 16px;
+  text-indent: 2em;
+}
+
+/* 翻页按钮 */
+.page-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 800px;
+  margin: 40px auto 0;
+  padding: 20px 0;
+}
+
+.btn-page {
+  background: rgba(0,0,0,0.05);
+  border: 1px solid #ddd;
+  padding: 8px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.btn-page:hover:not(:disabled) {
+  background: rgba(0,0,0,0.1);
+}
+
+.btn-page:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.page-indicator {
+  font-size: 14px;
+  color: #999;
+}
+
+/* 设置面板 */
+.settings-panel {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 320px;
+  background: white;
+  box-shadow: -2px 0 8px rgba(0,0,0,0.1);
+  z-index: 100;
+}
+
+.settings-content {
+  padding: 20px;
+}
+
+.settings-content h3 {
+  margin: 0 0 20px 0;
+  font-size: 18px;
+}
+
+.btn-close-settings {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.setting-item {
+  margin-bottom: 20px;
+}
+
+.setting-item label {
+  display: block;
+  font-size: 14px;
+  color: #666;
+  margin-bottom: 8px;
+}
+
+.setting-item input[type="range"] {
+  width: 100%;
+}
+
+.setting-item select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+
+.color-options {
+  display: flex;
+  gap: 8px;
+}
+
+.color-btn {
+  width: 40px;
+  height: 40px;
+  border: 2px solid #ddd;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.color-btn.active {
+  border-color: #667eea;
+  transform: scale(1.1);
+}
+</style>

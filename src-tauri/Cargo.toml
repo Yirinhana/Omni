@@ -1,0 +1,31 @@
+[package]
+name = "omni-factory"
+version = "0.1.0"
+description = "Omni-Factory 网文自动化编写系统"
+authors = ["Omni-Factory Team"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "omni_factory_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["devtools"] }
+tauri-plugin-shell = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "stream", "gzip", "brotli", "deflate"] }
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+bytes = "1"
+chrono = "0.4"
+urlencoding = "2"
+regex = "1"
+embed-resource = "2"

@@ -1,0 +1,166 @@
+# Omni-Factory-UI 演绎工厂
+
+基于 Tauri + Vue 3 的 AI 多智能体小说工厂。
+
+## 核心创新
+
+### 模型智能路由
+
+不同角色使用不同架构的 LLM，打破同源盲区：
+
+| 角色 | 模型 | 架构 | 职责 |
+|------|------|------|------|
+| **编剧** | MiniMax-M2.7 | 国内 | 创意发散，擅长中文叙事 |
+| **审稿** | MiniMax-M2.7 | 国内 | 逻辑收敛，评分把关 |
+| **总导演** | MiniMax-M2.7 | 国内 | 场景调度，角色分配 |
+| **演员A/B** | MiniMax-M2.7 | 国内 | 角色演绎，对话生成 |
+| **监制** | DeepSeek-V4-Flash | 国际 | 质量审计，逻辑审核 |
+| **史官** | DeepSeek-V4-Pro | 国际 | 文学渲染，章节撰写 |
+| **编辑** | MiniMax-M2.7 | 国内 | 文本润色，去 AI 味 |
+
+**技术亮点**：编辑 + 监制使用不同架构模型，叙事逻辑差异能互相发现盲区。
+
+### 直连 API 架构
+
+无需启动 Agent 进程，直接调用 MiniMax/DeepSeek API：
+
+```
+前端 → Tauri invoke → Rust → LLM API (SSE) → Tauri emit → 前端
+```
+
+- **一键启动**：双击 exe 即可运行
+- **工厂隔离**：剧本工厂 + 演绎工厂可并发运行
+- **自愈机制**：断网/超时自动重试（3次 + 空闲超时检测）
+
+## 项目结构
+
+```
+E:\Omni-Factory-UI\
+├── src/                      # Vue 前端源码
+│   ├── views/
+│   │   ├── phase1/           # 剧本工厂（对抗审核）
+│   │   ├── phase3/           # 演绎工厂（总导演调度）
+│   │   └── rendering/        # 出版工厂（导出章节）
+│   ├── composables/
+│   │   └── useAgentStream.ts # 流式调用 + 思考过滤 + 自愈重试
+│   ├── utils/
+│   │   └── projectHealth.ts  # 项目健康度诊断规则
+│   └── api/
+│       └── llm.ts            # 直连 LLM API 封装
+├── src-tauri/                # Rust Tauri 后端
+│   ├── src/
+│   │   └── lib.rs            # 模型路由 + SSE 流式 + 状态持久化
+│   └── target/release/
+│       └── omni-factory.exe  # 编译产物
+├── docs/                     # 工程维护与用户缺口记录
+├── api_keys.example.json     # API 密钥模板
+└── api_keys.json             # API 密钥配置（本地文件，不提交）
+```
+
+## 快速开始
+
+### 1. 配置 API 密钥
+
+在项目根目录创建 `api_keys.json`：
+
+```json
+{
+  "minimax_api_key": "你的 MiniMax API Key",
+  "deepseek_api_key": "你的 DeepSeek API Key"
+}
+```
+
+### 2. 启动应用
+
+**开发模式**：
+```bash
+cd E:\Omni-Factory-UI
+npm run dev
+```
+
+**生产模式**：
+```powershell
+# 编译
+npm run build
+cargo build --release
+
+# 启动
+Start-Process E:\Omni-Factory-UI\src-tauri\target\release\omni-factory.exe
+```
+
+### 3. 快速演示
+
+Dashboard 提供"快速演示"按钮，加载预置示例剧本，5 分钟内体验完整流程。
+
+## 三工厂导航
+
+| 工厂 | 入口 | 功能 |
+|------|------|------|
+| **剧本工厂** | `/script` | 种子 → 编剧 → 审稿 → 监制，通过阈值后生成大纲 |
+| **演绎工厂** | `/production` | 加载大纲 → 总导演调度 → 演员演绎 → 史官撰写章节 |
+| **出版工厂** | `/publishing` | 章节 → 导出 Word/EPUB/TXT |
+| **精修工厂** | `/refinery` | 导入章节 → 清洗段落 → AI 精修 → 质量检查 |
+| **项目健康度** | `/health` | 汇总状态文件，检查强制通过、摘要污染、重复标题、篇幅膨胀等风险 |
+
+## 工程维护
+
+常用检查命令：
+
+```powershell
+npm run check:frontend
+npm run check:tauri
+npm run build
+```
+
+维护说明见 `docs/ENGINEERING.md`，用户视角缺口和产品优先级见 `docs/USER_GAPS.md`。
+
+## 工作流程（演绎工厂）
+
+```
+开始演绎 → 总导演解析场景 → 创建角色
+  ↓
+逐场景循环：
+  总导演旁白开场
+  ↓
+  逐事件循环：
+    总导演旁白引出事件
+    演员A演绎（MiniMax）
+    演员B演绎（MiniMax）
+    监制实时检查（DeepSeek）
+    总导演判定（next_event / redo_actor / next_scene）
+  场景完成 → 保存检查点
+  ↓
+全部场景演绎完成
+  ↓
+史官统一撰写全部章节（DeepSeek Pro）
+  ↓
+导出章节（出版工厂）
+```
+
+## 断点续跑
+
+演绎过程中自动保存检查点至 `production_factory_state.json`。重启应用后检测到可恢复状态，"继续演绎"按钮亮起。
+
+## 自愈机制
+
+- **重试策略**：最多 3 次重试，指数退避（2s → 4s → 8s）
+- **空闲超时**：10 分钟无输出判定超时
+- **绝对超时**：2 小时最大时长（防死连接）
+- **工厂隔离**：每个工厂有独立 streamId，失败不影响其他工厂
+
+## 已知问题
+
+1. **MiniMax 思考内容泄漏**：模型会输出思考过程，已在 `useAgentStream.ts` 的 `filterThinkingContent` 中过滤
+2. **角色解析正则 bug**：`===演员A===` 结尾有内容时正则无法匹配，需修复 `DirectorControl.vue`
+
+## 版本
+
+当前版本：0.2.0  
+构建产物：`Omni-Factory_0.2.0_x64-setup.exe`
+
+## 技术栈
+
+- **前端**：Vue 3 + Pinia + Vue Router + TypeScript
+- **后端**：Tauri 2 + Rust
+- **LLM**：MiniMax API + DeepSeek API
+- **导出**：docx（Word 文档生成）

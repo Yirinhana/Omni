@@ -1,0 +1,3436 @@
+<template>
+  <div class="production-factory" ref="containerRef">
+    <div class="factory-header">
+      <h2>🎬 演绎工厂</h2>
+      <p class="subtitle">总导演调度 · 场景事件演绎</p>
+    </div>
+
+    <div class="factory-layout">
+      <!-- 角色面板 -->
+      <div class="characters-panel" :style="{ width: sizes[0] + '%' }">
+        <div class="panel-header">
+          <h3>👥 出场角色</h3>
+          <span class="agent-status">🎬 总导演</span>
+        </div>
+        <div class="character-list">
+          <div
+            v-for="char in characters"
+            :key="char.id"
+            class="character-item"
+            :class="{ speaking: char.status === 'speaking' }"
+            @click="toggleCharExpand(char.id)"
+          >
+            <div class="char-avatar">{{ char.avatar }}</div>
+            <div class="char-info">
+              <span class="char-name">{{ char.name }}</span>
+              <span class="char-role">{{ char.role }}</span>
+            </div>
+            <span class="char-expand-icon">{{ expandedCharId === char.id ? '▼' : '▶' }}</span>
+          </div>
+          <!-- 角色详情展开(在角色卡下方) -->
+          <div v-if="expandedCharId && characters.find(c => c.id === expandedCharId)" class="char-detail-panel">
+            <div class="char-detail-name">{{ characters.find(c => c.id === expandedCharId)?.name }}</div>
+            <div class="char-detail-profile">{{ characters.find(c => c.id === expandedCharId)?.profile }}</div>
+          </div>
+        </div>
+        <div class="empty-hint" v-if="characters.length === 0">
+          {{ hasOutline ? '等待总导演创建角色...' : '暂无剧本,请先在剧本工厂生成大纲' }}
+        </div>
+        <div class="panel-actions" v-if="hasOutline" style="padding: 12px; border-top: 1px solid var(--border);">
+          <!-- 有可恢复状态时显示进度提示 -->
+          <div v-if="hasResumableState && !isRunning" class="resume-hint">
+            📍 检测到未完成的演绎进度(场景 {{ currentSceneIndex + 1 }}/{{ totalScenes }})
+          </div>
+          <!-- 主控制按钮行 -->
+          <div class="btn-row" style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button
+              v-if="hasResumableState && !isRunning"
+              class="btn-start-production"
+              @click="startProduction"
+              style="flex:1; padding: 8px 10px; background: var(--accent); color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;"
+            >📍 继续演绎</button>
+            <button
+              v-if="!hasResumableState && !isRunning"
+              class="btn-start-production"
+              @click="startProduction"
+              :disabled="!hasOutline"
+              style="flex:1; padding: 8px 10px; background: var(--accent); color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 13px;"
+            >🎬 开始演绎</button>
+            <button
+              v-if="!isRunning"
+              class="btn-restart-production"
+              @click="reActProduction"
+              :disabled="!hasOutline"
+              style="padding: 8px 10px; background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px;"
+            >🔄 重新演绎</button>
+            <span v-if="parsedScenes.length > 0" style="font-size:11px;color:var(--text-secondary);padding:0 6px;">(保留场景)</span>
+            <button
+              v-if="hasResumableState && !isRunning"
+              class="btn-reset-production"
+              @click="confirmResetProduction"
+              style="padding: 8px 10px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px;"
+            >🗑️ 重置</button>
+
+            <button
+              v-if="!isRunning"
+              class="btn-reparse-production"
+              @click="hardResetProduction"
+              :disabled="!hasOutline"
+              style="padding: 8px 10px; background: var(--bg-tertiary); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px;"
+            >♻️ 重新解析</button>            <span v-if="isRunning" style="flex:1; text-align:center; color:var(--accent); font-size:13px; padding:8px;">⏳ 演绎中...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="resize-handle" @mousedown="onMouseDown(0, $event)"></div>
+
+    <!-- 对话/演绎区域 -->
+      <div class="dialogue-area" :style="{ width: sizes[1] + '%' }" ref="dialogueAreaRef">
+        <div class="dialogue-panel">
+          <div class="panel-header">
+            <h3>💬 演绎日志</h3>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <div v-if="activeCharacters.length" class="onstage-bar">
+                <span v-for="ch in activeCharacters" :key="ch.id" class="onstage-chip">{{ ch.avatar }} {{ ch.name }}</span>
+              </div>
+              <span class="status-dot" :class="isRunning ? 'running' : 'idle'"></span>
+              <span>{{ isRunning ? '演绎中' : '待机' }}</span>
+              <button class="view-toggle-btn" @click="showTimelineView = !showTimelineView" :title="showTimelineView ? '切换群聊视图' : '切换时间线视图'">{{ showTimelineView ? '💬 群聊' : '📋 列表' }}</button>
+            </div>
+          </div>
+
+          <!-- ===== 群聊视图 ===== -->
+          <div v-if="!showTimelineView" class="group-chat" ref="messagesRef">
+            <div v-if="dialogueLog.length === 0 && !streamingStatus.active" class="empty-hint">
+              {{ hasOutline ? '等待总导演分析剧本...' : '暂无剧本,无法开始演绎' }}
+            </div>
+            <template v-for="(group, gIdx) in chatMessageGroups" :key="gIdx">
+              <div v-if="group.type === 'system'" class="chat-system-block">
+                <div class="chat-system-line">{{ group.messages[0].content }}</div>
+              </div>
+              <div v-else class="chat-turn" :class="'ct-' + group.speakerRole">
+                <div class="ct-avatar-area">
+                  <div class="ct-avatar">{{ group.avatar }}</div>
+                  <div class="ct-name">{{ group.speakerName }}</div>
+                </div>
+                <div class="ct-messages">
+                  <div
+                    v-for="msg in group.messages"
+                    :key="msg.id"
+                    class="ct-bubble"
+                    :class="{
+                      'ct-bubble-self': group.speakerRole === 'actor_a' || group.speakerRole === 'actor_b',
+                      'ct-bubble-director': group.speakerRole === 'director',
+                      'ct-bubble-narrator': group.speakerRole === 'narrator',
+                      'ct-bubble-typing': isMsgStreaming(msg)
+                    }"
+                    @click="msg.type === 'dialogue' ? toggleDialogueExpand(msg.id) : null"
+                  >
+                    <span v-if="msg.sceneTitle || msg.eventIndex" class="bubble-meta">
+                      <span v-if="msg.sceneTitle" class="bubble-scene">{{ msg.sceneTitle }}</span>
+                      <span v-if="msg.eventIndex" class="bubble-event">事件{{ msg.eventIndex }}</span>
+                    </span>
+                    <span v-if="isMsgStreaming(msg)" class="streaming-dot">✍</span>
+                    <div class="ct-bubble-text">{{ msg.content }}</div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- ===== 时间线视图 ===== -->
+          <div v-else class="battle-log" ref="messagesRef">
+            <div v-if="dialogueLog.length === 0 && !streamingStatus.active" class="empty-hint">
+              {{ hasOutline ? '等待总导演分析剧本...' : '暂无剧本,无法开始演绎' }}
+            </div>
+            <div
+              v-for="msg in dialogueLog"
+              :key="msg.id"
+              class="timeline-item"
+              :class="['tl-' + msg.role, { 'tl-active': isMsgStreaming(msg) }]"
+              @click="msg.type === 'dialogue' ? toggleDialogueExpand(msg.id) : null"
+            >
+              <div class="tl-header">
+                <span class="tl-icon">{{ dialogueIcon(msg.role) }}</span>
+                <span class="tl-role">{{ msg.speaker }}</span>
+                <span v-if="msg.sceneTitle" class="tl-round">{{ msg.sceneTitle }}</span>
+                <span v-if="msg.eventIndex" class="tl-round">事件{{ msg.eventIndex }}</span>
+                <span v-if="isMsgStreaming(msg)" class="streaming-indicator">✍</span>
+                <span v-if="msg.type === 'dialogue'" class="tl-caret">{{ dialogueExpandedId === msg.id ? '▼' : '▶' }}</span>
+              </div>
+              <div class="tl-summary" :class="{ typing: isMsgStreaming(msg) }">
+                {{ msg.summary || (msg.content.length > 120 ? msg.content.slice(0, 120) + '...' : msg.content) }}
+              </div>
+              <div v-if="dialogueExpandedId === msg.id && msg.type === 'dialogue'" class="tl-body">{{ msg.content }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="resize-handle-h" @mousedown="onMouseDownV(0, $event)"></div>
+
+        <!-- 当前场景面板 -->
+        <div class="outline-panel" :style="{ height: sizesV[1] + '%' }">
+          <div class="panel-header">
+            <h3>📋 当前场景</h3>
+            <span v-if="currentScene" class="scene-indicator">场景 {{ currentSceneIndex + 1 }} / {{ totalScenes }}</span>
+          </div>
+          <div class="outline-content">
+            <!-- 展开完整剧本 -->
+            <button v-if="outlineRawContent" class="btn-expand-script" @click="toggleScriptExpand">
+              {{ scriptExpanded ? '收起完整剧本 ▲' : '展开完整剧本 ▼' }}
+            </button>
+            <div v-if="scriptExpanded && outlineRawContent" class="script-full-text">{{ outlineRawContent }}</div>
+
+            <div v-if="currentScene" class="scene-display">
+              <h4 class="scene-title">{{ currentScene.title }}</h4>
+              <div class="scene-events">
+                <div
+                  v-for="(event, idx) in currentScene.events"
+                  :key="idx"
+                  class="event-item"
+                  :class="{ completed: idx < currentEventIndex, active: idx === currentEventIndex }"
+                >
+                  <span class="event-num">{{ idx + 1 }}</span>
+                  <span class="event-desc">{{ event }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-else-if="hasOutline" class="empty-hint">等待总导演解析场景...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="resize-handle" @mousedown="onMouseDown(1, $event)"></div>
+
+      <!-- 总导演判定/调度日志 + 监制评估 + 场景进度 -->
+      <div class="chapters-panel" :style="{ width: sizes[2] + '%' }" ref="chaptersRef">
+        <!-- 总导演判定区 -->
+        <div class="manuscript-area" :style="{ height: sizesR[0] + '%' }">
+          <div class="panel-header">
+            <h3>📊 总导演判定</h3>
+            <span class="writer-status">{{ judgments.length }} 次判定</span>
+          </div>
+          <div class="debate-content" ref="debateRef">
+            <div v-if="judgments.length === 0" class="empty-hint" style="padding:40px 20px">等待演绎开始...</div>
+            <div
+              v-for="entry in judgments"
+              :key="entry.id"
+              class="timeline-item"
+              :class="'tl-director'"
+            >
+              <div class="tl-header">
+                <span class="tl-icon">{{ entry.action.includes('redo') ? '🔄' : '✅' }}</span>
+                <span class="tl-role">{{ entry.action }}</span>
+                <span class="tl-time">{{ entry.timestamp }}</span>
+              </div>
+              <div class="tl-summary">场景{{ entry.eventIndex + 1 }}: {{ entry.sceneTitle }}</div>
+              <div v-if="entry.actorOrder?.length" class="tl-detail">调度: {{ entry.actorOrder.join(' → ') }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="resize-handle-h" @mousedown="onMouseDownR(0, $event)"></div>
+        <!-- 监制评估区 -->
+        <div class="audit-area" :style="{ height: sizesR[1] + '%' }">
+          <div class="panel-header">
+            <h3>📊 监制评估</h3>
+            <span class="writer-status">{{ auditResults.length }} 次审核 · {{ lastSceneAuditResult ? (lastSceneAuditResult.passed ? '✅ PASS' : '❌ FAIL') : '⏳ 等待中...' }}</span>
+          </div>
+          <div v-if="auditResults.length > 0" class="audit-result-content">
+            <div v-for="(ar, ai) in [...auditResults].reverse()" :key="ar.id" class="audit-history-item" :class="{ 'audit-latest': ai === 0 }">
+              <div class="audit-hist-header">
+                <span class="audit-hist-index">#{{ auditResults.length - ai }}</span>
+                <span class="audit-hist-time">{{ ar.timestamp }}</span>
+                <span class="audit-badge" :class="ar.passed ? 'badge-pass' : 'badge-fail'">{{ ar.passed ? '✅ PASS' : '❌ FAIL' }}</span>
+              </div>
+              <!-- 总分大数字 -->
+              <div class="audit-score-hero">
+                <div class="audit-score-circle" :class="auditScoreClass(ar.score)">
+                  <span class="audit-score-big">{{ ar.score }}</span>
+                  <span class="audit-score-unit">/100</span>
+                </div>
+              </div>
+              <!-- 各维度详细评分 -->
+              <div class="audit-dim-list">
+                <div v-for="(dim, i) in ar.dimensions" :key="i" class="audit-dim-item">
+                  <div class="audit-dim-row">
+                    <span class="audit-dim-name">{{ dim.name }}</span>
+                    <span class="audit-dim-score-badge" :class="auditDimScoreClass(dim.score, dim.maxScore || 100)">
+                      {{ dim.score }}/{{ dim.maxScore || 100 }}
+                    </span>
+                  </div>
+                  <div class="audit-dim-bar-wrap">
+                    <div class="audit-dim-bar" :class="auditDimScoreClass(dim.score, dim.maxScore || 100)" :style="{ width: (dim.score / (dim.maxScore || 100) * 100) + '%' }"></div>
+                  </div>
+                  <div class="audit-dim-reason">{{ dim.reason }}</div>
+                </div>
+              </div>
+              <!-- 底部审查信息 -->
+              <div v-if="ar.reason" class="audit-reason-line"><strong>📝 理由:</strong>{{ ar.reason }}</div>
+              <div v-if="ar.missing && ar.missing !== '无'" class="audit-missing-line"><strong>⚠️ 缺失:</strong>{{ ar.missing }}</div>
+              <div v-if="ar.fabricated && ar.fabricated !== '无'" class="audit-fabricated-line"><strong>🚨 编造:</strong>{{ ar.fabricated }}</div>
+            </div>
+          </div>
+          <div v-else class="empty-hint" style="padding:20px">等待监制审核...</div>
+        </div>
+
+        <div class="resize-handle-h" @mousedown="onMouseDownR(1, $event)"></div>
+        <!-- 场景进度 -->
+        <div class="scenes-area" :style="{ height: sizesR[2] + '%' }">
+          <div class="panel-header">
+            <h3>📈 场景进度</h3>
+            <span class="writer-status">{{ scenes.length }} 场景</span>
+          </div>
+          <div class="chapters-list">
+            <div
+              v-for="(scene, index) in scenes"
+              :key="index"
+              class="timeline-item chapter-card"
+              :class="{ 'tl-active': index === currentSceneIndex }"
+              @click="currentSceneIndex = index"
+            >
+              <div class="tl-header">
+                <span class="tl-icon">🎬</span>
+                <span class="tl-role">场景{{ index + 1 }}</span>
+                <span v-if="scene.events?.length > 0" class="tl-round">{{ scene.events.length }}事件</span>
+                <span v-else class="tl-round" style="color:var(--text-secondary)">解析中...</span>
+                <span class="tl-caret">{{ index === currentSceneIndex ? '▼' : '▶' }}</span>
+              </div>
+              <div class="tl-summary">{{ scene.title || '等待解析...' }}</div>
+            </div>
+          </div>
+          <div class="empty-hint" v-if="scenes.length === 0">暂无场景,等待总导演解析...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日志面板 -->
+  <div v-if="showLogs" class="log-panel-overlay" @click.self="showLogs = false">
+    <div class="log-panel">
+      <div class="log-panel-header">
+        <span>📋 实时日志</span>
+        <button class="log-close-btn" @click="showLogs = false">✕</button>
+      </div>
+      <div class="log-list">
+        <div v-for="(log, idx) in logs" :key="idx" class="log-entry" :class="'log-' + log.level">
+          <span class="log-time">{{ log.timestamp }}</span>
+          <span class="log-cat">[{{ log.category }}]</span>
+          <span class="log-msg">{{ log.message }}</span>
+          <span v-if="log.details" class="log-detail">{{ log.details }}</span>
+        </div>
+        <div v-if="logs.length === 0" class="log-empty">暂无日志</div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ===== 底部状态栏:演绎进度 + 暂停状态 + 监制评估 ===== -->
+  <div class="factory-status-bar">
+    <div class="status-left">
+      <span class="status-label">状态:</span>
+      <span v-if="productionState.status === 'running'" class="status-badge running">运行中</span>
+      <span v-else-if="productionState.status === 'paused'" class="status-badge paused">⏸ 暂停</span>
+      <span v-else-if="productionState.status === 'stopped'" class="status-badge stopped">已停止</span>
+      <span v-else class="status-badge idle">空闲</span>
+    </div>
+    <div v-if="productionState.status === 'paused'" class="status-paused-info">
+      <span class="pause-reason">{{ productionState.pausedReason }}</span>
+      <span class="retry-count">重试 #{{ productionState.retryCount }}</span>
+      <span class="retry-delay">{{ productionState.retryDelay / 1000 | 0 }}s后重试</span>
+    </div>
+    <div class="status-center">
+      <span class="scene-progress">
+        {{ currentScene ? '场景' + (currentSceneIndex + 1) + '/' + scenes.length : '--' }}
+        &nbsp;·&nbsp;
+        {{ currentScene ? '事件' + (currentEventIndex + 1) + '/' + currentScene.events.length : '--' }}
+      </span>
+      <div v-if="currentScene" class="progress-bar-outer">
+        <div class="progress-bar-inner" :style="{ width: (currentEventIndex / Math.max(currentScene.events.length, 1) * 100) + '%' }"></div>
+      </div>
+    </div>
+    <div class="status-right">
+      <span v-if="productionState.concurrentAgents?.length > 0" class="concurrent-agents">
+        并发:{{ productionState.concurrentAgents.join(', ') }}
+      </span>
+      <span class="char-count">{{ characters.length }} 角色</span>
+    </div>
+  </div>
+
+<!-- 日志按钮 -->
+  <button class="log-floating-btn" @click="showLogs = !showLogs" :title="'查看日志'">
+    📋 {{ logs.length }}
+  </button>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onActivated, onUnmounted, nextTick } from 'vue'
+import { useAgentStream } from '../../composables/useAgentStream'
+import { useResizable, useResizableV } from '../../composables/useResizable'
+
+// ===== 类型定义 =====
+interface Character {
+  id: string
+  name: string
+  role: '主角' | '配角' | '龙套'
+  avatar: string
+  status: 'idle' | 'speaking'
+  profile: string
+  actor: 'actor_a' | 'actor_b' | 'extra'
+}
+
+interface Scene {
+  title: string
+  description: string
+  events: string[]
+  requiredChars: string[]
+}
+
+interface DialogueMessage {
+  id: string
+  type: 'dialogue' | 'system' | 'character' | 'director'
+  role: string
+  speaker: string
+  content: string
+  summary?: string
+  profile?: string
+  expanded?: boolean
+  timestamp: string
+  sceneTitle?: string
+  eventIndex?: number
+}
+
+interface OutlineData {
+  title?: string
+}
+
+interface Chapter {
+  index: number
+  title: string
+  summary: string
+  content: string
+}
+
+// ===== 自愈系统:演绎状态 =====
+interface ProductionState {
+  status: 'idle' | 'running' | 'paused' | 'stopped'
+  pausedReason: string        // "等待 Actor_A 恢复"
+  waitingForAgent: string     // 正在等待的 Agent
+  concurrentAgents: string[]  // 当前并发的 Agent 列表
+  failedMessageId: string      // 失败的消息 ID(用于回滚)
+  retryCount: number          // 当前重试次数
+  retryDelay: number          // 当前重试间隔(ms)
+}
+
+// ===== Agent 流式调用 =====
+const directorStream = useAgentStream()
+const actorAStream = useAgentStream()
+const actorBStream = useAgentStream()
+const auditorStream = useAgentStream()
+
+const invokeStream = async (agent: 'Master_Director' | 'Actor_A' | 'Actor_B' | 'Auditor_Prime', params: any, timeout = 120000) => {
+  const startTime = Date.now()
+  const streamName = agent
+  logInfo('invokeStream', `调用 ${agent}...`, `timeout=${timeout}ms`)
+  try {
+    const streams: Record<string, any> = {
+      'Master_Director': directorStream,
+      'Actor_A': actorAStream,
+      'Actor_B': actorBStream,
+      'Auditor_Prime': auditorStream
+    }
+    const result = await streams[agent].invokeStream(agent, params, timeout)
+    const duration = Date.now() - startTime
+    if (result.success) {
+      logSuccess('invokeStream', `${agent} 成功`, `耗时${duration}ms, 内容${result.content.length}字`)
+    } else {
+      logError('invokeStream', `${agent} 失败`, result.error || '未知错误')
+    }
+    return result
+  } catch (e: any) {
+    const duration = Date.now() - startTime
+    logError('invokeStream', `${agent} 异常`, `${e?.message || e}, 耗时${duration}ms`)
+    throw e
+  }
+}
+
+// ===== 自愈系统:无限重试调用 =====
+// 使用 callAgentWithRetry 替代 invokeStream,获得无限重试能力
+const callAgentWithRetry = async (
+  agent: 'Master_Director' | 'Actor_A' | 'Actor_B' | 'Auditor_Prime',
+  params: any,
+  timeout = 120000
+): Promise<{ success: boolean; content: string; error?: string }> => {
+  let delay = 2000
+  productionState.value.retryCount = 0
+
+  while (true) {
+    try {
+      productionState.value.retryCount++
+      logInfo('callAgentWithRetry', `[${agent}] 调用尝试 #${productionState.value.retryCount}...`)
+
+      const result = await invokeStream(agent, params, timeout)
+      // 如果返回失败,也视为失败并重试
+      if (!result.success) {
+        // ★ 部分成功(流截断但已有内容):内容足够则直接当作成功
+        if (result.content && result.content.length > 500) {
+          logInfo('callAgentWithRetry', `[${agent}] 部分成功(${result.content.length}字),视为有效结果`)
+          productionState.value.retryDelay = 2000
+          return { success: true, content: result.content }
+        }
+        logError('callAgentWithRetry', `[${agent}] 返回失败(#${productionState.value.retryCount})`, result.error || '未知错误')
+        // 触发重试逻辑(不 return,直接进 catch-like 流程)
+        await new Promise(resolve => setTimeout(resolve, delay))
+        delay = Math.min(delay * 2, 300000)
+        productionState.value.retryDelay = delay
+        continue
+      }
+      // ★ 空内容视为失败:success=true 但内容为空说明模型没有真正输出
+      if (!result.content || result.content.trim().length === 0) {
+        logError('callAgentWithRetry', '[' + agent + '] 返回成功但内容为空(#' + productionState.value.retryCount + '),视为失败重试')
+        await new Promise(resolve => setTimeout(resolve, delay))
+        delay = Math.min(delay * 2, 300000)
+        productionState.value.retryDelay = delay
+        continue
+      }
+      productionState.value.retryDelay = 2000  // 重置延迟
+
+      return result
+    } catch (e: any) {
+      logError('callAgentWithRetry', `[${agent}] 失败(#${productionState.value.retryCount})`, `${e?.message || e}`)
+
+      // 等待后再重试
+      await new Promise(resolve => setTimeout(resolve, delay))
+
+      // 指数退避,最大 5 分钟
+      delay = Math.min(delay * 2, 300000)
+      productionState.value.retryDelay = delay
+    }
+  }
+}
+
+// ===== 自愈系统:全局暂停与恢复 =====
+const getAgentDisplayName = (agent: string): string => {
+  const map: Record<string, string> = {
+    'Master_Director': '总导演',
+    'Actor_A': '演员A',
+    'Actor_B': '演员B',
+    'Auditor_Prime': '监制'
+  }
+  return map[agent] || agent
+}
+
+const auditScoreClass = (score: number): string => {
+  if (score === -1) return 'audit-score-low'
+  if (score >= 70) return 'audit-score-high'
+  if (score >= 40) return 'audit-score-mid'
+  return 'audit-score-low'
+}
+
+// 各维度分数颜色(基于得分率)
+const auditDimScoreClass = (score: number, maxScore: number): string => {
+  const ratio = maxScore > 0 ? score / maxScore : 0
+  if (ratio >= 0.7) return 'audit-score-high'
+  if (ratio >= 0.4) return 'audit-score-mid'
+  return 'audit-score-low'
+}
+
+const waitForConcurrentAgentsToFinish = async () => {
+  // 等待其他并发 Agent 完成当前发言
+  while (productionState.value.concurrentAgents.length > 0) {
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+}
+
+const handleAgentFailure = async (
+  agent: string,
+  failedMessageId: string,
+  retryPrompt?: string
+) => {
+  // 1. 设置全局暂停状态
+  productionState.value.status = 'paused'
+  productionState.value.waitingForAgent = agent
+  productionState.value.pausedReason = `等待 ${getAgentDisplayName(agent)} 恢复`
+  productionState.value.failedMessageId = failedMessageId
+
+  logWarn('handleAgentFailure', `⚠️ 全局暂停:${productionState.value.pausedReason}`)
+
+  // 2. 等待其他并发角色完成
+  await waitForConcurrentAgentsToFinish()
+
+  // 3. 无限重试直到成功
+  while (true) {
+    try {
+      // 如果有重试提示词,用重试提示词;否则重新调用
+      const prompt = retryPrompt || buildRetryPrompt(agent, failedMessageId)
+      const correctContent = await callAgentWithRetry(agent as any, {
+        messages: [{ role: 'user', content: prompt }]
+      })
+
+      if (!correctContent.success) {
+        throw new Error(correctContent.error || 'Agent 返回失败')
+      }
+
+      // 4. 回滚并替换失败发言
+      const idx = dialogueLog.value.findIndex(m => m.id === failedMessageId)
+      if (idx !== -1) {
+        // 替换失败内容
+        dialogueLog.value[idx].content = correctContent.content
+        dialogueLog.value[idx].timestamp = getTimestamp()
+        logSuccess('handleAgentFailure', `[${agent}] 内容已替换`)
+      } else {
+        // 如果消息已被移除(场景变化),添加新消息
+        dialogueLog.value.push({
+          id: crypto.randomUUID(),
+          type: 'dialogue',
+          role: 'character',
+          speaker: getAgentDisplayName(agent),
+          content: correctContent.content,
+          timestamp: getTimestamp()
+        })
+        logInfo('handleAgentFailure', `[${agent}] 添加恢复内容到日志`)
+      }
+
+      // 5. 恢复演绎
+      productionState.value.status = 'running'
+      productionState.value.waitingForAgent = ''
+      productionState.value.pausedReason = ''
+      productionState.value.failedMessageId = ''
+      logSuccess('handleAgentFailure', `✅ ${getAgentDisplayName(agent)} 已恢复,演绎继续`)
+
+      break
+    } catch (e: any) {
+      // 继续重试
+      logError('handleAgentFailure', `[${agent}] 恢复失败,继续等待`, `${e?.message || e}`)
+      await new Promise(resolve => setTimeout(resolve, 5000))
+    }
+  }
+}
+
+// 构建重试提示词
+const buildRetryPrompt = (agent: string, failedMessageId: string): string => {
+  // 找到失败的消息内容
+  const failedMsg = dialogueLog.value.find(m => m.id === failedMessageId)
+  const scene = scenes.value[currentSceneIndex.value]
+
+  return `你之前的回复失败了。请重新生成一个合适的回复。
+当前场景:${scene?.title || '未知'}
+场景描述:${scene?.description || '无'}
+原失败回复:${failedMsg?.content || '(无内容)'}
+请重新扮演你的角色,生成一段符合角色设定的回复。`
+}
+
+// ===== 响应式状态 =====
+const productionProjectTitle = ref('')  // 用于检测是否同一项目
+
+const characters = ref<Character[]>([])
+const expandedCharId = ref<string | null>(null)
+const dialogueLog = ref<DialogueMessage[]>([])
+const showTimelineView = ref(true)  // true=时间线视图 false=群聊视图
+const isRunning = ref(false)
+
+// ===== 自愈系统:演绎状态 =====
+const productionState = ref<ProductionState>({
+  status: 'idle',
+  pausedReason: '',
+  waitingForAgent: '',
+  concurrentAgents: [],
+  failedMessageId: '',
+  retryCount: 0,
+  retryDelay: 2000
+})
+
+const messagesRef = ref<HTMLElement | null>(null)
+
+// 当前正在演绎的角色(status=speaking 或最近一次参与演绎)
+const activeCharacters = computed(() =>
+  characters.value.filter(c => c.status === 'speaking')
+)
+
+// 群聊视图:按发言者分组消息(相邻同speaker合并)
+interface ChatGroup {
+  type: 'system' | 'speaker'
+  speakerName: string
+  speakerRole: string
+  avatar: string
+  messages: DialogueMessage[]
+}
+const chatMessageGroups = computed<ChatGroup[]>(() => {
+  const groups: ChatGroup[] = []
+  for (const msg of dialogueLog.value) {
+    if (msg.type === 'system' || msg.role === 'system') {
+      // 系统消息:每个单独成组
+      groups.push({ type: 'system', speakerName: msg.speaker, speakerRole: 'system', avatar: '📢', messages: [msg] })
+    } else {
+      const last = groups[groups.length - 1]
+      // 同speaker且类型相同,合并到上一组(排除系统消息)
+      if (last && last.type === 'speaker' && last.speakerRole === msg.role && last.speakerName === msg.speaker) {
+        last.messages.push(msg)
+      } else {
+        const char = characters.value.find(c => c.name === msg.speaker)
+        const roleMap: Record<string, string> = {
+          director: '🎬', actor_a: '🎭', actor_b: '🎪', narrator: '📖', character: '👤'
+        }
+        groups.push({
+          type: 'speaker',
+          speakerName: msg.speaker,
+          speakerRole: msg.role,
+          avatar: char?.avatar || roleMap[msg.role] || '💬',
+          messages: [msg]
+        })
+      }
+    }
+  }
+  return groups
+})
+
+// ===== 日志系统 =====
+interface LogEntry {
+  timestamp: string
+  level: 'info' | 'warn' | 'error' | 'success'
+  category: string
+  message: string
+  details?: string
+}
+
+const logs = ref<LogEntry[]>([])
+const showLogs = ref(false)
+
+// 监制评估结果（历史列表 + 最新快速访问）
+interface AuditResult {
+  id: string
+  timestamp: string
+  sceneTitle: string
+  score: number
+  threshold: number
+  dimensions: { name: string; score: number; maxScore: number; reason: string }[]
+  passed: boolean
+  reason: string
+  missing: string
+  fabricated?: string
+}
+const auditResults = ref<AuditResult[]>([])
+const lastSceneAuditResult = computed(() => auditResults.value.length > 0 ? auditResults.value[auditResults.value.length - 1] : null)
+
+const AUDIT_THRESHOLD = 70
+
+const addLog = (level: LogEntry['level'], category: string, message: string, details?: string) => {
+  const now = new Date()
+  const timestamp = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`
+  logs.value.push({ timestamp, level, category, message, details })
+  // 保留最近100条日志
+  if (logs.value.length > 100) logs.value = logs.value.slice(-100)
+}
+
+const logInfo = (category: string, message: string, details?: string) => addLog('info', category, message, details)
+const logWarn = (category: string, message: string, details?: string) => addLog('warn', category, message, details)
+const logError = (category: string, message: string, details?: string) => addLog('error', category, message, details)
+const logSuccess = (category: string, message: string, details?: string) => addLog('success', category, message, details)
+
+const outlineData = ref<OutlineData>({})
+const outlineRawContent = ref('')
+const hasOutline = computed(() => !!outlineData.value.title)
+
+// 场景状态
+const scenes = ref<Scene[]>([])
+const currentSceneIndex = ref(0)
+const currentEventIndex = ref(0)
+const totalScenes = computed(() => scenes.value.length)
+const currentScene = computed(() => scenes.value[currentSceneIndex.value] || null)
+
+// 从章节内容提取摘要(取前80字)
+function extractSummary(content: string): string {
+  const clean = content.replace(/【第\d+章[^】]*】\n?/g, '').trim()
+  const first = clean.split(/[。!?\n]/)[0] || clean.slice(0, 80)
+  return first.length > 80 ? first.slice(0, 80) + '...' : first
+}
+
+// ★ 断点续跑专用
+const runningPhase = ref<'idle' | 'parsing_scenes' | 'creating_characters' | 'narrating' | 'acting' | 'judging'>('idle')
+const eventTurnCount = ref(0)
+const sceneRetryCount = ref(0)
+
+// ★ 是否有已保存的演绎进度
+const hasResumableState = ref(false)
+
+// UI 状态
+const dialogueExpandedId = ref<string | null>(null)
+const scriptExpanded = ref(false)
+// ★ 已解析的地基(演绎重置时保留)
+const parsedScenes = ref<Scene[]>([])
+const parsedCharacters = ref<Character[]>([])
+function toggleScriptExpand() { scriptExpanded.value = !scriptExpanded.value }
+const containerRef = ref<HTMLElement | null>(null)
+const dialogueAreaRef = ref<HTMLElement | null>(null)
+const chaptersRef = ref<HTMLElement | null>(null)
+
+// 总导演判定记录
+interface JudgmentEntry {
+  id: string
+  timestamp: string
+  sceneTitle: string
+  eventIndex: number
+  action: string
+  actorOrder?: string[]
+  redoTarget?: string
+  redoReason?: string
+}
+const judgments = ref<JudgmentEntry[]>([])
+const { sizes, onMouseDown } = useResizable([20, 50, 30], () => containerRef.value)
+const { sizes: sizesV, onMouseDown: onMouseDownV } = useResizableV([60, 40], () => dialogueAreaRef.value)
+const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35], () => chaptersRef.value)
+
+// 流式状态
+const streamingStatus = computed(() => {
+  if (directorStream.isStreaming.value) return { text: '🎬 总导演分析中...', active: true }
+  if (actorAStream.isStreaming.value) return { text: '🎭 演员A表演中...', active: true }
+  if (actorBStream.isStreaming.value) return { text: '🎪 演员B表演中...', active: true }
+  return { text: isRunning.value ? '处理中' : '待机', active: isRunning.value }
+})
+
+// ===== 工具函数 =====
+// 过滤模型思考内容(MiniMax/DeepSeek输出中的thinking标签)
+const filterThinkingContent = (content: string): string => {
+  // Step 1: 过滤XML标签(DeepSeek等模型)
+  let result = content
+    .replace(/<thinking>[\s\S]*?<\/thinking>/g, '')
+    .replace(/<thinking>/g, '')
+    .replace(/<\/thinking>/g, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/g, '')
+    .replace(/<reasoning>/g, '')
+    .replace(/<\/reasoning>/g, '')
+
+  // Step 2: 过滤MiniMax纯文本思考(不带标签的自然语言思考)
+  result = result
+    // 模式1: 以【现在状态/当前状态/目前处境】开头
+    .replace(/[【]+\s*(?:现在|当前|目前)\s*(?:状态|情况|处境)[::]\s*[^】]+[】]+/g, '')
+    // 模式2: 包含演绎指导,如【要用什么样的语气】
+    .replace(/[【]+[^】]*(?:要用什么样的|该怎么|如何|怎么去)[^】]*[】]+/g, '')
+    // 模式3: 状态分析开头,如【现在他】【此刻她】
+    .replace(/[【]+\s*(?:现在|此刻|此时|这个\w+中?)\s*(?:他|她|它|这)[^】]{10,}[】]+/g, '')
+
+  // Step 3: 清理多余空白
+  result = result.replace(/\n{3,}/g, '\n\n').trim()
+  return result
+}
+
+const debugLogLines: string[] = []
+const writeDebugLog = (category: string, message: string) => {
+  const ts = getTimestamp()
+  const line = `[${ts}] [${category}] ${message}`
+  debugLogLines.push(line)
+  console.log(`[DEBUG ${category}]`, message)
+}
+
+const getTimestamp = () => {
+  const h = new Date().getHours().toString().padStart(2, '0')
+  const m = new Date().getMinutes().toString().padStart(2, '0')
+  return `${h}:${m}`
+}
+
+const scrollToBottom = async () => {
+  await nextTick()
+  if (messagesRef.value) {
+    messagesRef.value.scrollTop = messagesRef.value.scrollHeight
+  }
+}
+
+const dialogueIcon = (role: string): string => {
+  const icons: Record<string, string> = {
+    system: '🎬',
+    actor_a: '🎭',
+    actor_b: '🎪',
+    extra: '👤',
+    director: '🎬',
+    narrator: '📖',
+
+    character: '👤'
+  }
+  return icons[role] || '💬'
+}
+
+const isMsgStreaming = (msg: DialogueMessage): boolean => {
+  if (!streamingStatus.value.active) return false
+  return msg.id === dialogueLog.value[dialogueLog.value.length - 1]?.id
+}
+
+const toggleDialogueExpand = (id: string) => {
+  dialogueExpandedId.value = dialogueExpandedId.value === id ? null : id
+}
+
+const toggleCharExpand = (id: string) => {
+  const char = characters.value.find(c => c.id === id)
+  if (!char) return
+
+  // 在时间线中添加/切换角色详情消息
+  const existingIdx = dialogueLog.value.findIndex(m => m.type === 'character' && m.speaker === char.name)
+  if (existingIdx >= 0) {
+    // 切换展开状态
+    dialogueLog.value[existingIdx].expanded = !dialogueLog.value[existingIdx].expanded
+  } else {
+    // 添加新的角色详情消息
+    dialogueLog.value.push({
+      id: crypto.randomUUID(),
+      type: 'character',
+      role: 'character',
+      speaker: char.name,
+      content: `【${char.role}】${char.profile.slice(0, 100)}...`,
+      summary: `【${char.role}】${char.name}`,
+      profile: char.profile,
+      expanded: true,
+      timestamp: getTimestamp()
+    })
+    scrollToBottom()
+  }
+  expandedCharId.value = expandedCharId.value === id ? null : id
+}
+
+// ===== 核心逻辑:剧本加载 =====
+// skipRestore: true = 跳过恢复(全新开始),false = 自动恢复已有状态(断点续跑)
+async function loadOutlineFromScriptFactory(silent = false, skipRestore = false) {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const content = await invoke<string>('read_shared_file', { filename: 'outline_for_production.json' })
+    const data = JSON.parse(content)
+
+    // outlineRawContent = 完整剧本原文,总导演分析时必须使用
+    outlineRawContent.value = data.architectRawContent || content
+
+    outlineData.value = {
+      title: data.title || ''
+    }
+
+    if (!silent) {
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `📥 已加载剧本《${data.title || '未命名'}》(完整剧本已加载)`,
+        timestamp: getTimestamp()
+      })
+    }
+
+    // 构建章节列表
+    buildChapters()
+
+    // ★ 如果已有演绎状态(同一项目),恢复角色和日志
+    // skipRestore=true 时跳过恢复(用于"重新演绎"时全新开始)
+    if (!skipRestore && outlineData.value.title) {
+      await loadProductionState(outlineData.value.title)
+    }
+    enableSaving()  // 加载完成,允许自动保存
+  } catch (e: any) {
+    outlineRawContent.value = ''
+    outlineData.value = {}
+    const errorMsg = e?.message || String(e)
+    if (!silent) {
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `❌ 加载剧本失败:${errorMsg.includes('not found') || errorMsg.includes('不存在') ? 'outline_for_production.json 文件不存在,请先在剧本工厂生成大纲' : errorMsg}`,
+        timestamp: getTimestamp()
+      })
+    }
+    console.error('[DirectorControl] 加载大纲失败:', e)
+  }
+}
+
+// ★ 演绎状态持久化(全状态保存,使用专用 Tauri 命令)
+let isReadyToSave = false  // 防止初始加载时触发保存
+
+function enableSaving() { isReadyToSave = true }
+
+async function saveProductionState() {
+  if (!isReadyToSave) return
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const data = {
+      title: outlineData.value.title,
+      characters: characters.value,
+      dialogueLog: dialogueLog.value,
+      scenes: scenes.value,
+      currentSceneIndex: currentSceneIndex.value,
+      currentEventIndex: currentEventIndex.value,
+      sceneRetryCount: sceneRetryCount.value,
+      eventTurnCount: eventTurnCount.value,
+      runningPhase: runningPhase.value,
+      judgments: judgments.value,
+      auditResults: auditResults.value,
+      savedAt: new Date().toISOString(),
+    }
+    await invoke('save_production_factory_state', { state: JSON.stringify(data) })
+  } catch (e) { console.error('[saveProductionState]', e) }
+}
+
+async function loadProductionState(title: string): Promise<boolean> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const content = await invoke<string>('load_production_factory_state')
+    if (!content || content === '{}') return false
+    const data = JSON.parse(content)
+    if (data.title !== title) return false
+
+    // 恢复全部状态
+    if (data.characters?.length > 0) characters.value = data.characters
+    if (data.dialogueLog?.length > 0) dialogueLog.value = data.dialogueLog
+    if (data.scenes?.length > 0) scenes.value = data.scenes
+    if (typeof data.currentSceneIndex === 'number') currentSceneIndex.value = data.currentSceneIndex
+    if (typeof data.currentEventIndex === 'number') currentEventIndex.value = data.currentEventIndex
+    if (typeof data.sceneRetryCount === 'number') sceneRetryCount.value = data.sceneRetryCount
+    if (typeof data.eventTurnCount === 'number') eventTurnCount.value = data.eventTurnCount
+    if (data.runningPhase) runningPhase.value = data.runningPhase
+    if (data.judgments?.length > 0) judgments.value = data.judgments
+    if (data.auditResults?.length > 0) auditResults.value = data.auditResults
+    // ★ 有角色或场景数据即视为可恢复(无论 runningPhase 是否 idle)
+    if (data.characters?.length > 0 || data.scenes?.length > 0) {
+      hasResumableState.value = true
+    }
+
+    productionProjectTitle.value = title
+    console.log(`[loadProductionState] 已恢复: 场景${data.scenes?.length || 0}个, 日志${data.dialogueLog?.length || 0}条, 章节${data.chapters?.length || 0}章, runningPhase=${data.runningPhase}`)
+    return data.characters?.length > 0 || data.scenes?.length > 0
+  } catch (e) { /* 文件不存在或其他错误,静默 */ return false }
+}
+
+// ★ 重置演绎状态
+async function resetProductionState() {
+  characters.value = []
+  dialogueLog.value = []
+  scenes.value = []
+  currentSceneIndex.value = 0
+  currentEventIndex.value = 0
+  sceneRetryCount.value = 0
+  runningPhase.value = 'idle'
+  judgments.value = []
+  auditResults.value = []
+  hasResumableState.value = false
+  expandedCharId.value = null
+  productionProjectTitle.value = ''  // ← 新增:清除项目标题,防止再次恢复数据
+
+  // 彻底删除持久化文件(不只是写空JSON)
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('delete_production_factory_state')
+  } catch (e) { console.error('[resetProductionState]', e) }
+
+  dialogueLog.value.push({
+    id: crypto.randomUUID(),
+    type: 'system',
+    role: 'system',
+    speaker: '系统',
+    content: '🗑️ 演绎状态已重置',
+    timestamp: getTimestamp()
+  })
+}
+
+function buildChapters() { /* 章节由出版工厂管理 */ }
+
+// 从完整剧本原文解析各幕内容
+function parseScriptActs(rawScript: string, data: any): any[] {
+  const acts: any[] = []
+  if (!rawScript) {
+    // 无原始剧本,退化为使用 data.acts
+    return (data.acts || []).map((a: any, i: number) => ({
+      id: String(i + 1),
+      number: i + 1,
+      title: a.title || `第${i + 1}幕`,
+      summary: a.summary || '',
+      detail: a.detail || a.summary || ''
+    }))
+  }
+
+  // 用正则匹配提取幕次标题和内容
+  // 格式如 "### 第一幕:起(占25%)" 或 "第一幕" 后跟内容
+  const actPattern = /(?:###\s*)?第([一二三四五六七八九十\d]+)[幕章][::\s]*(.*?)(?=\n|$)/g
+  const actStarts: { num: number, title: string, index: number }[] = []
+  let m
+  while ((m = actPattern.exec(rawScript)) !== null) {
+    const numStr = m[1]
+    const numMap: Record<string, number> = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 }
+    const num = numMap[numStr] || parseInt(numStr) || (actStarts.length + 1)
+    actStarts.push({ num, title: m[2].trim(), index: m.index })
+  }
+
+  if (actStarts.length > 0) {
+    for (let i = 0; i < actStarts.length && i < 10; i++) {
+      const { num, title, index } = actStarts[i]
+      const nextIndex = i < actStarts.length - 1 ? actStarts[i + 1].index : rawScript.length
+      const content = rawScript.substring(index, nextIndex).trim()
+      // 提取第一行作为完整标题(如 "第一幕:起(占25%)")
+      const firstLine = content.split('\n')[0].replace(/^###\s*/, '').trim()
+      const fullTitle = firstLine || `第${num}幕`
+      const detail = content.substring(firstLine.length).trim()
+      const summary = detail.slice(0, 200)
+      acts.push({
+        id: String(num),
+        number: num,
+        title: fullTitle,
+        summary: summary || '(待补充)',
+        detail: detail || '(待补充)'
+      })
+    }
+    return acts
+  }
+
+  // 退化为使用 data.acts
+  return (data.acts || []).map((a: any, i: number) => ({
+    id: String(i + 1),
+    number: i + 1,
+    title: a.title || `第${i + 1}幕`,
+    summary: a.summary || '',
+    detail: a.detail || a.summary || ''
+  }))
+}
+
+// ===== 核心逻辑:总导演解析场景 =====
+// ★ 重要:必须传入完整剧本 outlineRawContent,总导演才能准确提取场景
+async function directorParseScenes(): Promise<Scene[]> {
+  const scriptContent = outlineRawContent.value
+  const prompt = `你是总导演。你的唯一任务是从下面的完整剧本中**忠实提取**场景和事件。
+
+⚠️ 【绝对规则】
+1. 你必须且只能从下面的剧本原文中提取场景--剧本写了什么就拆什么
+2. 禁止自行创作、编造、猜测任何剧本中没有的场景、事件或角色
+3. 场景标题必须来自剧本的幕/章/节标题,描述必须概括剧本对应段落的内容
+4. 事件列表必须逐一对应剧本中的情节点,不得遗漏不得添加
+5. 需要角色必须来自剧本中实际出场的人物
+6. 如果你发现剧本中有你不确定的内容,照原文提取,不要用自己的理解替换
+
+【完整剧本内容--你必须严格遵循】
+${scriptContent}
+
+【任务】
+1. 按剧本的幕/章/节结构,将剧本拆分为场景
+2. 每个场景提取:标题(来自剧本原文)、描述(概括该段落剧情)、事件序列(逐一列出剧本中的情节点)、需要的角色(剧本中实际出场的人物)
+3. 必须覆盖剧本从头到尾的全部内容,不能只提取前半部分
+
+【输出格式--严格遵守】
+
+===场景1===
+标题:(来自剧本的标题)
+描述:(20-40字概括剧情,越短越好)
+事件:
+1. (剧本中的第一个情节点)
+2. (剧本中的第二个情节点)
+3. (继续...)
+需要角色:(剧本中实际出场的角色A、角色B等)
+
+===场景2===
+(同上格式)
+
+(继续覆盖剧本全部内容...)
+
+请严格按照剧本原文提取所有场景。`
+
+  dialogueLog.value.push({
+    id: crypto.randomUUID(),
+    type: 'director',
+    role: 'director',
+    speaker: '总导演',
+    content: '正在分析完整剧本,提取场景和事件序列...',
+    timestamp: getTimestamp()
+  })
+  scrollToBottom()
+
+  let result = await callAgentWithRetry('Master_Director', {
+    system: '【禁止思考】你是总导演。你必须且只能从剧本原文中忠实提取场景。禁止自行创作、编造任何剧本中没有的内容。场景标题必须来自剧本原文,事件必须逐一对应剧本情节点。输出完所有场景后,最后必须输出【完毕】。必须严格按照 ===场景N=== 格式输出。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.7,
+    maxTokens: 16000
+  }, 600000)
+
+  // 对抗制:总导演输出→监制审核→不通过则重试,直到通过为止
+  for (let di = 0; ; di++) {
+    if (!result.success) {
+      throw new Error(`场景解析失败: ${result.error}`)
+    }
+
+    const parsedResult = parseScenesFromDirectorOutput(result.content)
+
+
+
+
+    // ★ 监制审核:让监制 Agent 检查场景解析是否完整
+    let auditPassed = true
+    let auditReason = ''
+    let auditMissing = ''
+
+    // ★ 完整性检查:输出必须有【完毕】标记,否则判定截断
+    const hasCompletionMarker = /【完毕】/.test(result.content)
+    if (parsedResult.length > 0 && !hasCompletionMarker) {
+      writeDebugLog('WARN', '总导演输出缺少【完毕】标记,判定为响应截断')
+      auditPassed = false
+      auditReason = '响应被截断(末尾缺少【完毕】标记)'
+      continue
+    }
+
+
+    try {
+      const auditPrompt = `【任务】你是监制,必须对照完整剧本原文,检查总导演的场景解析是否忠实于剧本。
+
+⚠️ 核心检查点:
+1. 场景是否来自剧本原文?是否存在总导演自行编造的场景?
+2. 场景标题是否对应剧本的幕/章/节?
+3. 事件是否逐一对应剧本中的情节点?有无遗漏或添加?
+4. 角色是否来自剧本中实际出场的人物?
+5. 是否覆盖了剧本从头到尾的全部内容?
+
+【完整剧本原文--这是唯一的对照标准】
+${outlineRawContent.value}
+
+【总导演的场景解析结果】
+${result.content}
+
+【评分标准】
+1. 剧本忠实度（0-40分）：场景是否严格来自剧本？有无编造？
+2. 场景覆盖率（0-30分）：是否覆盖了剧本的全部场景？有无遗漏？
+3. 结局覆盖（0-30分）：最后一个场景是否为剧本的结尾？
+
+总分 = 剧本忠实度 + 场景覆盖率 + 结局覆盖（满分100）
+阈值：总分 ≥ 70 → PASS，总分 < 70 → FAIL
+
+【输出格式——严格按此格式，不得偏离】
+审核结论: PASS 或 FAIL
+总分: XX
+剧本忠实度: XX/40 - 理由
+场景覆盖率: XX/30 - 理由（注意:检查是否遗漏了剧本中任何场景，不只是数数量）
+结局覆盖: XX/30 - 理由
+理由: （一句话说明）
+缺失: （如PASS则写'无'；如FAIL则列出缺失了哪些段落/场景）
+编造: （如无则写'无'；如有则列出总导演编造了哪些剧本中没有的内容）`
+
+      const auditResult = await callAgentWithRetry('Auditor_Prime', {
+        system: '你是监制。你的核心任务是检查总导演的场景解析是否忠实于剧本原文。如果总导演编造了剧本中没有的场景、事件或角色,必须判定 FAIL。严格按格式输出。',
+        messages: [{ role: 'user', content: auditPrompt }],
+        temperature: 0.3,
+        maxTokens: 4000
+      }, 120000)
+
+      if (auditResult.success) {
+        // ★ 监制内容为空 → 直接 FAIL
+        if (!auditResult.content || auditResult.content.trim().length === 0) {
+          writeDebugLog('ERROR', '监制返回成功但内容为空,视为审核失败')
+          auditPassed = false
+          auditReason = '监制未输出任何内容'
+          auditResults.value.push({
+            id: crypto.randomUUID(), timestamp: new Date().toLocaleTimeString(), sceneTitle: '场景解析审核',
+            score: 0, threshold: AUDIT_THRESHOLD,
+            dimensions: [
+              { name: '剧本忠实度', score: 0, maxScore: 40, reason: '监制无输出' },
+              { name: '场景覆盖率', score: 0, maxScore: 30, reason: '监制无输出' },
+              { name: '结局覆盖', score: 0, maxScore: 30, reason: '监制无输出' }
+            ],
+            passed: false, reason: '监制未输出任何内容', missing: '', fabricated: ''
+          })
+        } else {
+        const auditText = auditResult.content
+        writeDebugLog('AUDIT', `监制原文: ${auditText.slice(0, 500)}`)
+        // ★ 预处理:全角→半角
+        const auditTextNorm = auditText
+          .replace(/：/g, ':')
+          .replace(/—/g, '-')
+          .replace(/／/g, '/')
+          .replace(/（/g, '(')
+          .replace(/）/g, ')')
+
+        auditPassed = /审核结论[:]\s*PASS/i.test(auditTextNorm)
+
+        // 解析结构化评分
+        // ★ 健壮解析:兼容 MiniMax 多种实际输出格式
+        const totalMatch = auditTextNorm.match(/总分[:]\s*(\d+)/)
+        const parseDimension = (name: string): { score: number, reason: string } => {
+          // ★ 预处理:全角→半角(统一字符集)
+          const normalized = auditText
+            .replace(/\*\*/g, '')
+            .replace(/：/g, ':')
+            .replace(/—/g, '-')
+            .replace(/／/g, '/')
+            .replace(/（/g, '(')
+            .replace(/）/g, ')')
+            .replace(/\u2014/g, '-')
+          const clean = normalized
+          // 格式1: 名称:XX/100 - 理由(同行)
+          let m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+\s*[-]\s*(.+)'))
+          if (m) return { score: parseInt(m[1]), reason: m[2].trim() }
+          // 格式2: 名称:XX/100\n理由(换行,理由在下一行)
+          m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+\s*\n([\s\S]+?)(?=\n\n|\n[\u4e00-\u9fa5]+:|\n缺失|\n编造|\n理由|$)'))
+          if (m) return { score: parseInt(m[1]), reason: m[2].trim().split('\n').join(' ').slice(0, 100) }
+          // 格式3: 名称:XX/100(无理由,行尾结束)
+          m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+'))
+          if (m) return { score: parseInt(m[1]), reason: '合格' }
+          // 格式4: 名称:XX分
+          m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*分'))
+          if (m) return { score: parseInt(m[1]), reason: '合格' }
+          // 格式5: 名称:XX(只有数字)
+          m = clean.match(new RegExp(name + '[:]\s*(\d+)'))
+          if (m) return { score: parseInt(m[1]), reason: '' }
+          // 格式6: 兜底——在同一行中搜索 "名称" 附近的数字/最大分格式
+          const fullLineRegex = new RegExp('.*' + name + '.*', 'i')
+          for (const line of clean.split('\n')) {
+            if (fullLineRegex.test(line)) {
+              const nums = line.match(/\d+/g)
+              if (nums && nums.length >= 2) {
+                // 取第一个数字作为得分,第二个作为满分(大概)
+                return { score: parseInt(nums[0]), reason: '(自动提取)' }
+              } else if (nums && nums.length === 1) {
+                return { score: parseInt(nums[0]), reason: '(自动提取)' }
+              }
+            }
+          }
+          return { score: 0, reason: '未解析' }
+        }
+        const fidelity = parseDimension('剧本忠实度')
+        const coverage = parseDimension('场景覆盖率')
+        const ending = parseDimension('结局覆盖')
+        // 如果三个维度都未解析到,尝试从总分反推
+        const dimensionSum = fidelity.score + coverage.score + ending.score
+        const totalScore = totalMatch ? parseInt(totalMatch[1]) : (dimensionSum > 0 ? dimensionSum : 0)
+        if (totalScore === 0 && fidelity.reason === '未解析' && coverage.reason === '未解析' && ending.reason === '未解析') {
+          writeDebugLog('AUDIT', `⚠️ 评分解析全失败! fidelity=${fidelity.score} coverage=${coverage.score} ending=${ending.score} auditTextNorm=${auditTextNorm.substring(0, 200)}`)
+        }
+        auditResults.value.push({
+          id: crypto.randomUUID(), timestamp: new Date().toLocaleTimeString(), sceneTitle: '场景解析审核',
+          score: totalScore,
+          threshold: AUDIT_THRESHOLD,
+          dimensions: [
+            { name: '剧本忠实度', score: fidelity.score, maxScore: 40, reason: fidelity.reason },
+            { name: '场景覆盖率', score: coverage.score, maxScore: 30, reason: coverage.reason },
+            { name: '结局覆盖', score: ending.score, maxScore: 30, reason: ending.reason }
+          ],
+          passed: auditPassed,
+          reason: (auditTextNorm.match(/理由[:]([^\n]+)/) || [])[1]?.trim() || '',
+          missing: (auditTextNorm.match(/缺失[:]([^\n]+)/) || [])[1]?.trim() || '',
+          fabricated: (auditTextNorm.match(/编造[:]([^\n]+)/) || [])[1]?.trim() || ''
+        })
+
+        if (!auditPassed) {
+          const reasonMatch = auditTextNorm.match(/理由[:]([^\n]+)/)
+          auditReason = reasonMatch ? reasonMatch[1].trim() : '监制认为场景解析不完整'
+          const missingMatch = auditTextNorm.match(/缺失[:]([^\n]+)/)
+          auditMissing = missingMatch ? missingMatch[1].trim() : ''
+          writeDebugLog('WARN', `监制审核不通过: ${auditReason}`)
+          if (auditMissing) {
+            writeDebugLog('WARN', `缺失内容: ${auditMissing}`)
+          }
+        } else {
+          writeDebugLog('PERSIST', '监制审核通过')
+        }
+        }
+      }
+    } catch (e: any) {
+      writeDebugLog('WARN', `监制审核异常: ${e?.message || e}, 跳过审核`)
+    }
+
+    if (auditPassed) {
+      writeDebugLog('PERSIST', `场景解析完成: ${parsedResult.length}个场景/${result.content.length}字符, 审核通过`)
+      return parsedResult
+    }
+
+    writeDebugLog('WARN', `场景解析审核未通过 #${di+1}: ${auditReason || '审核未知失败'}`)
+
+    // 日志记录对抗轮数,继续重试
+    writeDebugLog('PERSIST', `对抗轮 #${di+1}: 审核未通过(${auditReason}),总导演正在补充...`)    
+    // 每30轮发一次提醒,不阻断对抗继续
+    if (di > 0 && di % 30 === 0) {
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `🔄 监制-总导演对抗已进行 ${di+1} 轮,仍在继续...`,
+        timestamp: getTimestamp()
+      })
+    }
+
+        await new Promise(r => setTimeout(r, 5000))
+
+    // ★ 重试:只让导演补漏,前端合并
+    const existingTitles = parsedResult.map(s => s.title).join('、')
+    const retryPrompt = '【补充遗漏场景--必须严格按照完整剧本原文】\n\n【完整剧本原文--你必须严格遵循】\n' + outlineRawContent.value + '\n\n你已成功解析了以下场景:\n' + existingTitles + '\n\n但监制审核发现不完整:\n理由:' + auditReason + '\n缺失内容:' + (auditMissing || '(请对照剧本自行判断)') + '\n\n【要求】\n1. 严格对照剧本原文,只补充遗漏的场景\n2. 补充的场景必须来自剧本,不得自行编造\n3. 每个===场景N===格式(标题、描述、事件、需要角色)\n4. 不要重复已有场景\n5. 补充完毕输出【补充完毕】。'
+
+    const supplementResult = await callAgentWithRetry('Master_Director', {
+      system: '你是总导演。必须严格按照剧本原文补充遗漏场景,不得自行编造。只输出遗漏场景,不要重复已有场景。',
+      messages: [{ role: 'user', content: retryPrompt }],
+      temperature: 0.5,
+      maxTokens: 8000
+    }, 300000)
+
+    if (supplementResult.success) {
+      const newScenes = parseScenesFromDirectorOutput(supplementResult.content)
+      const existingTitlesSet = new Set(parsedResult.map(s => s.title))
+      for (const ns of newScenes) {
+        if (!existingTitlesSet.has(ns.title)) {
+          parsedResult.push({ ...ns })
+          existingTitlesSet.add(ns.title)
+        }
+      }
+      result = { success: true, content: parsedResult.map((s, i) => '===场景' + (i + 1) + '===\n标题:' + s.title + '\n描述:' + s.description + '\n事件:\n' + s.events.map((e, ei) => (ei + 1) + '. ' + e).join('\n') + '\n需要角色:' + s.requiredChars.join('、')).join('\n\n') }
+    }
+  }
+
+  // TypeScript safety: should never reach here
+  writeDebugLog('ERROR', '场景解析异常退出(for循环意外结束)')
+  return []
+}
+
+function parseScenesFromDirectorOutput(text: string): Scene[] {
+  const scenes: Scene[] = []
+
+  // ★ 安全过滤:确保没有思考标签残留
+  text = filterThinkingContent(text)
+
+  // ★ 调试:记录原始内容前300字
+  const debugRaw = text.slice(0, 300).replace(/\n/g, '↵')
+  addLog('info', 'parseScenes', `原始内容前300字: ${debugRaw}`, `总长${text.length}字`)
+
+  // Layer 0: 尝试 JSON 格式({scenes:[...]} 或 {scenes: [...]})
+  const jsonMatch = text.match(/\{[\s\S]*"scenes"[\s\S]*\}/)
+  if (jsonMatch) {
+    try {
+      const data = JSON.parse(jsonMatch[0])
+      if (Array.isArray(data.scenes)) {
+        addLog('success', 'parseScenes', `JSON格式解析成功,${data.scenes.length}个场景`)
+        return data.scenes.map((s: any, i: number) => ({
+          title: s.title || `场景${i + 1}`,
+          description: s.description || s.desc || '',
+          events: Array.isArray(s.events) ? s.events : (s.eventList || []),
+          requiredChars: Array.isArray(s.requiredChars) ? s.requiredChars : (s.characters || [])
+        }))
+      }
+    } catch { /* not valid JSON, continue */ }
+  }
+
+  // Layer 1: ===场景N=== 分隔(标准格式)
+  const sceneBlocks = text.split(/===场景\d+===/)
+  addLog('info', 'parseScenes', `===场景N=== 分隔结果: ${sceneBlocks.length - 1}块`)
+
+  for (let i = 1; i < sceneBlocks.length && i <= 50; i++) {
+    const block = sceneBlocks[i].trim()
+    if (!block) continue
+
+    const titleMatch = block.match(/标题[::]\s*(.+?)(?:\n|$)/)
+    const descMatch = block.match(/描述[::]\s*([\s\S]*?)(?=事件|需要角色|$)/)
+    const eventsMatch = block.match(/事件[::]\s*([\s\S]*?)(?=需要角色|$)/)
+    const charsMatch = block.match(/需要角色[::]\s*([\s\S]*?)(?===|$)/)
+
+    const title = titleMatch ? titleMatch[1].trim() : `场景${i}`
+    const description = descMatch ? descMatch[1].trim() : ''
+    const eventsText = eventsMatch ? eventsMatch[1].trim() : ''
+    const charsText = charsMatch ? charsMatch[1].trim() : ''
+
+    // 解析事件列表(兼容多种格式)
+    const events: string[] = []
+    const eventLines = eventsText.split('\n')
+    for (const line of eventLines) {
+      const clean = line.trim().replace(/^[\-*#]\s*/, '') // 去掉 - * # 前缀
+      const match = clean.match(/^\d+[.、.、::]\s*(.+)/)
+      if (match) events.push(match[1].trim())
+    }
+
+    // 解析需要的角色
+    const requiredChars = charsText.split(/[,,、/\\]/).map(s => s.trim()).filter(Boolean)
+
+    if (title && (events.length > 0 || description)) {
+      scenes.push({ title, description, events, requiredChars })
+    }
+  }
+
+  // Layer 2: 如果 Layer 1 没有结果,尝试无标记格式
+  if (scenes.length === 0) {
+    addLog('warn', 'parseScenes', 'Layer 1失败,尝试Layer 2无标记格式')
+    // 尝试按连续段落分割(每段≥2行=一个场景)
+    const paragraphs = text.split(/\n\s*\n/).filter(p => p.trim().length > 50)
+    for (let i = 0; i < Math.min(paragraphs.length, 50); i++) {
+      const p = paragraphs[i].trim()
+      // 尝试从段落首行作为标题
+      const firstLine = p.split('\n')[0].replace(/^[#*\-\s]+/, '')
+      const events: string[] = []
+      const lines = p.split('\n')
+      for (const line of lines.slice(1)) {
+        const clean = line.trim().replace(/^[\-*.·]\s*/, '')
+        if (clean.length > 10) {
+          const m = clean.match(/^(\d+)[.、.、::]\s*(.+)/)
+          events.push(m ? m[2].trim() : clean)
+        }
+      }
+      if (firstLine && events.length > 0) {
+        scenes.push({ title: firstLine.slice(0, 60), description: p.slice(0, 200), events, requiredChars: [] })
+      }
+    }
+  }
+
+  // Layer 3: 内容感知解析(终极兜底)--即使没有结构标记,也能从中文叙述文本提取场景
+  if (scenes.length === 0) {
+    addLog('warn', 'parseScenes', 'Layer 2失败,尝试Layer 3内容感知解析')
+
+    // 3.1 预处理:去除思考标签和常见前导废话
+    const clean = text
+      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
+      .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+      .replace(/<output>[\s\S]*?<\/output>/gi, '')
+      .trim()
+
+    // 3.2 识别集/场景编号模式:"第1集:xxx"、"第1章:xxx"、"场景1:xxx"
+    // 匹配 "第N集:标题" 或 "第N集 标题" 或 "【第N集】标题"
+    const episodePattern = /(?:^|[\n\r])[\s]*[【《]?(第[零一二三四五六七八九十百千万\d]+[集章场幕节])[】》]?[::、\s]+([^\n\r【】《》()\(\)]+)/gm
+
+    let match
+    const extractedScenes: Array<{ act: string; title: string; desc: string; items: string[] }> = []
+    let currentAct = '第一部分'
+
+    // 3.3 先识别"幕"结构(第一幕:xxx、第二幕:xxx)
+    const actPattern = /(?:^|[\n\r])[\s]*[*#\s]*[【《]?(第[零一二三四五六七八九十百千万\d]+幕)[】》]?[::]?\s*([^\n\r]+)/gm
+    const actMap = new Map<string, string>()
+    while ((match = actPattern.exec(clean)) !== null) {
+      const actNum = match[1]
+      const actTitle = match[2].replace(/[\*#]/g, '').trim()
+      actMap.set(actNum, actTitle)
+      addLog('info', 'parseScenes:Layer3', `识别幕: ${actNum} ${actTitle}`)
+    }
+
+    // 3.4 提取每一集/场景
+    const lines = clean.split(/\n/)
+    let pendingEpisodeTitle = ''
+    let pendingEpisodeDesc = ''
+    let pendingItems: string[] = []
+    let inList = false
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim()
+      if (!line || line.length < 3) continue
+
+      // 3.4.1 集/场景标题行
+      const epMatch = line.match(/^(?:[【《]?)(第[零一二三四五六七八九十百千万\d]+集)[】》]?[::、]?\s*(.+)/)
+      if (epMatch) {
+        // 保存之前的集
+        if (pendingEpisodeTitle) {
+          extractedScenes.push({
+            act: currentAct,
+            title: pendingEpisodeTitle,
+            desc: pendingEpisodeDesc,
+            items: [...pendingItems]
+          })
+        }
+        pendingEpisodeTitle = epMatch[2].replace(/[\*#。\s]+$/, '').trim()
+        pendingEpisodeDesc = ''
+        pendingItems = []
+        inList = false
+        continue
+      }
+
+      // 章节变体(场/幕/节)
+      const sceneMatch = line.match(/^(?:[【《]?)(第[零一二三四五六七八九十百千万\d]+[场章节])[】》]?[::、]?\s*(.+)/)
+      if (sceneMatch) {
+        if (pendingEpisodeTitle) {
+          extractedScenes.push({ act: currentAct, title: pendingEpisodeTitle, desc: pendingEpisodeDesc, items: [...pendingItems] })
+        }
+        pendingEpisodeTitle = sceneMatch[2].replace(/[\*#。\s]+$/, '').trim()
+        pendingEpisodeDesc = ''
+        pendingItems = []
+        inList = false
+        continue
+      }
+
+      // 更新当前幕
+      const actUpdateMatch = line.match(/^[*#\s]*[【《]?(第[零一二三四五六七八九十百千万\d]+幕)[】》]?[::]?\s*(.+)/)
+      if (actUpdateMatch) {
+        const actNum = actUpdateMatch[1]
+        currentAct = actMap.get(actNum) || actUpdateMatch[2].replace(/[\*#]/g, '').trim()
+      }
+
+      // 3.4.2 列表项(集描述、事件)
+      const bulletMatch = line.match(/^[\-\*·•\.\d]+[\.、::\s]+(.+)/)
+      if (bulletMatch) {
+        const item = bulletMatch[1].replace(/^[\-\*·•\s]+/, '').trim()
+        if (item.length > 5) {
+          // 如果是描述格式(括号内)
+          const parenMatch = item.match(/^([^(\(]+)[(\(](.+)[)\)]/)
+          if (parenMatch && !pendingEpisodeDesc) {
+            pendingEpisodeDesc = parenMatch[2].trim()
+          } else {
+            pendingItems.push(item)
+          }
+          inList = true
+        }
+        continue
+      }
+
+      // 3.4.3 普通段落:作为描述或场景内容
+      if (!inList && pendingEpisodeTitle && line.length > 10 && !line.startsWith('#')) {
+        // 累积描述
+        pendingEpisodeDesc = (pendingEpisodeDesc + ' ' + line).replace(/^[\s\-\*。]+/, '').trim()
+      }
+    }
+    // 保存最后一项
+    if (pendingEpisodeTitle) {
+      extractedScenes.push({ act: currentAct, title: pendingEpisodeTitle, desc: pendingEpisodeDesc, items: [...pendingItems] })
+    }
+
+    addLog('info', 'parseScenes:Layer3', `从叙述文本提取到 ${extractedScenes.length} 个场景`)
+
+    // 3.5 如果上面没有提取到,尝试更宽松的段落扫描
+    if (extractedScenes.length === 0) {
+      const paraBlocks = clean.split(/\n\s*\n/).filter(p => p.trim().length > 80)
+      for (const para of paraBlocks) {
+        const lines2 = para.split('\n')
+        const first = lines2[0].replace(/^[\*#\-\s]+/, '').trim()
+        // 跳过前导说明段落
+        if (/^[让让我我需请]/u.test(first)) continue
+        if (/[??]$/.test(first) || first.length < 10) continue
+
+        const events: string[] = []
+        const chars: string[] = []
+        for (const line of lines2.slice(1)) {
+          const c = line.trim().replace(/^[\-\*·•\d。]+/, '').trim()
+          if (!c || c.length < 5) continue
+          // 如果是角色名(出现人物名字)
+          if (/^[艾伊琳娜陈默莉莉丝克]/u.test(c) || /[角色人物名]/u.test(c)) {
+            const nameMatch = c.match(/^[艾伊琳娜陈默莉莉丝克][\u4e00-\u9fa5]+/)
+            if (nameMatch) chars.push(nameMatch[0])
+          }
+          events.push(c)
+        }
+        if (first && (events.length > 0 || chars.length > 0)) {
+          scenes.push({
+            title: first.slice(0, 50),
+            description: para.trim().slice(0, 200),
+            events: events.slice(0, 10),
+            requiredChars: [...new Set(chars)].slice(0, 5)
+          })
+        }
+      }
+      addLog('info', 'parseScenes:Layer3', `宽松段落扫描:${scenes.length} 个场景`)
+    }
+
+    // 3.6 转换提取结果
+    for (const ep of extractedScenes) {
+      const title = ep.title || '未命名场景'
+      let events: string[] = [...ep.items]
+      // 如果没有事件,用描述生成一个
+      if (events.length === 0 && ep.desc) {
+        events = [ep.desc]
+      }
+      if (events.length > 0 || ep.desc) {
+        scenes.push({
+          title: title.slice(0, 60),
+          description: ep.desc || ep.title,
+          events: events.slice(0, 8),
+          requiredChars: []
+        })
+      }
+    }
+
+    if (scenes.length > 0) {
+      addLog('success', 'parseScenes:Layer3', `内容感知解析成功:${scenes.length} 个场景`)
+    }
+  }
+
+  addLog(scenes.length > 0 ? 'success' : 'error', 'parseScenes', `最终解析结果: ${scenes.length}个场景`)
+  return scenes
+}
+
+// ===== 核心逻辑:总导演创建角色 =====
+async function directorCreateInitialCharacters(scene: Scene): Promise<Character[]> {
+  logInfo('directorCreateInitialCharacters', `开始为场景创建角色`, `scene: ${scene.title}, 需要角色: ${scene.requiredChars.join(', ')}`)
+  const prompt = `你是总导演。根据以下场景需求,创建演出所需的初始角色。
+
+⚠️ 【绝对规则】
+1. 角色必须来自剧本中实际出场的人物,不得自行编造
+2. 角色的性格、背景、关系必须与剧本中的设定一致
+3. 如剧本中对角色有明确描写,必须忠实还原
+
+【完整剧本--角色设定的唯一来源】
+${outlineRawContent.value}
+
+【当前场景信息】
+标题:${scene.title}
+描述:${scene.description}
+事件序列:
+${scene.events.map((e, i) => `${i + 1}. ${e}`).join('\n')}
+需要角色:${scene.requiredChars.join('、')}
+
+【任务】
+1. 从剧本中找出上述角色的设定信息
+2. 如剧本中有明确描写,必须忠实还原;如描写不足,可合理补充但不得与剧本矛盾
+3. 分配演员:
+   - 演员A(主角):1个,场景中最核心的角色
+   - 演员B(重要配角):1-3个,剧情推动中的重要角色
+   - 龙套:场景中需要的配角/路人
+4. 每个角色必须包含完整画像
+
+【输出格式--严格遵守】
+
+===演员A===
+{姓名:xxx}
+{性别:男/女}
+{种族:}
+{身份:}
+{表/里性格:}
+{行事风格:}
+{外貌/穿衣风格:}
+{核心标签(一句话概括人设):}
+{身世背景:}
+{技能能力:}
+{人物关系:}
+
+===演员B===
+(同上格式,1-3个角色)
+
+===龙套===
+(同上格式,场景需要的龙套角色)
+
+请根据剧本创建角色。`
+
+  dialogueLog.value.push({
+    id: crypto.randomUUID(),
+    type: 'director',
+    role: 'director',
+    speaker: '总导演',
+    content: `正在为场景《${scene.title}》创建初始角色...`,
+    timestamp: getTimestamp()
+  })
+  scrollToBottom()
+
+  const result = await callAgentWithRetry('Master_Director', {
+    system: '【禁止思考】你是总导演。角色必须来自剧本中的实际人物,性格背景必须与剧本一致。必须严格按照 ===演员A=== / ===演员B=== / ===龙套=== 分区,每个角色用 {姓名:xxx} 等格式输出。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.8,
+    maxTokens: 8000
+  }, 120000)
+
+  if (!result.success) {
+    throw new Error(`角色创建失败: ${result.error}`)
+  }
+
+  return parseCharactersFromDirectorOutput(filterThinkingContent(result.content))
+}
+
+function parseCharactersFromDirectorOutput(text: string): Character[] {
+  const chars: Character[] = []
+
+  // 先过滤 thinking 内容
+  const cleanText = filterThinkingContent(text)
+
+  // 按分区解析(主路径)
+  const actorAMatch = cleanText.match(/===演员A===([\s\S]*?)(?===演员B===|$)/)
+  const actorBMatch = cleanText.match(/===演员B===([\s\S]*?)(?===龙套===|$)/)
+  const extraMatch = cleanText.match(/===龙套===([\s\S]*?)$/)
+
+  if (actorAMatch) {
+    const block = actorAMatch[1].trim()
+    const charBlocks = block.split(/\n\n+/).filter(b => b.includes('{姓名'))
+    for (const cb of charBlocks) {
+      const char = parseCharacterBlock(cb, '主角', 'actor_a')
+      if (char) chars.push(char)
+    }
+  }
+
+  if (actorBMatch) {
+    const block = actorBMatch[1].trim()
+    const charBlocks = block.split(/\n\n+/).filter(b => b.includes('{姓名'))
+    for (const cb of charBlocks) {
+      const char = parseCharacterBlock(cb, '配角', 'actor_b')
+      if (char) chars.push(char)
+    }
+  }
+
+  if (extraMatch) {
+    const block = extraMatch[1].trim()
+    const charBlocks = block.split(/\n\n+/).filter(b => b.includes('{姓名'))
+    for (const cb of charBlocks) {
+      const char = parseCharacterBlock(cb, '龙套', 'extra')
+      if (char) chars.push(char)
+    }
+  }
+
+  // ★ Fallback:如果没有 ===演员X=== 标记,尝试从自然语言中提取所有 {姓名:xxx} 块
+  if (chars.length === 0) {
+    writeDebugLog('CHAR', `parseCharacters: 无分区标记,启用fallback解析`)
+    // 匹配所有 {姓名:xxx} 或 {姓名:xxx} 格式
+    const allNameBlocks = cleanText.split(/\n\n+/).filter(b => b.includes('{姓名'))
+    for (let i = 0; i < allNameBlocks.length; i++) {
+      const role: '主角' | '配角' | '龙套' = i === 0 ? '主角' : i === 1 ? '配角' : '龙套'
+      const actor: 'actor_a' | 'actor_b' | 'extra' = i === 0 ? 'actor_a' : i === 1 ? 'actor_b' : 'extra'
+      const char = parseCharacterBlock(allNameBlocks[i], role, actor)
+      if (char) chars.push(char)
+    }
+    if (chars.length > 0) {
+      writeDebugLog('CHAR', `fallback解析成功:${chars.map(c => c.name + '(' + c.actor + ')').join(', ')}`)
+    }
+  }
+
+  return chars
+}
+
+function parseCharacterBlock(block: string, role: '主角' | '配角' | '龙套', actor: 'actor_a' | 'actor_b' | 'extra'): Character | null {
+  const nameMatch = block.match(/\{姓名[::]\s*([^}]+)\}/)
+  if (!nameMatch) return null
+
+  const name = nameMatch[1].trim()
+  const avatar = name.charAt(0)
+
+  return {
+    id: crypto.randomUUID(),
+    name,
+    role,
+    avatar,
+    status: 'idle',
+    profile: block.trim(),
+    actor
+  }
+}
+
+// ===== 核心逻辑:动态补充角色 =====
+async function directorAddCharacter(scene: Scene, currentChars: Character[], reason: string): Promise<Character | null> {
+  const existingNames = currentChars.map(c => c.name).join('、')
+
+  const prompt = `你是总导演。当前场景需要补充一个新角色。
+
+【场景信息】
+标题:${scene.title}
+描述:${scene.description}
+
+【已有角色】
+${existingNames}
+
+【补充原因】
+${reason}
+
+【任务】
+创建一个符合场景需求的新龙套角色。
+
+【输出格式】
+{姓名:xxx}
+{性别:男/女}
+{种族:}
+{身份:}
+{表/里性格:}
+{行事风格:}
+{外貌/穿衣风格:}
+{核心标签(一句话概括人设):}
+{身世背景:}
+{技能能力:}
+{人物关系:}
+
+请创建新角色。`
+
+  dialogueLog.value.push({
+    id: crypto.randomUUID(),
+    type: 'director',
+    role: 'director',
+    speaker: '总导演',
+    content: `根据剧情需要,补充新角色...`,
+    timestamp: getTimestamp()
+  })
+  scrollToBottom()
+
+  const result = await callAgentWithRetry('Master_Director', {
+    system: '【禁止思考】你是总导演。只输出一个角色的完整信息,使用 {姓名:xxx} 等格式。不要添加任何其他内容。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.8,
+    maxTokens: 2000
+  }, 120000)
+
+  if (!result.success) return null
+
+  const char = parseCharacterBlock(result.content, '龙套', 'extra')
+  if (char) {
+    dialogueLog.value.push({
+      id: crypto.randomUUID(),
+      type: 'system',
+      role: 'system',
+      speaker: '系统',
+      content: `✨ 新角色登场:${char.name}`,
+      timestamp: getTimestamp()
+    })
+  }
+  return char
+}
+
+// ===== 核心逻辑:总导演旁白 =====
+// ★ 总导演作为旁白,为每个事件/场景提供环境描写、氛围渲染和剧情衔接
+async function directorNarrate(scene: Scene, event: string, eventType: 'scene_open' | 'event_start' | 'event_transition') {
+  const eventTypeLabel = eventType === 'scene_open' ? '场景开场' : eventType === 'event_start' ? '事件开始' : '事件过渡'
+  const dialogueHistory = dialogueLog.value.slice(-8).map(m => `[${m.speaker}] ${m.content.slice(0, 80)}`).join('\n')
+
+  const prompt = `你是总导演兼旁白。请为当前演绎提供旁白叙述。
+
+【完整剧本(供参考)】
+${outlineRawContent.value}
+
+【当前场景】${scene.title}
+${scene.description}
+
+【当前事件】${event}
+
+【叙述类型】${eventTypeLabel}
+
+【最近演绎】
+${dialogueHistory}
+
+【任务】
+用旁白方式叙述,要求:
+- 场景开场:描写环境、氛围、时间、空间,为演员入场铺垫
+- 事件开始:简短过渡,引出即将发生的事件
+- 事件过渡:衔接上下文,渲染转折氛围
+- 旁白应简洁有力(100-200字),不要冗长
+- 不要替演员说话,只做环境铺垫和氛围渲染
+
+只输出旁白文字,不要任何格式标记或解释。`
+
+  const result = await callAgentWithRetry('Master_Director', {
+    system: '你是总导演兼旁白。用简洁有力的文字描写场景环境和氛围,为演员演绎铺路。只输出旁白,不要任何格式。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.7,
+    maxTokens: 8000
+  }, 60000)
+
+  if (result.success) {
+    const cleanContent = filterThinkingContent(result.content)
+
+    // ★ 检测 Prompt 回显:如果内容是对任务描述而不是实际旁白,丢弃
+    const isPromptEcho =
+      cleanContent.toLowerCase().startsWith('the user wants me to be') ||
+      cleanContent.includes('用户希望我') ||
+      cleanContent.includes('让我为当前') ||
+      cleanContent.includes('let me write a narration') ||
+      cleanContent.includes('我需要为当前') ||
+      (cleanContent.toLowerCase().includes('narrat') && cleanContent.toLowerCase().includes('scene')) ||
+      (cleanContent.includes('描述') && cleanContent.includes('场景')) ||
+      (cleanContent.length < 15)
+
+    if (isPromptEcho) {
+      writeDebugLog('NARRATOR', `⚠️ 旁白被丢弃(疑似prompt回显):${cleanContent.slice(0, 60)}...`)
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'narrator',
+        speaker: '旁白',
+        content: `⚠️ 旁白生成失败(疑似模型回显),请重试`,
+        sceneTitle: scene.title,
+        timestamp: getTimestamp()
+      })
+      scrollToBottom()
+    } else {
+      writeDebugLog('NARRATOR', `旁白完成:${cleanContent.slice(0, 30)}...`)
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'narrator',
+        speaker: '旁白',
+        content: cleanContent,
+        sceneTitle: scene.title,
+        timestamp: getTimestamp()
+      })
+      scrollToBottom()
+    }
+  } else {
+    writeDebugLog('NARRATOR', `旁白失败:${result.error || 'unknown'}`)
+    dialogueLog.value.push({
+      id: crypto.randomUUID(),
+      type: 'system',
+      role: 'narrator',
+      speaker: '旁白',
+      content: `⚠️ 旁白超时失败:${result.error || 'unknown'}`,
+      sceneTitle: scene.title,
+      timestamp: getTimestamp()
+    })
+    scrollToBottom()
+  }
+}
+
+// ===== 核心逻辑:演员演绎 =====
+// ★ 演员获得完整剧本上下文 + 全局角色背景,在此基础上延伸剧情
+async function callActor(
+  actorType: 'actor_a' | 'actor_b',
+  char: Character,
+  scene: Scene,
+  event: string,
+  context: string
+) {
+  // 构建全局角色背景(所有已出场角色的设定)
+  const allCharsProfile = characters.value.map(c => {
+    return `[${c.name}] ${c.profile}`
+  }).join('\n\n')
+
+  // 构建全局对话历史(演员需要知道之前发生了什么)
+  const dialogueHistory = dialogueLog.value.map(m => {
+    if (m.type === 'system') return `[系统] ${m.content}`
+    return `[${m.speaker}] ${m.content}`
+  }).join('\n')
+
+  const prompt = `【当前场景:${scene.title}】
+${scene.description}
+
+【当前要演绎的事件】
+${event}
+
+【你的角色】
+角色名:${char.name}
+角色设定:${char.profile}
+
+【所有已出场角色(概要)】
+${allCharsProfile.length > 1500 ? allCharsProfile.slice(0, 1500) + '...' : allCharsProfile}
+
+【最近演绎(最近10条)】
+${dialogueLog.value.slice(-10).map(m => {
+  if (m.type === 'system') return '[系统] ' + m.content;
+  return '[' + m.speaker + '] ' + m.content;
+}).join('\n')}
+
+【指令】
+你是${char.name}。不是写小说，是角色扮演。
+
+🚫 **绝对禁止:**
+- 禁止叙述故事背景或天气环境
+- 禁止描写他人心理或表情
+- 禁止第三人称"她/他/它"叙述
+- 禁止引用剧本原文
+
+✅ **只能做这三件事:**
+1. 🗣 对话: "你说的话"
+2. 👋 动作: (你的身体动作)
+3. 💭 心理: 【你此刻的真实想法】
+
+你的每次输出应该是一句话的动作和对话，直接反应。100-200字足够。
+
+【正确范例】
+(阴沉着脸走上前)"你来这里做什么。"【他来得不是时候】
+(把酒杯推到一边)"这件事跟我没关系。"
+(转身看向窗外)"我不想谈这个。"【每次她来都没好事】
+
+【错误范例】
+他站在酒馆里，想起了过去的一切。（这是小说写作，不是角色扮演）
+
+只输出角色内容，不要任何其他。`
+
+  characters.value = characters.value.map(c =>
+    c.id === char.id ? { ...c, status: 'speaking' } : c
+  )
+
+  const agentName = actorType === 'actor_a' ? 'Actor_A' : 'Actor_B'
+  productionState.value.concurrentAgents.push(agentName)
+
+  let result
+  try {
+    result = await invokeStream(agentName, {
+      system: `你是${char.name}。不是在"演"${char.name},你就是${char.name}本人。
+
+**核心原则:沉浸式角色扮演**
+- 你拥有${char.name}的全部记忆、性格、情感、习惯
+- 你以第一人称视角体验这个世界
+- 你的每句话、每个动作、每个想法都源于角色的真实内心
+- 你不是在"写小说",你是在"生活"--用身体感受、用语言表达
+
+**输出格式(必须遵守):**
+- 对话:直接说,用引号包裹--"你的话"
+- 心理:角色内心独白,用【】--【我的想法】
+- 动作:身体行为,用()--(抬手)
+- 三者自然穿插,像真实生活中那样
+
+**行为规则(最重要):**
+- 你的反应必须符合【表/里性格】和【行事风格】。性格写在角色卡里,第一反应就得是那个性格
+- 对手说什么、你之前做过什么,直接决定回应。不用铺垫、不用层次、不用递进
+- 你不是作家,你在生活。人在情境里直接反应:害怕就害怕,冷静就冷静
+- 禁止通用模板
+
+只输出角色本人的对话/动作/心理,不要剧本分析或导演注释
+- 【】仅限角色此刻真实的内心感受,不是编剧笔记或导演指示
+- 如果你需要思考怎么写,把思考放在输出之外。输出里只能有角色的内容
+`,
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.8,
+      maxTokens: 8000
+    }, 120000)
+  } catch (e: any) {
+    productionState.value.concurrentAgents = productionState.value.concurrentAgents.filter(a => a !== agentName)
+    const placeholderMsgId = crypto.randomUUID()
+    dialogueLog.value.push({ id: placeholderMsgId, type: 'dialogue', role: actorType, speaker: char.name, content: `⚠️ ${char.name}正在等待恢复...`, sceneTitle: scene.title, eventIndex: currentEventIndex.value + 1, timestamp: getTimestamp() })
+    scrollToBottom()
+    await handleAgentFailure(agentName, placeholderMsgId, prompt)
+    throw e
+  }
+
+  productionState.value.concurrentAgents = productionState.value.concurrentAgents.filter(a => a !== agentName)
+
+
+  if (!result.success) {
+    const placeholderMsgId = crypto.randomUUID()
+    dialogueLog.value.push({ id: placeholderMsgId, type: 'dialogue', role: actorType, speaker: char.name, content: `⚠️ ${char.name}正在等待恢复...`, sceneTitle: scene.title, eventIndex: currentEventIndex.value + 1, timestamp: getTimestamp() })
+    await handleAgentFailure(agentName, placeholderMsgId, prompt)
+    scrollToBottom()
+    return
+  }
+
+  if (result.success) {
+    const cleanContent = filterThinkingContent(result.content)
+
+    // ★ 检测 Prompt 回显:演员输出的是对任务描述而不是实际演绎,丢弃
+    const isPromptEcho =
+      cleanContent.toLowerCase().startsWith('the user wants me to be') ||
+      cleanContent.includes('用户希望我') ||
+      cleanContent.includes('让我扮演') ||
+      cleanContent.includes('我需要扮演') ||
+      cleanContent.includes('let me write') ||
+      cleanContent.includes('我是一个角色') ||
+      cleanContent.includes('我会为') ||
+      (cleanContent.toLowerCase().includes('actor') && cleanContent.toLowerCase().includes('character')) ||
+      (cleanContent.includes('我要') && cleanContent.includes('演绎')) ||
+      (cleanContent.length < 15)
+
+    if (isPromptEcho) {
+      writeDebugLog('ACTOR', `⚠️ ${actorType}(${char.name})演绎被丢弃(疑似prompt回显):${cleanContent.slice(0, 60)}...`)
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `⚠️ ${char.name}演绎生成失败(疑似模型回显),请重试`,
+        sceneTitle: scene.title,
+        eventIndex: currentEventIndex.value + 1,
+        timestamp: getTimestamp()
+      })
+      scrollToBottom()
+    } else {
+      writeDebugLog('ACTOR', `${actorType}饰演${char.name}演绎完成,内容长度${cleanContent.length}字`)
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'dialogue',
+        role: actorType,
+        speaker: char.name,
+        content: cleanContent,
+        sceneTitle: scene.title,
+        eventIndex: currentEventIndex.value + 1,
+        timestamp: getTimestamp()
+      })
+      scrollToBottom()
+    }
+  } else {
+    // ★ 自愈系统:先添加占位消息,再交给 handleAgentFailure 回滚替换
+    const placeholderMsgId = crypto.randomUUID()
+    dialogueLog.value.push({
+      id: placeholderMsgId,
+      type: 'dialogue',
+      role: actorType,
+      speaker: char.name,
+      content: `⚠️ ${char.name}正在等待恢复...`,
+      sceneTitle: scene.title,
+      eventIndex: currentEventIndex.value + 1,
+      timestamp: getTimestamp()
+    })
+    await handleAgentFailure(agentName, placeholderMsgId, prompt)
+    scrollToBottom()
+  }
+}
+
+// ===== 核心逻辑:总导演判定(监制级质量判断)=====
+interface DirectorDecision {
+  action: 'continue' | 'next_event' | 'add_char' | 'next_scene' | 'redo_scene' | 'redo_actor'
+  actorOrder?: ('actor_a' | 'actor_b')[]
+  reason?: string
+  redoTarget?: 'actor_a' | 'actor_b'
+  redoReason?: string
+  narrate?: boolean        // 是否在本次演绎前添加旁白
+  narratorContent?: string  // 旁白内容(narrate=true时)
+}
+
+
+// ===== 核心逻辑:监制质量评估(每2轮执行一次)=====
+// 评估当前演绎质量,决定是否需要重来
+async function supervisorCheck(scene: Scene): Promise<{ quality: number; decision: string; target?: string; reason?: string }> {
+  const sceneDialogues = dialogueLog.value
+    .filter(d => d.sceneTitle === scene.title && d.type === 'dialogue')
+    .map(d => `[${d.speaker}] ${d.content}`).join('\n')
+
+  const prompt = `你是资深监制。请评估当前演绎质量(0-100分)。
+
+【评估维度】
+1. 角色一致性(25分)- 演员是否保持角色设定,有无OOC
+2. 剧情合理性(25分)- 情节是否符合剧本逻辑
+3. 文学表现力(25分)- 台词是否有张力,避免流水账
+4. 场景完整性(25分)- 事件是否充分展开
+
+【当前场景】
+${scene.title} - ${scene.description}
+
+【演绎记录】
+${sceneDialogues.slice(-2000) || '(暂无)'}
+
+请用JSON格式回复(严格遵守,不要其他内容):
+{"quality":分数,"decision":"continue表示质量合格/redo表示需要重来","target":"重来时指定actor_a或actor_b","reason":"重来原因(30字以内)"}`
+
+  const result = await callAgentWithRetry('Auditor_Prime', {
+    system: '你是资深监制。评估质量时JSON格式:{"quality":分数,"decision":"continue或redo","target":"actor_a或actor_b","reason":"原因"}。分数<80需要重来,分数<60要暂停通知用户。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.3,
+    maxTokens: 4000
+  }, 60000)
+
+  if (!result.success) return { quality: 90, decision: 'continue' }
+
+  const text = filterThinkingContent(result.content).trim()
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0])
+      return {
+        quality: Number(parsed.quality) || 90,
+        decision: parsed.decision?.toLowerCase() || 'continue',
+        target: parsed.target || 'actor_a',
+        reason: parsed.reason || ''
+      }
+    }
+  } catch (e) { /* ignore */ }
+
+  return { quality: 90, decision: 'continue' }
+}
+
+async function directorJudgeProgress(scene: Scene, dialogueHistory: string): Promise<DirectorDecision> {
+  const retryInfo = sceneRetryCount.value > 0 ? `重试第${sceneRetryCount.value}次` : '首次判定'
+  logInfo('directorJudgeProgress', `开始判定 ${scene.title}`, `${retryInfo}, 对话${dialogueHistory.split('\n').length}条`)
+  const sceneDialogues = dialogueLog.value
+    .filter(d => d.sceneTitle === scene.title && d.type === 'dialogue')
+    .map(d => `[${d.speaker}] ${d.content}`).join('\\n')
+
+  const scriptSummary = outlineRawContent.value
+
+  const prompt = `你是总导演兼监制。请评估当前场景演绎质量,并决定后续操作。
+
+【完整剧本摘要(供参考)】
+${scriptSummary}
+
+【当前场景】
+标题:${scene.title}
+描述:${scene.description}
+目标事件(共${scene.events.length}个):
+${scene.events.map((e, i) => `  ${i + 1}. ${e}`).join('\n')}
+当前进度:第${currentEventIndex.value + 1}个事件
+
+【当前场景演绎记录】
+${sceneDialogues || '(暂无对话)'}
+
+【全局演绎历史(最近20条)】
+${dialogueHistory.slice(-3000)}
+
+【质量评估维度】
+请从以下维度评估当前演绎质量(每项1-10分):
+1. 剧情推进合理性 - 事件是否按剧本逻辑发展
+2. 角色塑造准确性 - 角色行为是否符合设定
+3. 对话文学性 - 台词是否有表现力、避免流水账
+4. 场景完整性 - 当前事件是否充分展开
+
+【判定选项】
+1. continue - 质量合格,当前事件未完成,继续演绎
+2. next_event - 质量合格,当前事件已完成,进入下一个事件
+3. add_char - 质量合格,需要新角色推动剧情
+4. next_scene - 质量合格,本场景所有事件完成,进入下一场景
+5. redo_scene - 质量不合格,当前场景演绎偏离剧本或质量差,需要重演
+6. redo_actor - 某个演员演绎不佳(OOC、流水账、情绪不对),指定该演员重来
+
+【演员调度】
+如果 decision 是 continue,请指定演员出场顺序(根据剧情需要灵活安排):
+- actor_a:演员A先出场
+- actor_b:演员B先出场
+- actor_a,actor_b:演员A先,然后演员B
+- actor_b,actor_a:演员B先,然后演员A
+- actor_a,actor_a:演员A连续演绎两次(情绪递进)
+- actor_b,actor_b:演员B连续演绎两次(情绪递进)
+
+请用以下JSON格式回复(严格遵守,不要其他内容):
+{"assessment":{"合理性":X,"角色塑造":X,"文学性":X,"完整性":X,"总分":X},"reasoning":"简短判断理由(50字以内)","decision":"选项单词","actorOrder":["actor_a"/"actor_b",...],"redoTarget":"actor_a或actor_b(仅redo_actor时填写)","redoReason":"重来原因(仅redo_actor时填写)"}`
+
+  const result = await callAgentWithRetry('Master_Director', {
+    system: '【禁止思考】你是总导演兼监制。你必须严格对照剧本判定演绎是否偏离。如果演员演绎偏离剧本剧情,必须判定 redo_scene 或 redo_actor。用JSON格式回复。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.5,
+    maxTokens: 8000
+  }, 90000)
+
+  if (!result.success) return { action: 'continue', actorOrder: ['actor_a', 'actor_b'] }
+
+  const text = filterThinkingContent(result.content).trim()
+  writeDebugLog('DIRECTOR', `判定完成,内容长度${text.length}字`)
+
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0])
+      const decision = parsed.decision?.trim().toLowerCase()
+      const score = parsed.assessment?.总分 || 0
+      const actorOrder = parsed.actorOrder || ['actor_a', 'actor_b']
+
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'director',
+        speaker: '总导演',
+        content: `📊 质量评估:合理性${parsed.assessment?.合理性 || '?'} 角色塑造${parsed.assessment?.角色塑造 || '?'} 文学性${parsed.assessment?.文学性 || '?'} 完整性${parsed.assessment?.完整性 || '?'} 总分${score} | ${parsed.reasoning || ''}`,
+        timestamp: getTimestamp()
+      })
+
+      if (decision === 'next_scene') {
+        sceneRetryCount.value = 0
+        return { action: 'next_scene' }
+      }
+      if (decision === 'next_event') return { action: 'next_event' }
+      if (decision === 'add_char') return { action: 'add_char' }
+      if (decision === 'redo_scene') {
+        sceneRetryCount.value++
+        return { action: 'redo_scene' }
+      }
+      if (decision === 'redo_actor') {
+        const redoTarget = parsed.redoTarget || 'actor_a'
+        const redoReason = parsed.redoReason || '演绎质量不佳'
+        dialogueLog.value.push({
+          id: crypto.randomUUID(),
+          type: 'system',
+          role: 'director',
+          speaker: '总导演',
+          content: `🔄 导演要求 ${redoTarget === 'actor_a' ? '演员A' : '演员B'} 重来:${redoReason}`,
+          timestamp: getTimestamp()
+        })
+        return { action: 'redo_actor', redoTarget, redoReason, actorOrder }
+      }
+      return { action: 'continue', actorOrder }
+    }
+  } catch (e) { /* JSON解析失败 */ }
+
+  if (text.includes('next_scene')) return { action: 'next_scene' }
+  if (text.includes('next_event')) return { action: 'next_event' }
+  if (text.includes('add_char')) return { action: 'add_char' }
+  if (text.includes('redo_actor')) return { action: 'redo_actor', redoTarget: 'actor_a', redoReason: '导演要求重来' }
+  if (text.includes('redo_scene') || (text.includes('redo') && !text.includes('redo_reason') && !text.includes('原因'))) return { action: 'redo_scene' }
+  return { action: 'continue', actorOrder: ['actor_a', 'actor_b'] }
+}
+
+
+
+
+// ===== 核心逻辑:总导演调度(方案C) =====
+// 纯调度:决定谁上场、给出演绎指示、判断事件是否完成
+async function callDirectorOrchestrate(scene: Scene, event: string, turnCount: number): Promise<{
+  actorOrder: string[]
+  narrate: boolean
+  isEventDone: boolean
+  instruction: string
+}> {
+  const recentDialogue = dialogueLog.value.slice(-8).map(d => `[${d.speaker}] ${d.content.slice(0, 100)}`).join('\n')
+  const charList = characters.value.map(c => `${c.name}(${c.actor === 'actor_a' ? '演员A' : c.actor === 'actor_b' ? '演员B' : '龙套'})`).join('、')
+
+  const prompt = `你是总导演。当前场景《${scene.title}》,正在演绎事件:${event}
+
+【当前场景描述】
+${scene.description}
+
+【角色列表】
+${charList}
+
+【最近演绎内容】
+${recentDialogue}
+
+【第${turnCount + 1}轮调度】
+请决定下一步:
+1. 谁上场演绎?(给出演员顺序)
+2. 是否需要旁白过渡?
+3. 事件是否已经完成?
+
+请用以下JSON格式回复:
+{"actorOrder":["actor_a"/"actor_b"],"narrate":true/false,"isEventDone":true/false,"instruction":"给演员的演绎指示(50字以内)"}`
+
+  const result = await callAgentWithRetry('Master_Director', {
+    system: '【禁止思考】你是总导演,只负责调度。决定谁上场、是否旁白、事件是否完成。用JSON格式回复。不参与演绎。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.5,
+    maxTokens: 4000
+  }, 90000)
+
+  if (!result.success) {
+    return { actorOrder: ['actor_a', 'actor_b'], narrate: false, isEventDone: false, instruction: '' }
+  }
+
+  const text = filterThinkingContent(result.content).trim()
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0])
+      return {
+        actorOrder: parsed.actorOrder || ['actor_a', 'actor_b'],
+        narrate: parsed.narrate ?? false,
+        isEventDone: parsed.isEventDone ?? false,
+        instruction: parsed.instruction || ''
+      }
+    }
+  } catch (e) { /* JSON parse failed */ }
+
+  return { actorOrder: ['actor_a', 'actor_b'], narrate: false, isEventDone: false, instruction: '' }
+}
+
+// ===== 核心逻辑:监制审核裁定(方案C) =====
+// 监制凌驾于总导演之上,审核导演裁定,防止误判和死循环
+async function callAuditorReviewDecision(
+  scene: Scene,
+  directorDecision: DirectorDecision,
+  recentDialogue: string
+): Promise<{
+  verdict: 'agree' | 'disagree'
+  override?: DirectorDecision
+  reason: string
+}> {
+  const charList = characters.value.map(c => `${c.name}(${c.actor})`).join('、')
+
+  const prompt = `你是监制,凌驾于总导演之上。你需要审核总导演的最新裁定。
+
+【当前场景】${scene.title} - ${scene.description}
+
+【导演裁定】
+- 动作:${directorDecision.action}
+- 演员顺序:${directorDecision.actorOrder?.join(' → ') || '默认'}
+- 重来目标:${directorDecision.redoTarget || '无'}
+- 重来原因:${directorDecision.redoReason || '无'}
+
+【最近演绎】
+${recentDialogue.slice(-500)}
+
+【审核要点】
+1. 导演的裁定是否合理?有没有误判(比如明明演得好却要求重来)?
+2. 是否存在死循环风险(反复redo同样的决定)?
+3. 演员顺序是否合理?
+
+请用以下JSON格式回复:
+{"verdict":"agree"/"disagree","override":{"action":"continue"/"next_event"/"next_scene"/"redo_actor"/"redo_scene","actorOrder":["actor_a","actor_b"],"redoTarget":"actor_a或actor_b","redoReason":"原因"},"reason":"审核理由(50字以内)"}`
+
+  const result = await callAgentWithRetry('Auditor_Prime', {
+    system: '【禁止思考】你是监制,凌驾于总导演之上。审核导演裁定,防止误判和死循环。用JSON格式回复。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature: 0.4,
+    maxTokens: 4000
+  }, 90000)
+
+  if (!result.success) {
+    return { verdict: 'agree', reason: '监制调用失败,默认同意导演裁定' }
+  }
+
+  const text = filterThinkingContent(result.content).trim()
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0])
+      return {
+        verdict: parsed.verdict === 'disagree' ? 'disagree' : 'agree',
+        override: parsed.override,
+        reason: parsed.reason || ''
+      }
+    }
+  } catch (e) { /* JSON parse failed */ }
+
+  return { verdict: 'agree', reason: '解析失败,默认同意' }
+}
+
+
+// ★ 重新演绎(保留已解析的场景/角色,只重置演绎状态)
+async function reActProduction() {
+  if (parsedScenes.value.length === 0) {
+    // 如果没有地基,走完整的重新演绎
+    writeDebugLog('PERSIST', '无解析地基,走完整重新演绎')
+    await restartProduction()
+    return
+  }
+
+  if (!confirm('确认重新开始演绎?场景解析结果将保留,但演绎进度将重置。')) return
+
+  // 恢复地基
+  scenes.value = JSON.parse(JSON.stringify(parsedScenes.value))
+
+  // 恢复角色地基(如果有)
+  if (parsedCharacters.value.length > 0) {
+    characters.value = JSON.parse(JSON.stringify(parsedCharacters.value))
+  }
+
+  // 重置演绎状态
+  dialogueLog.value = []
+  currentSceneIndex.value = 0
+  currentEventIndex.value = 0
+  eventTurnCount.value = 0
+  sceneRetryCount.value = 0
+  judgments.value = []
+  auditResults.value = []
+  hasResumableState.value = false
+  runningPhase.value = 'idle'
+  judgments.value = []
+  isRunning.value = false
+  expandedCharId.value = null
+
+  // 删除持久化文件
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('delete_production_factory_state')
+  } catch (e) { /* ignore */ }
+
+  // 直接从演绎循环开始
+  dialogueLog.value.push({
+    id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+    content: '🔄 重新开始演绎(保留场景/角色)', timestamp: getTimestamp()
+  })
+
+  await startProduction()
+}
+
+// ★ 完全重置(连解析结果一起清除)
+async function hardResetProduction() {
+  if (!confirm('确认完全重置?这将清除包括场景解析结果在内的所有数据。')) return
+  parsedScenes.value = []
+  parsedCharacters.value = []
+  await confirmResetProduction()
+}
+
+async function startProduction() {
+  // ★ 根据是否有可恢复状态决定是否恢复旧数据
+  // hasResumableState=true → 继续演绎,恢复旧数据
+  // hasResumableState=false → 全新开始,不恢复
+  const shouldRestore = hasResumableState.value
+  await loadOutlineFromScriptFactory(true, !shouldRestore)
+
+  if (!hasOutline.value) return
+
+  isRunning.value = true
+  enableSaving()  // 允许保存
+
+  // ★ 断点续跑:检查是否有已恢复的状态
+  const isResuming = scenes.value.length > 0
+
+  if (!isResuming) {
+    // 全新开始:清空所有状态
+    characters.value = []
+    dialogueLog.value = []
+    scenes.value = []
+    currentSceneIndex.value = 0
+    currentEventIndex.value = 0
+
+    eventTurnCount.value = 0
+  }
+
+  try {
+    if (!isResuming) {
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `🎬 开始演绎《${outlineData.value.title || '未命名剧本'}》`,
+        timestamp: getTimestamp()
+      })
+
+      // 1. 总导演解析场景(使用完整剧本)
+      scenes.value = await directorParseScenes()
+
+      if (scenes.value.length === 0) {
+        throw new Error('场景解析失败')
+      }
+
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `✅ 解析完成:共${scenes.value.length}个场景`,
+        timestamp: getTimestamp()
+      })
+
+      // ★ 保存已解析的场景作为"地基"
+      parsedScenes.value = JSON.parse(JSON.stringify(scenes.value))
+      writeDebugLog('PERSIST', '解析完成,保存地基:' + scenes.value.length + '个场景')
+    } else {
+      // ★ 断点续跑:恢复进度
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `📍 继续演绎:从场景 ${currentSceneIndex.value + 1}/${scenes.value.length},事件 ${currentEventIndex.value + 1} 恢复`,
+        timestamp: getTimestamp()
+      })
+    }
+
+
+      // ★ 保存已解析的场景作为"地基"(断点续跑也要保存)
+      parsedScenes.value = JSON.parse(JSON.stringify(scenes.value))
+      writeDebugLog('PERSIST', '场景地基已保存:' + scenes.value.length + '个场景')
+    // ★ 标记为正在演绎
+    runningPhase.value = 'acting'
+
+    // 2. 逐场景演绎
+    const startSceneIdx = currentSceneIndex.value
+    for (let sIdx = startSceneIdx; sIdx < scenes.value.length; sIdx++) {
+      currentSceneIndex.value = sIdx
+      const scene = scenes.value[sIdx]
+      // 续跑时保持当前事件索引,新场景才重置
+      if (sIdx > startSceneIdx) currentEventIndex.value = 0
+
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'system',
+        speaker: '系统',
+        content: `\n═══ 场景 ${sIdx + 1}/${scenes.value.length} 《${scene.title}》═══\n${scene.description}`,
+        timestamp: getTimestamp()
+      })
+
+      // 3. 创建/补充角色(每个场景都检查)
+      // 检查当前场景需要的角色是否已存在
+      const existingCharNames = characters.value.map(c => c.name)
+      const neededChars = scene.requiredChars.filter(name => !existingCharNames.includes(name))
+
+      if (sIdx === 0 || neededChars.length > 0) {
+        // 第一个场景 或 需要新角色时,调用总导演创建
+        let newChars = await directorCreateInitialCharacters(scene)
+
+        // ★ 角色创建验证:如果解析失败(返回空数组),用强化 prompt 重试
+        if (newChars.length === 0) {
+          writeDebugLog('CHAR', `角色创建返回空数组,使用强化prompt重试...`)
+          dialogueLog.value.push({
+            id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+            content: '⚠️ 角色创建格式异常,正在重试...',
+            timestamp: getTimestamp()
+          })
+          // 直接手动创建基础角色作为 fallback
+          newChars = scene.requiredChars.map((name, i) => ({
+            id: crypto.randomUUID(),
+            name,
+            gender: '未知',
+            race: '人类',
+            role: i === 0 ? '主角' : '配角',
+            actor: i === 0 ? 'actor_a' as const : i === 1 ? 'actor_b' as const : 'extra' as const,
+            profile: `${name},角色待总导演补充详细设定。`,
+            avatar: '',
+            status: 'speaking' as const,
+            expanded: false
+          }))
+          writeDebugLog('CHAR', `fallback创建${newChars.length}个基础角色: ${newChars.map(c => c.name + '(' + c.actor + ')').join(', ')}`)
+        }
+
+        // 只添加不重复的角色
+        for (const char of newChars) {
+          if (!existingCharNames.includes(char.name)) {
+            characters.value.push(char)
+            dialogueLog.value.push({
+              id: crypto.randomUUID(),
+              type: 'character',
+              role: 'character',
+              speaker: char.name,
+              content: `【${char.role}】${char.profile.slice(0, 100)}...`,
+              summary: `【${char.role}】${char.name} 登场`,
+              profile: char.profile,
+              expanded: false,
+              timestamp: getTimestamp()
+            })
+          }
+        }
+        scrollToBottom()
+      }
+
+      // 4. 总导演旁白开场
+      await directorNarrate(scene, '', 'scene_open')
+
+      // 5. 按事件顺序演绎(群聊式:总导演调度 → 演员演绎 → 监制评估)
+      while (currentEventIndex.value < scene.events.length) {
+        const event = scene.events[currentEventIndex.value]
+
+        dialogueLog.value.push({
+          id: crypto.randomUUID(),
+          type: 'system',
+          role: 'system',
+          speaker: '系统',
+          content: `📍 事件 ${currentEventIndex.value + 1}/${scene.events.length}:${event}`,
+          timestamp: getTimestamp()
+        })
+        scrollToBottom()
+
+        // ★ 保存角色地基
+        parsedCharacters.value = JSON.parse(JSON.stringify(characters.value))
+        writeDebugLog('PERSIST', '角色地基已保存:' + characters.value.length + '个角色')
+        // ★ 总导演调度(方案C:用 callDirectorOrchestrate 替代 directorJudgeProgress)
+        const recentDialogue = dialogueLog.value.slice(-10).map(d => `${d.speaker}:${d.content}`).join('\n')
+        let decision: DirectorDecision = { action: 'continue' }
+        try {
+          // 方案C:总导演纯调度
+          const orchestration = await callDirectorOrchestrate(scene, event, eventTurnCount.value)
+          writeDebugLog('LOOP', `orchestrate: order=[${orchestration.actorOrder}] narrate=${orchestration.narrate} done=${orchestration.isEventDone} instruction=${orchestration.instruction.slice(0, 30)}`)
+
+          // 将 orchestration 结果映射为 DirectorDecision
+          if (orchestration.isEventDone) {
+            decision = { action: 'next_event', actorOrder: orchestration.actorOrder as ('actor_a' | 'actor_b')[] }
+          } else {
+            decision = { action: 'continue', actorOrder: orchestration.actorOrder as ('actor_a' | 'actor_b')[], narrate: orchestration.narrate }
+          }
+
+          // ★ 监制审核导演裁定(方案C新增)
+          if (decision.action === 'redo_scene' || decision.action === 'redo_actor') {
+            const review = await callAuditorReviewDecision(scene, decision, recentDialogue)
+            writeDebugLog('LOOP', `auditor review: verdict=${review.verdict} reason=${review.reason}`)
+            if (review.verdict === 'disagree' && review.override) {
+              writeDebugLog('LOOP', `监制否决导演裁定,override: action=${review.override.action}`)
+              decision = review.override
+              dialogueLog.value.push({
+                id: crypto.randomUUID(), type: 'system', role: 'auditor', speaker: '监制',
+                content: `⚖️ 监制否决导演裁定:${review.reason}`, timestamp: getTimestamp()
+              })
+            }
+          }
+
+          // 记录总导演判定
+          judgments.value.push({
+            id: crypto.randomUUID(),
+            timestamp: getTimestamp(),
+            sceneTitle: scene.title,
+            eventIndex: currentEventIndex.value,
+            action: decision.action,
+            actorOrder: decision.actorOrder,
+            redoTarget: decision.redoTarget,
+            redoReason: decision.redoReason
+          })
+          if (judgments.value.length > 20) judgments.value = judgments.value.slice(-20)
+
+          // ★ 根据总导演决定执行
+          writeDebugLog('LOOP', `judgeProgress returned: action=${decision.action} order=[${decision.actorOrder?.join(',')}]`)
+          if (decision.action === 'next_event') {
+            writeDebugLog('LOOP', `>>> action=next_event, skip actors, advance eventIndex`)
+            currentEventIndex.value++
+            eventTurnCount.value = 0
+            continue
+            writeDebugLog('LOOP', `>>> action=next_event done`)
+          } else if (decision.action === 'next_scene') {
+            writeDebugLog('LOOP', `>>> action=next_scene, break scene loop`)
+            break
+          } else if (decision.action === 'add_char') {
+            try {
+              const newChar = await directorAddCharacter(scene, characters.value, '剧情发展需要新角色登场')
+              if (newChar) characters.value.push(newChar)
+            } catch (e) { console.error('[startProduction] directorAddCharacter error:', e) }
+            continue
+          } else if (decision.action === 'redo_scene') {
+            dialogueLog.value = dialogueLog.value.filter(d => d.sceneTitle !== scene.title || d.role === 'system')
+            currentEventIndex.value = 0
+            eventTurnCount.value = 0
+            dialogueLog.value.push({
+              id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+              content: `🔄 总导演要求重演场景《${scene.title}》`, timestamp: getTimestamp()
+            })
+            continue
+          } else if (decision.action === 'redo_actor') {
+            const redoTarget = decision.redoTarget || 'actor_a'
+            const actorAChars = characters.value.filter(c => c.actor === 'actor_a')
+            const actorBChars = characters.value.filter(c => c.actor === 'actor_b')
+            const redoChar = (redoTarget === 'actor_a' ? actorAChars : actorBChars)[0]
+            if (redoChar) {
+              dialogueLog.value.push({
+                id: crypto.randomUUID(), type: 'system', role: 'director', speaker: '总导演',
+                content: `🔄 ${redoChar.name},再来一次!${decision.redoReason || ''}`, timestamp: getTimestamp()
+              })
+              scrollToBottom()
+              await callActor(redoTarget as 'actor_a' | 'actor_b', redoChar, scene, event, '').catch(e => console.error('[startProduction] redoActor error:', e))
+            }
+            eventTurnCount.value++
+            continue
+          }
+
+          // ★ continue: 执行总导演的调度(旁白 + 演员顺序)
+          if (decision.narrate) {
+            try {
+              await directorNarrate(scene, event, currentEventIndex.value === 0 ? 'event_start' : 'event_transition')
+            } catch (e) { console.error('[startProduction] directorNarrate error:', e) }
+          }
+
+          const actorAChars = characters.value.filter(c => c.actor === 'actor_a')
+          const actorBChars = characters.value.filter(c => c.actor === 'actor_b')
+
+          // 执行总导演指定的演员顺序
+          const order = decision.actorOrder || ['actor_a', 'actor_b']
+          writeDebugLog('LOOP', `decision.action=${decision.action} order=[${order}] actorA=${actorAChars.length} actorB=${actorBChars.length} totalChars=${characters.value.length} eventTurn=${eventTurnCount.value}`)
+          for (const actorType of order) {
+            const chars = actorType === 'actor_a' ? actorAChars : actorBChars
+            if (chars.length > 0) {
+              writeDebugLog('LOOP', `>>> callActor(${actorType}, ${chars[0]?.name}) about to invoke`)
+              const context = dialogueLog.value.slice(-5).map(d => `${d.speaker}:${d.content.slice(0, 100)}`).join('\n')
+              try {
+                await callActor(actorType as 'actor_a' | 'actor_b', chars[0], scene, event, context)
+                writeDebugLog('LOOP', `<<< callActor(${actorType}) returned successfully`)
+              } catch (e) {
+                writeDebugLog('LOOP', `<<< callActor(${actorType}) threw: ${e}`)
+                console.error(`[startProduction] callActor ${actorType} error:`, e)
+              }
+            } else {
+              writeDebugLog('LOOP', `>>> skip ${actorType} (no chars)`)
+            }
+          }
+
+          // ★ 监制评估:每2轮评估一次质量
+          eventTurnCount.value++
+          const maxTurnsPerEvent = 3
+          console.log(`[startProduction] Event${currentEventIndex.value + 1} Turn${eventTurnCount.value} decision=continue`)
+
+          if (eventTurnCount.value >= maxTurnsPerEvent) {
+            // 强制推进
+            dialogueLog.value.push({
+              id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+              content: `⏱️ 事件${currentEventIndex.value + 1}已达${maxTurnsPerEvent}轮,自动推进`, timestamp: getTimestamp()
+            })
+            currentEventIndex.value++
+            eventTurnCount.value = 0
+          } else if (eventTurnCount.value % 2 === 0) {
+            // ★ 监制评估(每2轮)
+            try {
+              const supervisor = await supervisorCheck(scene)
+              dialogueLog.value.push({
+                id: crypto.randomUUID(), type: 'system', role: 'auditor', speaker: '监制',
+                content: `📊 质量评估:${supervisor.quality}分 | ${supervisor.decision === 'continue' ? '✅ 质量合格' : '⚠️ 质量不达标'}`,
+                timestamp: getTimestamp()
+              })
+              scrollToBottom()
+              if (supervisor.quality < 60) {
+                dialogueLog.value.push({
+                  id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+                  content: `🚨 质量严重不达标(${supervisor.quality}分),演绎暂停,请人工介入`, timestamp: getTimestamp()
+                })
+                productionState.value.status = 'paused'
+                productionState.value.pausedReason = '监制判定质量严重不达标,需人工介入'
+                break
+              } else if (supervisor.quality < 80 && supervisor.target) {
+                const actorAChars2 = characters.value.filter(c => c.actor === 'actor_a')
+                const actorBChars2 = characters.value.filter(c => c.actor === 'actor_b')
+                const targetChar = (supervisor.target === 'actor_a' ? actorAChars2 : actorBChars2)[0]
+                if (targetChar) {
+                  dialogueLog.value.push({
+                    id: crypto.randomUUID(), type: 'system', role: 'auditor', speaker: '监制',
+                    content: `🔄 监制要求:${targetChar.name}重来(原因:${supervisor.reason})`, timestamp: getTimestamp()
+                  })
+                  scrollToBottom()
+                  await callActor(supervisor.target as 'actor_a' | 'actor_b', targetChar, scene, event, '').catch(() => {})
+                }
+              }
+            } catch (e) { console.error('[startProduction] supervisorCheck error:', e) }
+          }
+        } catch (e) {
+          console.error('[startProduction] directorJudgeProgress error:', e)
+          dialogueLog.value.push({
+            id: crypto.randomUUID(), type: 'system', role: 'system', speaker: '系统',
+            content: `⚠️ 总导演判定失败,自动推进`, timestamp: getTimestamp()
+          })
+          currentEventIndex.value++
+          eventTurnCount.value = 0
+        }
+      }
+
+      // 6. 场景完成,保存检查点
+      saveProductionState()
+    }
+
+    dialogueLog.value.push({
+      id: crypto.randomUUID(),
+      type: 'system',
+      role: 'system',
+      speaker: '系统',
+      content: `🎉 演绎完成!共${scenes.value.length}个场景`,
+      timestamp: getTimestamp()
+    })
+
+  } catch (e: any) {
+    dialogueLog.value.push({
+      id: crypto.randomUUID(),
+      type: 'system',
+      role: 'system',
+      speaker: '系统',
+      content: `❌ 演绎出错:${e.message}`,
+      timestamp: getTimestamp()
+    })
+    // ★ 出错时保持 runningPhase 非 idle,以便续跑
+    saveProductionState()
+  } finally {
+    isRunning.value = false
+    characters.value = characters.value.map(c => ({ ...c, status: 'idle' }))
+    // ★ 正常结束:标记 idle 并保存
+    runningPhase.value = 'idle'
+    saveProductionState()
+  }
+}
+
+// ★ 自动保存(角色/日志变化时防抖)
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+watch([characters, dialogueLog], () => {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => saveProductionState(), 2000)
+}, { deep: true })
+
+// ===== 生命周期 =====
+let pollInterval: ReturnType<typeof setInterval> | null = null
+let lastOutlineTitle = ''
+
+onMounted(async () => {
+  await loadOutlineFromScriptFactory(true)
+  lastOutlineTitle = outlineData.value.title || ''
+
+  // 每5秒检查剧本是否更新
+  pollInterval = setInterval(async () => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const content = await invoke<string>('read_shared_file', { filename: 'outline_for_production.json' })
+      const data = JSON.parse(content)
+      if (data.title && data.title !== lastOutlineTitle) {
+        console.log('[DirectorControl] 检测到新剧本:', data.title)
+        lastOutlineTitle = data.title
+        await loadOutlineFromScriptFactory(true)
+      }
+    } catch (e) {
+      // 静默失败
+    }
+  }, 5000)
+})
+
+onActivated(async () => {
+  await loadOutlineFromScriptFactory(true)
+  lastOutlineTitle = outlineData.value.title || ''
+})
+
+onUnmounted(() => {
+  if (pollInterval) {
+    clearInterval(pollInterval)
+    pollInterval = null
+  }
+})
+
+async function confirmResetProduction() {
+  if (!confirm('确认重置演绎工厂?这将清除所有当前演绎状态。')) return
+  characters.value = []
+  dialogueLog.value = []
+  scenes.value = []
+  currentSceneIndex.value = 0
+  currentEventIndex.value = 0
+  eventTurnCount.value = 0
+  sceneRetryCount.value = 0
+  isRunning.value = false
+  hasResumableState.value = false
+  runningPhase.value = 'idle'
+  productionProjectTitle.value = ''  // ← 新增:清除项目标题,防止再次恢复数据
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('delete_production_factory_state')
+  } catch (e) {
+    console.error('删除演绎状态失败:', e)
+  }
+  dialogueLog.value.push({
+    id: crypto.randomUUID(),
+    type: 'system',
+    role: 'system',
+    speaker: '系统',
+    content: '🗑️ 演绎工厂已重置',
+    timestamp: getTimestamp()
+  })
+}
+
+
+// ===== 重新演绎:清除状态,从头开始 =====
+async function restartProduction() {
+  if (!confirm('确认重新演绎?这将清除当前进度并从头开始。')) return
+  characters.value = []
+  dialogueLog.value = []
+  scenes.value = []
+  currentSceneIndex.value = 0
+  currentEventIndex.value = 0
+  eventTurnCount.value = 0
+  sceneRetryCount.value = 0
+  judgments.value = []
+  auditResults.value = []
+  hasResumableState.value = false
+  runningPhase.value = 'idle'
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('delete_production_factory_state')
+  } catch (e) { /* ignore */ }
+  await startProduction()
+}
+
+</script>
+
+<style scoped>
+.production-factory { flex: 1; display: flex; flex-direction: column; background: var(--bg); min-height: 0; }
+.factory-header { padding: 12px 24px; border-bottom: 1px solid var(--border); }
+.factory-header h2 { margin: 0; font-size: 18px; }
+.factory-header .subtitle { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.factory-layout { flex: 1; display: flex; align-items: stretch; overflow: hidden; }
+
+.resize-handle { width: 4px; background: var(--border); cursor: col-resize; flex-shrink: 0; }
+.resize-handle-h { height: 4px; background: var(--border); cursor: row-resize; flex-shrink: 0; }
+
+.characters-panel { display: flex; flex-direction: column; background: var(--bg-tertiary); min-width: 0; }
+.panel-header { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+.panel-header h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.agent-status, .outline-status, .writer-status { font-size: 12px; color: var(--text-secondary); }
+.character-list { flex: 1; overflow-y: auto; padding: 8px; }
+
+.character-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; transition: background 0.2s; }
+.character-item:hover { background: var(--bg-hover); }
+.character-item.speaking { background: var(--accent-bg); animation: pulse 1.5s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+.char-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: white; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; flex-shrink: 0; }
+.char-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.char-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.char-role { font-size: 11px; color: var(--text-secondary); }
+.char-expand-icon { font-size: 10px; color: var(--text-secondary); }
+
+.empty-hint { padding: 20px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+
+.dialogue-area { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.dialogue-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.dialogue-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+.status-dot.running { background: var(--success); animation: blink 1s infinite; }
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+.battle-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* 时间线样式 */
+.timeline-item { border-left: 3px solid var(--border); padding: 8px 12px; background: var(--bg-tertiary); border-radius: 0 6px 6px 0; cursor: pointer; transition: all 0.2s; }
+.timeline-item:hover { background: var(--bg-hover); }
+.timeline-item.tl-active { animation: pulse-border 1.5s infinite; }
+@keyframes pulse-border { 0%, 100% { border-left-color: var(--accent); } 50% { border-left-color: var(--accent-light); } }
+
+.tl-director { border-left-color: #a78bfa; }
+.tl-actor_a { border-left-color: #f59e0b; }
+.tl-actor_b { border-left-color: #60a5fa; }
+.tl-character { border-left-color: #10b981; }
+.tl-narrator { border-left-color: #8b5cf6; }
+.tl-system { border-left-color: var(--border); }
+
+.tl-header { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.tl-icon { font-size: 14px; }
+.tl-role { font-weight: 600; color: var(--text); }
+.tl-round { color: var(--text-secondary); font-size: 11px; }
+.streaming-indicator { animation: blink 1s infinite; color: var(--accent); }
+.tl-caret { margin-left: auto; font-size: 10px; color: var(--text-secondary); }
+
+.tl-summary { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+.tl-summary.typing::after { content: '|'; animation: blink 0.8s infinite; }
+.tl-body { margin-top: 8px; padding: 10px; background: var(--bg); border-radius: 4px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+
+.char-detail-text { margin: 0; font-family: inherit; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+
+.outline-panel { display: flex; flex-direction: column; background: var(--bg-tertiary); border-top: 1px solid var(--border); min-height: 0; }
+.scene-indicator { font-size: 12px; color: var(--text-secondary); }
+.outline-content { flex: 1; overflow-y: auto; padding: 12px; }
+.resume-hint { font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; padding: 6px 10px; background: var(--bg-tertiary); border-radius: 4px; }
+.btn-row { display: flex; gap: 8px; }
+.btn-expand-script { background: none; border: 1px solid var(--border); border-radius: 4px; padding: 4px 10px; font-size: 12px; color: var(--text-secondary); cursor: pointer; margin-bottom: 8px; }
+.btn-expand-script:hover { border-color: var(--accent); color: var(--accent); }
+.script-full-text { font-size: 12px; line-height: 1.6; color: var(--text); white-space: pre-wrap; max-height: 300px; overflow-y: auto; background: var(--bg-tertiary); padding: 8px; border-radius: 4px; }
+.scene-display { display: flex; flex-direction: column; gap: 12px; }
+.scene-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.scene-events { display: flex; flex-direction: column; gap: 6px; }
+.event-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg); border-radius: 4px; font-size: 12px; }
+.event-item.completed { opacity: 0.5; text-decoration: line-through; }
+.event-item.active { background: var(--accent-bg); border: 1px solid var(--accent); }
+.event-num { width: 20px; height: 20px; border-radius: 50%; background: var(--border); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
+.event-item.active .event-num { background: var(--accent); color: white; }
+.event-desc { flex: 1; color: var(--text); }
+
+.chapters-panel { display: flex; flex-direction: column; background: var(--bg-tertiary); min-width: 0; overflow: hidden; }
+.manuscript-area { flex: none; display: flex; flex-direction: column; overflow: hidden; }
+.manuscript-content { flex: 1; overflow-y: auto; padding: 20px; }
+.novel-text { line-height: 1.9; color: var(--text); white-space: pre-wrap; font-size: 14px; text-indent: 2em; }
+.audit-area { flex: none; display: flex; flex-direction: column; overflow: hidden; }
+.audit-result-content { flex: 1; overflow-y: auto; padding: 10px 12px; }
+.audit-history-item { padding: 10px; margin-bottom: 8px; border-radius: 6px; border: 1px solid var(--border, #e0e0e0); background: var(--bg-secondary); }
+.audit-history-item.audit-latest { border-color: var(--accent, #3b82f6); background: var(--bg-tertiary); }
+.audit-hist-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.audit-hist-index { font-weight: 700; color: var(--text-secondary); }
+.audit-hist-time { color: var(--text-secondary); }
+.audit-score-hero { display: flex; justify-content: center; margin-bottom: 14px; }
+.audit-score-circle { width: 72px; height: 72px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 3px solid; transition: all 0.3s; }
+.audit-score-circle.audit-score-high { border-color: var(--success, #4caf50); background: rgba(76,175,80,0.08); }
+.audit-score-circle.audit-score-mid { border-color: var(--warning, #f59e0b); background: rgba(251,191,36,0.08); }
+.audit-score-circle.audit-score-low { border-color: var(--danger, #f44336); background: rgba(244,67,54,0.08); }
+.audit-score-big { font-size: 26px; font-weight: 800; line-height: 1; }
+.audit-score-circle.audit-score-high .audit-score-big { color: var(--success, #4caf50); }
+.audit-score-circle.audit-score-mid .audit-score-big { color: var(--warning, #f59e0b); }
+.audit-score-circle.audit-score-low .audit-score-big { color: var(--danger, #f44336); }
+.audit-score-unit { font-size: 11px; color: var(--text-secondary, #888); line-height: 1; }
+.audit-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; letter-spacing: 0.5px; }
+.badge-pass { background: var(--success, #4caf50); color: #fff; }
+.badge-fail { background: var(--danger, #f44336); color: #fff; }
+.audit-dim-list { display: flex; flex-direction: column; gap: 8px; }
+.audit-dim-item { padding: 6px 0; border-bottom: 1px solid var(--border, #eee); }
+.audit-dim-item:last-child { border-bottom: none; }
+.audit-dim-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.audit-dim-name { font-size: 13px; color: var(--text-primary); font-weight: 500; }
+.audit-dim-score-badge { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 8px; }
+.audit-dim-score-badge.audit-score-high { background: rgba(76,175,80,0.12); color: var(--success, #4caf50); }
+.audit-dim-score-badge.audit-score-mid { background: rgba(251,191,36,0.12); color: var(--warning, #f59e0b); }
+.audit-dim-score-badge.audit-score-low { background: rgba(244,67,54,0.12); color: var(--danger, #f44336); }
+.audit-dim-bar-wrap { height: 4px; background: var(--border, #e0e0e0); border-radius: 2px; overflow: hidden; margin-bottom: 3px; }
+.audit-dim-bar { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
+.audit-dim-bar.audit-score-high { background: linear-gradient(90deg, var(--success, #4caf50), #4ade80); }
+.audit-dim-bar.audit-score-mid { background: linear-gradient(90deg, var(--warning, #fbbf24), #f59e0b); }
+.audit-dim-bar.audit-score-low { background: linear-gradient(90deg, var(--danger, #f44336), #f87171); }
+.audit-dim-reason { font-size: 11px; color: var(--text-secondary, #888); line-height: 1.4; }
+.audit-reason-line { margin-top: 8px; font-size: 13px; }
+.audit-missing-line { margin-top: 4px; font-size: 13px; color: var(--warning, #ff9800); }
+.audit-fabricated-line { margin-top: 4px; font-size: 13px; color: var(--danger, #f44336); }
+.scenes-area { flex: none; display: flex; flex-direction: column; overflow: hidden; }
+.chapters-list { flex: 1; overflow-y: auto; padding: 8px; }
+.chapter-item { padding: 10px 12px; border-radius: 6px; cursor: pointer; transition: background 0.2s; margin-bottom: 4px; }
+.chapter-item:hover { background: var(--bg-hover); }
+.chapter-item.active { background: var(--accent-bg); border-left: 3px solid var(--accent); }
+.chapter-item.completed { border-left: 3px solid var(--success); }
+.chapter-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 4px; }
+.chapter-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+.word-count { color: var(--success); }
+.pending { color: var(--text-secondary); font-style: italic; }
+
+.char-detail-panel { padding: 10px 14px; margin: 4px 0 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+.char-detail-name { font-weight: 600; font-size: 13px; color: var(--accent); margin-bottom: 6px; }
+.char-detail-profile { font-size: 12px; line-height: 1.6; color: var(--text-secondary); white-space: pre-wrap; }
+
+.btn-reload-outline { background: none; border: none; cursor: pointer; font-size: 14px; padding: 4px; border-radius: 4px; }
+.btn-reload-outline:hover { background: var(--bg-hover); }
+
+.expand-hint {
+  font-size: 11px;
+  color: var(--accent);
+  cursor: pointer;
+  margin-top: 4px;
+}
+.tl-full {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 章节展开卡片 */
+.chapter-card { cursor: pointer; }
+.chapter-card:hover { background: var(--bg-hover); }
+.chapter-expanded {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.chapter-full-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  max-height: 400px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 日志面板 */
+.log-floating-btn {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: var(--accent, #6366f1);
+  color: white;
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  z-index: 1000;
+  transition: transform 0.2s;
+}
+.log-floating-btn:hover { transform: scale(1.1); }
+
+.log-panel-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1001;
+}
+
+.log-panel {
+  width: 90%;
+  max-width: 800px;
+  max-height: 80%;
+  background: var(--bg, #1e1e2e);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+}
+
+.log-panel-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+}
+
+.log-close-btn {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 18px;
+}
+
+.log-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  max-height: 500px;
+}
+
+.log-entry {
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-family: monospace;
+  background: var(--bg-tertiary);
+}
+
+.log-entry.log-error { border-left: 3px solid #ef4444; }
+.log-entry.log-warn { border-left: 3px solid #f59e0b; }
+.log-entry.log-success { border-left: 3px solid #22c55e; }
+.log-entry.log-info { border-left: 3px solid #3b82f6; }
+
+.log-time { color: var(--text-secondary); margin-right: 8px; }
+.log-cat { color: #a78faa; margin-right: 8px; }
+.log-msg { color: var(--text-primary); }
+.log-detail { color: var(--text-secondary); display: block; margin-top: 4px; }
+
+.log-empty { color: var(--text-secondary); text-align: center; padding: 40px; }
+
+/* ===== 群聊视图样式 ===== */
+.group-chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 系统消息分隔块 */
+.chat-system-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 8px 0;
+}
+.chat-system-line {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  padding: 4px 12px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  max-width: 100%;
+  text-align: center;
+  line-height: 1.5;
+}
+
+/* 发言群组 */
+.chat-turn {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 4px 0;
+}
+.chat-turn.ct-system { display: none; } /* 系统消息已在上面单独处理 */
+
+/* 头像区 */
+.ct-avatar-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 44px;
+  flex-shrink: 0;
+}
+.ct-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  background: var(--bg-tertiary);
+  border: 2px solid var(--border);
+}
+.ct-director .ct-avatar { border-color: #8b5cf6; background: rgba(139,92,246,0.15); }
+.ct-actor_a .ct-avatar { border-color: #3b82f6; background: rgba(59,130,246,0.15); }
+.ct-actor_b .ct-avatar { border-color: #ec4899; background: rgba(236,72,153,0.15); }
+.ct-narrator .ct-avatar { border-color: #10b981; background: rgba(16,185,129,0.15); }
+.ct-character .ct-avatar { border-color: #f59e0b; background: rgba(245,158,11,0.15); }
+.ct-name {
+  font-size: 10px;
+  color: var(--text-secondary);
+  text-align: center;
+  margin-top: 2px;
+  max-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 消息区 */
+.ct-messages {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+/* 气泡 */
+.ct-bubble {
+  position: relative;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  max-width: 85%;
+}
+
+/* 总导演气泡 */
+.ct-director .ct-bubble {
+  background: rgba(139,92,246,0.12);
+  border-color: rgba(139,92,246,0.3);
+}
+
+/* 演员A气泡 */
+.ct-actor_a .ct-bubble {
+  background: rgba(59,130,246,0.12);
+  border-color: rgba(59,130,246,0.3);
+  border-radius: 10px 10px 10px 2px;
+}
+
+/* 演员B气泡 */
+.ct-actor_b .ct-bubble {
+  background: rgba(236,72,153,0.12);
+  border-color: rgba(236,72,153,0.3);
+  border-radius: 10px 10px 2px 10px;
+}
+
+/* 旁白/叙述气泡 */
+.ct-narrator .ct-bubble {
+  background: rgba(16,185,129,0.10);
+  border-color: rgba(16,185,129,0.3);
+  font-style: italic;
+}
+
+/* 角色登场气泡 */
+.ct-character .ct-bubble {
+  background: rgba(245,158,11,0.10);
+  border-color: rgba(245,158,11,0.3);
+  font-size: 12px;
+}
+
+/* 打字中气泡 */
+.ct-bubble-typing {
+  animation: bubblePulse 1.2s ease-in-out infinite;
+}
+@keyframes bubblePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* 气泡内元数据 */
+.bubble-meta {
+  display: block;
+  font-size: 10px;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+.bubble-scene { margin-right: 6px; }
+.bubble-event { margin-left: 6px; }
+.streaming-dot {
+  display: inline-block;
+  margin-right: 4px;
+  animation: blink 0.8s ease-in-out infinite;
+}
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+.ct-bubble-text { color: var(--text-primary); word-break: break-word; white-space: pre-wrap; }
+
+/* 上场角色指示条 */
+.onstage-bar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.onstage-chip {
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: rgba(99,102,241,0.15);
+  border: 1px solid rgba(99,102,241,0.3);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+/* 视图切换按钮 */
+.view-toggle-btn {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.view-toggle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ===== 状态栏 ===== */
+.factory-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: linear-gradient(to right, #1a1a2e, #16213e);
+  border-top: 1px solid #2a2a4a;
+  font-size: 13px;
+  min-height: 38px;
+}
+.status-left { display: flex; align-items: center; gap: 8px; }
+.status-label { color: #888; font-size: 12px; }
+.status-badge { padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+.status-badge.running { background: #1a4a2a; color: #4ade80; border: 1px solid #2a6a3a; }
+.status-badge.paused { background: #4a3a1a; color: #facc15; border: 1px solid #6a5a2a; }
+.status-badge.stopped { background: #3a1a1a; color: #f87171; border: 1px solid #5a2a2a; }
+.status-badge.idle { background: #1a2a3a; color: #94a3b8; border: 1px solid #2a3a4a; }
+.status-paused-info { display: flex; align-items: center; gap: 8px; }
+.pause-reason { color: #fbbf24; }
+.retry-count { color: #f97316; }
+.retry-delay { color: #6b7280; }
+.status-center { flex: 1; display: flex; align-items: center; gap: 12px; }
+.scene-progress { color: #94a3b8; font-size: 12px; }
+.progress-bar-outer { flex: 1; max-width: 200px; height: 6px; background: #2a2a4a; border-radius: 3px; overflow: hidden; }
+.progress-bar-inner { height: 100%; background: linear-gradient(to right, #6366f1, #8b5cf6); border-radius: 3px; transition: width 0.3s; }
+.status-right { display: flex; align-items: center; gap: 12px; }
+.concurrent-agents { color: #f97316; font-size: 12px; }
+.char-count { color: #6b7280; font-size: 12px; }
+
+
+
+.btn-reparse-production:hover { background: var(--danger, #e74c3c) !important; color: white !important; border-color: var(--danger, #e74c3c) !important; }
+</style>

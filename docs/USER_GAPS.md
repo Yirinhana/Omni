@@ -1,0 +1,33 @@
+# User-Perspective Gaps
+
+This file tracks the highest-value product gaps from a normal author's point of view.
+
+## Missing Control Surfaces
+
+- Project-level creation settings: target length, genre conventions, tone, forbidden tropes, reader promise, and platform style.
+- A persistent setting bible editor for world rules, characters, factions, objects, and continuity constraints.
+- Chapter-level rewrite controls: rewrite from outline, rewrite from current draft, edit manually, approve manually, or send back to planning.
+- Visible cost and iteration budget by chapter, not only global token totals.
+- Manual checkpoints before moving from script to production and from production to publishing.
+
+## Missing Visibility
+
+- A health dashboard showing state file availability, approved chapter count, summary consistency, duplicate titles, and forced approval risk.
+- Diff views between generated versions, especially before accepting rewrites or refinements.
+- A review queue that ranks chapters by severity instead of leaving users to inspect every chapter manually.
+- Clear explanation of whether the system is using direct API role routing or external Agent processes.
+
+## Workflow Risks
+
+- A chapter marked approved should never be treated as healthy unless it has non-empty content, review evidence, and no forced-pass marker.
+- Summary and chapter state must stay one-to-one; duplicate summaries contaminate future context.
+- Very large target chapter counts should be opt-in and tested with a short pilot run first.
+- Automatic chapter reordering or splitting should require user confirmation when it changes published structure.
+
+## Near-Term Product Priorities
+
+1. Keep the project health page visible from the dashboard and top navigation.
+2. Add consistency repair actions for duplicated summaries and duplicated titles.
+3. Change forced approval into a manual intervention state.
+4. Move length and style constraints into a project settings model.
+5. Add version comparison before accepting regenerated or refined text.

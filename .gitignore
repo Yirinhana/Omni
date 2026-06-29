@@ -1,0 +1,11 @@
+node_modules/
+target/
+target2/
+*.exe
+*.pdb
+dist/
+.DS_Store
+Thumbs.db
+*.log
+api_keys.json
+.env
