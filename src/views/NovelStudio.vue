@@ -60,6 +60,39 @@
       </div>
     </section>
 
+    <section class="comic-panel">
+      <div class="section-heading">
+        <h2>AI 漫剧提示词生产</h2>
+        <span>{{ comicStatus }}</span>
+      </div>
+      <div class="comic-controls">
+        <label>
+          章节来源
+          <select v-model="selectedChapterKey" class="select-input">
+            <option value="">选择章节</option>
+            <option v-for="chapter in chapterOptions" :key="chapter.key" :value="chapter.key">
+              {{ chapter.sourceLabel }} - 第{{ chapter.index + 1 }}章 {{ chapter.title || '未命名' }}
+            </option>
+          </select>
+        </label>
+        <label>
+          画面风格
+          <input v-model="comicStyle" class="text-input" placeholder="例：国风玄幻漫剧、厚涂、电影感灯光" />
+        </label>
+        <label>
+          单章镜头数
+          <input v-model.number="shotTarget" class="number-input" type="number" min="4" max="40" step="1" />
+        </label>
+        <button class="btn primary" :disabled="!selectedChapter || comicGenerating" @click="generateComicPrompts">
+          {{ comicGenerating ? '生成中' : '生成漫剧提示词' }}
+        </button>
+      </div>
+      <div v-if="comicError" class="comic-error">{{ comicError }}</div>
+      <div v-if="comicLiveContent || comicResult" class="comic-output">
+        <pre>{{ comicLiveContent || formattedComicResult }}</pre>
+      </div>
+    </section>
+
     <section class="role-summary-band">
       <div class="section-heading">
         <h2>模型角色矩阵</h2>
@@ -81,6 +114,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { PROVIDER_PRESETS, useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
+import { useAgentStream } from '@/composables/useAgentStream'
 import { STUDIO_ARTIFACTS, STUDIO_STAGES, type StudioArtifact } from '@/utils/novelStudioArchitecture'
 
 interface ArtifactState extends StudioArtifact {
@@ -90,10 +124,44 @@ interface ArtifactState extends StudioArtifact {
   summary: string
 }
 
+interface ChapterOption {
+  key: string
+  source: 'publishing' | 'refinery'
+  sourceLabel: string
+  index: number
+  title: string
+  content: string
+  summary: string
+}
+
+interface ComicPromptState {
+  generatedAt: string
+  style: string
+  shotTarget: number
+  sourceChapter: {
+    source: string
+    index: number
+    title: string
+    summary: string
+  }
+  sceneScript: string
+  storyboard: string
+  visualPrompts: string
+}
+
 const configStore = useFactoryConfigStore()
+const comicStream = useAgentStream()
 const stages = STUDIO_STAGES
 const artifacts = STUDIO_ARTIFACTS
 const loading = ref(false)
+const comicGenerating = ref(false)
+const comicStatus = ref('等待选择章节')
+const comicError = ref('')
+const comicStyle = ref('国风玄幻漫剧，电影感灯光，角色辨识度强，画面适合竖屏短剧')
+const shotTarget = ref(12)
+const selectedChapterKey = ref('')
+const chapterOptions = ref<ChapterOption[]>([])
+const comicResult = ref<ComicPromptState | null>(null)
 const selectedKey = ref(artifacts[0]?.key || '')
 const artifactStates = ref<ArtifactState[]>(artifacts.map(artifact => ({
   ...artifact,
@@ -131,6 +199,9 @@ const roleHints: Record<FactoryRoleKey, string> = {
 
 const selectedArtifact = computed(() => artifactStates.value.find(item => item.key === selectedKey.value))
 const loadedCount = computed(() => artifactStates.value.filter(item => item.loaded).length)
+const selectedChapter = computed(() => chapterOptions.value.find(chapter => chapter.key === selectedChapterKey.value) || null)
+const comicLiveContent = computed(() => comicStream.isStreaming.value ? comicStream.content.value : '')
+const formattedComicResult = computed(() => comicResult.value ? JSON.stringify(comicResult.value, null, 2) : '')
 const roleRows = computed(() => Object.entries(configStore.config.roles).map(([key, cfg]) => ({
   key,
   label: roleLabel(key as FactoryRoleKey),
@@ -198,7 +269,189 @@ async function refreshArtifacts() {
       artifact.error = error instanceof Error ? error.message : String(error)
     }
   }))
+  rebuildChapterOptions()
   loading.value = false
+}
+
+function rebuildChapterOptions() {
+  const options: ChapterOption[] = []
+  const publishing = artifactStates.value.find(item => item.key === 'publishing')
+  const refinery = artifactStates.value.find(item => item.key === 'refinery')
+
+  for (const chapter of extractChapters(publishing?.content || '', 'publishing')) {
+    options.push(chapter)
+  }
+  for (const chapter of extractChapters(refinery?.content || '', 'refinery')) {
+    options.push(chapter)
+  }
+
+  chapterOptions.value = options
+  if (!selectedChapterKey.value && options.length > 0) selectedChapterKey.value = options[0].key
+  comicStatus.value = options.length > 0 ? `可生成 ${options.length} 个章节` : '未找到可用章节'
+}
+
+function extractChapters(raw: string, source: 'publishing' | 'refinery'): ChapterOption[] {
+  if (!raw.trim()) return []
+  try {
+    const state = JSON.parse(raw)
+    const candidates = source === 'publishing'
+      ? Array.isArray(state.chapters) ? state.chapters : []
+      : Array.isArray(state.refinedChapters) ? state.refinedChapters : Array.isArray(state.importedChapters) ? state.importedChapters : []
+
+    return candidates
+      .map((chapter: any, fallbackIndex: number) => {
+        const index = Number.isFinite(Number(chapter.index)) ? Number(chapter.index) : fallbackIndex
+        const content = typeof chapter.content === 'string'
+          ? chapter.content
+          : typeof chapter.refinedContent === 'string'
+            ? chapter.refinedContent
+            : ''
+        return {
+          key: `${source}:${index}:${chapter.title || fallbackIndex}`,
+          source,
+          sourceLabel: source === 'publishing' ? '出版工厂' : '精修工厂',
+          index,
+          title: typeof chapter.title === 'string' ? chapter.title : '',
+          content,
+          summary: typeof chapter.summary === 'string' ? chapter.summary : ''
+        } satisfies ChapterOption
+      })
+      .filter((chapter: ChapterOption) => chapter.content.trim().length > 0)
+  } catch {
+    return []
+  }
+}
+
+async function generateComicPrompts() {
+  const chapter = selectedChapter.value
+  if (!chapter) return
+  comicGenerating.value = true
+  comicError.value = ''
+  comicResult.value = null
+
+  try {
+    comicStatus.value = '漫剧改编中'
+    const sceneScript = await runComicStep('comicAdapter', buildComicAdapterPrompt(chapter), 0.65, 32768)
+
+    comicStatus.value = '分镜拆解中'
+    const storyboard = await runComicStep('storyboarder', buildStoryboardPrompt(chapter, sceneScript), 0.55, 32768)
+
+    comicStatus.value = '视觉提示词生成中'
+    const visualPrompts = await runComicStep('visualPromptDesigner', buildVisualPromptPrompt(chapter, sceneScript, storyboard), 0.5, 32768)
+
+    const state: ComicPromptState = {
+      generatedAt: new Date().toISOString(),
+      style: comicStyle.value,
+      shotTarget: shotTarget.value,
+      sourceChapter: {
+        source: chapter.source,
+        index: chapter.index,
+        title: chapter.title,
+        summary: chapter.summary
+      },
+      sceneScript,
+      storyboard,
+      visualPrompts
+    }
+
+    await invoke('write_shared_file', {
+      filename: 'comic_prompt_state.json',
+      content: JSON.stringify(state, null, 2)
+    })
+    comicResult.value = state
+    comicStatus.value = '已保存 comic_prompt_state.json'
+    await refreshArtifacts()
+    selectedKey.value = 'comicPrompts'
+  } catch (error) {
+    comicError.value = error instanceof Error ? error.message : String(error)
+    comicStatus.value = '生成失败'
+  } finally {
+    comicGenerating.value = false
+  }
+}
+
+async function runComicStep(role: FactoryRoleKey, prompt: string, temperature: number, maxTokens: number): Promise<string> {
+  const result = await comicStream.invokeStream(role, {
+    system: '你是网文转 AI 漫剧生产链中的专业角色。严格按用户要求输出可保存、可复用的结构化内容，不要解释你在做什么。',
+    messages: [{ role: 'user', content: prompt }],
+    temperature,
+    maxTokens,
+    thinking: { type: 'disabled' }
+  }, 7_200_000)
+
+  if (!result.success || !result.content.trim()) {
+    throw new Error(result.error || `${roleLabel(role)} 没有生成有效内容`)
+  }
+  return result.content.trim()
+}
+
+function buildComicAdapterPrompt(chapter: ChapterOption): string {
+  return `请把以下网文章节改编成 AI 漫剧分场脚本。
+
+【章节标题】
+第${chapter.index + 1}章 ${chapter.title}
+
+【章节摘要】
+${chapter.summary || '无'}
+
+【画面风格】
+${comicStyle.value}
+
+【要求】
+1. 保留章节主线、人物动机、关键反转和爽点。
+2. 拆成 4-8 个连续分场，每个分场要有地点、出场角色、冲突、情绪、画面重点。
+3. 对白要短，适合短视频漫剧字幕。
+4. 不要新增会破坏原文连续性的剧情。
+5. 输出 JSON，字段为 scenes；每个 scene 包含 title/location/characters/conflict/emotion/dialogue/visual_focus。
+
+【章节正文】
+${chapter.content.slice(0, 24000)}`
+}
+
+function buildStoryboardPrompt(chapter: ChapterOption, sceneScript: string): string {
+  return `请根据漫剧分场脚本拆成镜头表。
+
+【章节】
+第${chapter.index + 1}章 ${chapter.title}
+
+【目标镜头数】
+约 ${shotTarget.value} 个镜头。
+
+【画面风格】
+${comicStyle.value}
+
+【要求】
+1. 每个镜头写清：镜头编号、所属分场、景别、人物、动作、表情、机位、运镜、画面情绪、字幕/旁白。
+2. 镜头之间要有因果推进，不要只是插画清单。
+3. 高潮镜头要给出更强视觉指令。
+4. 输出 JSON，字段为 shots。
+
+【漫剧分场脚本】
+${sceneScript}`
+}
+
+function buildVisualPromptPrompt(chapter: ChapterOption, sceneScript: string, storyboard: string): string {
+  return `请为 AI 绘图/视频模型生成可直接使用的漫剧提示词包。
+
+【章节】
+第${chapter.index + 1}章 ${chapter.title}
+
+【统一画风】
+${comicStyle.value}
+
+【要求】
+1. 先输出 character_prompts：主要角色的外观、服饰、发型、气质、稳定识别词。
+2. 再输出 scene_style：场景材质、时代感、色彩、灯光、构图风格。
+3. 再输出 shot_prompts：每个镜头一条中文提示词和一条英文提示词。
+4. 每条提示词包含角色、动作、景别、构图、光线、情绪、背景、风格。
+5. 提供 negative_prompt，避免多手指、脸崩、文字水印、角色错乱。
+6. 输出 JSON，字段为 character_prompts/scene_style/shot_prompts/negative_prompt。
+
+【漫剧分场】
+${sceneScript}
+
+【镜头表】
+${storyboard}`
 }
 </script>
 
@@ -212,7 +465,7 @@ async function refreshArtifacts() {
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn:disabled { opacity: 0.5; cursor: wait; }
 
-.studio-band, .role-summary-band { margin-bottom: 18px; }
+.studio-band, .role-summary-band, .comic-panel { margin-bottom: 18px; }
 .stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .stage-panel { position: relative; min-height: 210px; border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
 .stage-index { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; margin-bottom: 12px; }
@@ -224,7 +477,7 @@ async function refreshArtifacts() {
 .stage-panel footer { color: var(--text-muted); font-size: 12px; }
 
 .workspace-layout { display: grid; grid-template-columns: 380px 1fr; gap: 16px; margin-bottom: 18px; }
-.artifact-list, .preview-pane, .role-summary-band { border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
+.artifact-list, .preview-pane, .role-summary-band, .comic-panel { border: 1px solid var(--border); background: var(--bg-secondary); border-radius: var(--radius); padding: 16px; }
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .section-heading h2 { font-size: 15px; }
 .section-heading span { color: var(--text-muted); font-size: 12px; }
@@ -238,6 +491,14 @@ async function refreshArtifacts() {
 .empty-preview { height: 430px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-secondary); padding: 24px; }
 .empty-preview strong { color: var(--text); margin-bottom: 8px; }
 
+.comic-controls { display: grid; grid-template-columns: 1.5fr 1.5fr 120px auto; gap: 12px; align-items: end; }
+.comic-controls label { display: flex; flex-direction: column; gap: 6px; color: var(--text-secondary); font-size: 12px; min-width: 0; }
+.select-input, .text-input, .number-input { width: 100%; border: 1px solid var(--border); background: var(--bg-tertiary); color: var(--text); border-radius: var(--radius); padding: 9px 10px; font-size: 13px; }
+.select-input:focus, .text-input:focus, .number-input:focus { outline: none; border-color: var(--accent); }
+.comic-error { margin-top: 10px; color: var(--danger); font-size: 13px; }
+.comic-output { margin-top: 12px; }
+.comic-output pre { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; color: var(--text); font-size: 12px; line-height: 1.55; }
+
 .role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .role-row { display: grid; grid-template-columns: 110px 90px 1fr; gap: 8px; align-items: center; border: 1px solid var(--border); background: var(--bg-tertiary); border-radius: var(--radius); padding: 10px; }
 .role-title { font-weight: 700; font-size: 13px; }
@@ -248,11 +509,13 @@ async function refreshArtifacts() {
 @media (max-width: 1280px) {
   .stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-layout { grid-template-columns: 1fr; }
+  .comic-controls { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 760px) {
   .studio-header { align-items: flex-start; flex-direction: column; }
   .stage-grid, .role-grid { grid-template-columns: 1fr; }
   .role-row { grid-template-columns: 96px 82px 1fr; }
+  .comic-controls { grid-template-columns: 1fr; }
 }
 </style>
