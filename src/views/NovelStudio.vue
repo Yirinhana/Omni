@@ -7,6 +7,7 @@
       </div>
       <div class="header-actions">
         <button class="btn" @click="$router.push('/config')">模型配置</button>
+        <button class="btn" @click="openWorkspace">打开工作区</button>
         <button class="btn primary" @click="refreshArtifacts" :disabled="loading">{{ loading ? '刷新中' : '刷新文件' }}</button>
       </div>
     </header>
@@ -89,19 +90,22 @@
       <div class="artifact-list">
         <div class="section-heading">
           <h2>生成文件</h2>
-          <span>{{ loadedCount }}/{{ artifacts.length }} 可读</span>
+          <span>{{ workspaceStatus || `${loadedCount}/${artifacts.length} 可读` }}</span>
         </div>
-        <button
+        <div
           v-for="artifact in artifactStates"
           :key="artifact.key"
           class="artifact-row"
           :class="{ active: selectedKey === artifact.key, loaded: artifact.loaded, missing: artifact.error }"
           @click="selectArtifact(artifact.key)"
         >
-          <span class="artifact-name">{{ artifact.label }}</span>
-          <span class="artifact-desc">{{ artifact.description }}</span>
-          <span class="artifact-status">{{ artifact.loaded ? artifact.summary : artifact.error || '未读取' }}</span>
-        </button>
+          <div class="artifact-main">
+            <span class="artifact-name">{{ artifact.label }}</span>
+            <span class="artifact-desc">{{ artifact.description }}</span>
+            <span class="artifact-status">{{ artifact.loaded ? artifact.summary : artifact.error || '未读取' }}</span>
+          </div>
+          <button class="mini-btn" :disabled="!artifact.loaded" @click.stop="revealArtifact(artifact)">定位</button>
+        </div>
       </div>
 
       <div class="preview-pane">
@@ -214,6 +218,7 @@ const loading = ref(false)
 const comicGenerating = ref(false)
 const comicStatus = ref('等待选择章节')
 const comicError = ref('')
+const workspaceStatus = ref('')
 const profileStatus = ref('未保存')
 const projectProfile = ref<StudioProjectProfile>(createDefaultStudioProjectProfile())
 const shotTarget = ref(12)
@@ -284,6 +289,24 @@ function providerLabel(provider: string): string {
 
 function selectArtifact(key: string) {
   selectedKey.value = key
+}
+
+async function openWorkspace() {
+  workspaceStatus.value = ''
+  try {
+    await invoke('open_shared_workspace')
+  } catch (error) {
+    workspaceStatus.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+async function revealArtifact(artifact: ArtifactState) {
+  workspaceStatus.value = ''
+  try {
+    await invoke('reveal_shared_file', { filename: artifact.filename })
+  } catch (error) {
+    workspaceStatus.value = error instanceof Error ? error.message : String(error)
+  }
 }
 
 async function readArtifact(artifact: StudioArtifact): Promise<string> {
@@ -578,12 +601,16 @@ ${storyboard}`
 .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .section-heading h2 { font-size: 15px; }
 .section-heading span { color: var(--text-muted); font-size: 12px; }
-.artifact-row { width: 100%; display: grid; gap: 4px; text-align: left; border: 1px solid var(--border); background: var(--bg-tertiary); border-radius: var(--radius); padding: 10px; color: var(--text); cursor: pointer; margin-bottom: 8px; }
+.artifact-row { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; text-align: left; border: 1px solid var(--border); background: var(--bg-tertiary); border-radius: var(--radius); padding: 10px; color: var(--text); cursor: pointer; margin-bottom: 8px; }
 .artifact-row.active { border-color: var(--accent); }
 .artifact-row.loaded { border-left: 3px solid var(--success); }
 .artifact-row.missing { border-left: 3px solid var(--warning); }
+.artifact-main { display: grid; gap: 4px; min-width: 0; }
 .artifact-name { font-size: 13px; font-weight: 700; }
 .artifact-desc, .artifact-status { color: var(--text-secondary); font-size: 12px; }
+.mini-btn { border: 1px solid var(--border); background: var(--bg); color: var(--text-secondary); border-radius: var(--radius); padding: 6px 9px; cursor: pointer; font-size: 12px; }
+.mini-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.mini-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .file-preview { height: 430px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; color: var(--text); font-size: 12px; line-height: 1.55; }
 .empty-preview { height: 430px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-secondary); padding: 24px; }
 .empty-preview strong { color: var(--text); margin-bottom: 8px; }

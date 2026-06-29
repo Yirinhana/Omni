@@ -1308,6 +1308,44 @@ async fn write_shared_file(filename: String, content: String) -> Result<(), Stri
     tokio::fs::write(&path, content).await.map_err(|e| e.to_string())
 }
 
+fn shared_workspace_path(filename: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let base = std::path::PathBuf::from("D:\\Omni-Factory\\shared_workspace");
+    if let Some(name) = filename {
+        let candidate = std::path::Path::new(name);
+        if candidate.is_absolute() || name.contains("..") {
+            return Err("invalid shared filename".to_string());
+        }
+        Ok(base.join(candidate))
+    } else {
+        Ok(base)
+    }
+}
+
+#[tauri::command]
+async fn open_shared_workspace() -> Result<(), String> {
+    let path = shared_workspace_path(None)?;
+    tokio::fs::create_dir_all(&path).await.map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn reveal_shared_file(filename: String) -> Result<(), String> {
+    let path = shared_workspace_path(Some(&filename))?;
+    if tokio::fs::metadata(&path).await.is_err() {
+        return Err(format!("file not found: {}", filename));
+    }
+    let select_arg = format!("/select,{}", path.display());
+    std::process::Command::new("explorer.exe")
+        .arg(select_arg)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // ===== ★ 联网搜索（DuckDuckGo Lite，无需API key） =====
 #[tauri::command]
 async fn search_web(query: String, max_results: Option<usize>) -> Result<String, String> {
@@ -1536,6 +1574,8 @@ pub fn run() {
             invoke_llm_stream,
             read_shared_file,
             write_shared_file,
+            open_shared_workspace,
+            reveal_shared_file,
             write_binary_shared_file,
             search_web,
             save_production_chapters,
