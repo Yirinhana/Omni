@@ -3850,9 +3850,10 @@ ${chapter.content}
     if (auditorVeto || auditorSevereFault) {
       logAdversarial('🛡️', '监制', `第${chapterIndex + 1}章`, auditRound.value, `否决重写: ${auditorR.reason}`)
       // 整章重写（不走段落级修订）
+      const rewritePlan = chapters.value[chapterIndex]?.plan
       const rewriteResult = await invokeStream('Chronicler', {
         system: '你是专业网文作者。根据监制意见整章重写。必须输出完整正文，保持大纲一致性，避免之前的问题。去AI味：短段落(20-80字/段)，禁止"不是A而是B"句式，禁止机械过渡词，口语化对话，感官驱动描写。',
-        messages: [{ role: 'user', content: `【大纲参考】\n${buildFullOutline()}\n\n${chapters.value[chapterIndex]?.plan ? `【章节细纲】\n标题: ${chapters.value[chapterIndex].plan.title}\n节奏: ${chapters.value[chapterIndex].plan.pace}\n目标字数: ${chapters.value[chapterIndex].plan.target_words}\n场景规划: ${chapters.value[chapterIndex].plan.scenes?.map((s: any, si: number) => `\n  场景${si+1}: ${s.location} - ${s.action}`).join('') || '无'}\n\n` : ''}【监制否决理由】\n${auditorR.reason}\n\n【OOC问题】${auditorR.oocCheck}\n【逻辑问题】${auditorR.logicCheck}\n\n请重写完整章节，严格遵循细纲，确保避免上述问题。` }],
+        messages: [{ role: 'user', content: `【大纲参考】\n${buildFullOutline()}\n\n${rewritePlan ? `【章节细纲】\n标题: ${rewritePlan.title}\n节奏: ${rewritePlan.pace}\n目标字数: ${rewritePlan.target_words}\n场景规划: ${rewritePlan.scenes?.map((s: any, si: number) => `\n  场景${si+1}: ${s.location} - ${s.action}`).join('') || '无'}\n\n` : ''}【监制否决理由】\n${auditorR.reason}\n\n【OOC问题】${auditorR.oocCheck}\n【逻辑问题】${auditorR.logicCheck}\n\n请重写完整章节，严格遵循细纲，确保避免上述问题。` }],
         temperature: 0.8,
         maxTokens: 393216, // ★ DeepSeek V4 Pro 384K，拉满
       })
