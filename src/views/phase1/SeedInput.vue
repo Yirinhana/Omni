@@ -7,6 +7,14 @@
 
     <div class="input-section">
       <div class="input-card">
+        <div class="profile-sync">
+          <div>
+            <strong>创作中台画像</strong>
+            <span>{{ studioProfileStatus }}</span>
+          </div>
+          <button class="btn-profile" @click="applyStudioProfile" :disabled="!studioProfile">套用画像</button>
+        </div>
+
         <div class="form-group">
           <label>小说标题</label>
           <input v-model="projectTitle" placeholder="给你的作品起个名..." class="title-input" />
@@ -106,12 +114,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { buildArchitectUserPrompt, buildArchitectSystemPrompt } from '@/prompts/agents/seed'
+import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import { invoke } from '@tauri-apps/api/core'
 
 const router = useRouter()
 const projectStore = useProjectStore()
@@ -127,6 +137,8 @@ const newTheme = ref('')
 const themes = ref<string[]>([])
 const isGenerating = ref(false)
 const generatedOutline = ref<any>(null)
+const studioProfile = ref<StudioProjectProfile | null>(null)
+const studioProfileStatus = ref('未发现已保存画像')
 
 const genres = ['玄幻', '仙侠', '科幻', '都市', '历史', '悬疑', '言情', '无限流', '末日', '其他']
 
@@ -137,6 +149,8 @@ const tones = [
   { value: 'light', label: '轻松明快', emoji: '☀️' },
   { value: 'epic', label: '史诗宏大', emoji: '🏔️' }
 ]
+
+const studioProfilePrompt = computed(() => studioProfile.value ? formatStudioProjectProfile(studioProfile.value) : '')
 
 const canGenerate = computed(() => {
   return projectTitle.value && selectedGenre.value && seedPrompt.value.length >= 10
@@ -181,8 +195,43 @@ function buildOutlinePrompt() {
     tone,
     themes: themeText,
     targetChapters: targetChapters.value,
-    seedPrompt: seedPrompt.value
+    seedPrompt: seedPrompt.value,
+    projectProfile: studioProfilePrompt.value
   })
+}
+
+async function loadStudioProfile() {
+  try {
+    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
+      studioProfileStatus.value = '已加载，生成时会自动注入'
+      return
+    }
+  } catch {
+    // 初次使用可能还没有保存画像。
+  }
+  studioProfile.value = null
+  studioProfileStatus.value = '未发现已保存画像'
+}
+
+function applyStudioProfile() {
+  const profile = studioProfile.value
+  if (!profile) return
+  if (profile.title) projectTitle.value = profile.title
+  if (profile.genre) {
+    const matchedGenre = genres.find(genre => profile.genre.includes(genre))
+    selectedGenre.value = matchedGenre || '其他'
+    if (!matchedGenre && !themes.value.includes(profile.genre)) themes.value.push(profile.genre)
+  }
+  if (profile.targetChapters) targetChapters.value = profile.targetChapters
+  if (profile.styleGuide && !themes.value.includes(profile.styleGuide)) themes.value.push(profile.styleGuide)
+  if (profile.readerPromise && !seedPrompt.value.includes(profile.readerPromise)) {
+    seedPrompt.value = seedPrompt.value.trim()
+      ? `${seedPrompt.value.trim()}\n\n读者承诺：${profile.readerPromise}`
+      : profile.readerPromise
+  }
+  studioProfileStatus.value = '已套用到当前表单'
 }
 
 function addTheme() {
@@ -277,6 +326,10 @@ function proceedToReview() {
   router.push('/phase1/adversarial')
 }
 
+onMounted(() => {
+  loadStudioProfile()
+})
+
 onUnmounted(() => {
   cleanup()
 })
@@ -293,6 +346,32 @@ onUnmounted(() => {
 
 .input-card, .preview-card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
 .preview-card { max-height: 600px; overflow-y: auto; }
+
+.profile-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 12px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.profile-sync strong { display: block; color: var(--text); font-size: 13px; margin-bottom: 4px; }
+.profile-sync span { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
+.btn-profile {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.btn-profile:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-profile:hover:not(:disabled) { background: var(--accent); color: white; }
 
 .form-group { margin-bottom: 20px; }
 .form-group label { display: block; font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 8px; }

@@ -4,6 +4,7 @@ export interface OutlineMeta {
   genre?: string
   tone?: string
   targetChapters?: number
+  profileBlock?: string
 }
 
 export interface RoundRecord {
@@ -24,6 +25,7 @@ export function buildArchitectPrompt(
   const genre = meta.genre || ''
   const tone = meta.tone || ''
   const targetChapters = meta.targetChapters || 100
+  const profileBlock = meta.profileBlock?.trim() ? `\n${meta.profileBlock.trim()}\n` : ''
 
   return `原始灵感种子：${seed}
 
@@ -31,6 +33,7 @@ export function buildArchitectPrompt(
 - 题材：${genre}
 - 基调：${tone}
 - 目标总章节数：${targetChapters} 章
+${profileBlock}
 
 当前大纲版本：
 ${currentVersion}

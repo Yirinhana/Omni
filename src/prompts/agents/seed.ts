@@ -5,12 +5,18 @@ export function buildArchitectUserPrompt(opts: {
   themes: string
   targetChapters: number
   seedPrompt: string
+  projectProfile?: string
 }): string {
+  const projectProfileBlock = opts.projectProfile?.trim()
+    ? `\n${opts.projectProfile.trim()}\n`
+    : ''
+
   return `小说标题：${opts.title}
 题材类型：${opts.genre}
 基调风格：${opts.tone}
 主题标签：${opts.themes}
 目标总章节数：${opts.targetChapters} 章
+${projectProfileBlock}
 
 【核心创意】
 ${opts.seedPrompt}

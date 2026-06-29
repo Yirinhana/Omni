@@ -14,7 +14,7 @@
         :disabled="isPending || projectStore.workflow.isProcessing"
       ></textarea>
       <div class="seed-meta">
-        <span class="meta-hint">完整世界观 + 三幕剧情 + 角色设定</span>
+        <span class="meta-hint">完整世界观 + 三幕剧情 + 角色设定 · {{ studioProfileStatus }}</span>
         <div class="seed-actions">
           <button class="btn-reset" @click="resetUI" :disabled="isPending">重置</button>
           <button class="btn-start" @click="startAdversarial" :disabled="isPending || projectStore.workflow.isProcessing || !projectStore.currentSeedPrompt.trim()">
@@ -203,6 +203,7 @@ import {
 } from '@/prompts/agents/adversarial'
 import { invoke } from '@tauri-apps/api/core'
 import { useRouter } from 'vue-router'
+import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
 // ★ 直连 MiniMax API 后不再需要 clearSession/restartAllAgents
 
 // ★ keep-alive 需要组件名
@@ -321,6 +322,9 @@ const lastCriticScore = ref(0)
 const currentRound = ref(0)
 const streamingRole = ref('')
 const lastRoundPassed = ref<boolean | null>(null)
+const studioProjectProfile = ref<StudioProjectProfile | null>(null)
+const studioProfileStatus = ref('未加载项目画像')
+const studioProfilePrompt = computed(() => studioProjectProfile.value ? formatStudioProjectProfile(studioProjectProfile.value) : '')
 
 // ── 完整剧本相关状态 ──
 const fullScriptContent = ref('')
@@ -398,8 +402,9 @@ function buildSeedPrompt(seed: string) {
   // ★ 注入手动设定的设定文件
   const settingsText = projectStore.getSettingFilesText()
   const settingsBlock = settingsText ? `\n\n【★ 用户提供的设定文件（必须严格遵循，不得编造与之矛盾的内容）】\n${settingsText}\n` : ''
+  const profileBlock = studioProfilePrompt.value ? `\n\n${studioProfilePrompt.value}\n` : ''
 
-  return `用户灵感种子：${seed}${settingsBlock}
+  return `用户灵感种子：${seed}${settingsBlock}${profileBlock}
 
 项目元数据：
 - 题材：${genre}
@@ -655,7 +660,8 @@ async function runFullRoundWithSeed(seed: string, startRound = 1, resumeArchVers
           const outlineMeta: OutlineMeta = {
             genre: projectStore.outline?.genre,
             tone: projectStore.outline?.tone,
-            targetChapters: projectStore.outline?.target_chapters
+            targetChapters: projectStore.outline?.target_chapters,
+            profileBlock: studioProfilePrompt.value
           }
           thisArchContent = (await callAgent('architect', buildArchitectPrompt(seed, archCurrentVersion, criticHistory, outlineMeta), [], 600_000)).content
         }
@@ -787,8 +793,9 @@ function buildFullScriptPrompt(seed: string, currentOutline: string) {
   // ★ 注入手动设定的设定文件
   const settingsText = projectStore.getSettingFilesText()
   const settingsBlock = settingsText ? `\n\n【★ 用户提供的设定文件（必须严格遵循）】\n${settingsText}\n` : ''
+  const profileBlock = studioProfilePrompt.value ? `\n\n${studioProfilePrompt.value}\n` : ''
 
-  return `原始灵感种子：${seed}${settingsBlock}
+  return `原始灵感种子：${seed}${settingsBlock}${profileBlock}
 
 项目元数据：
 - 题材：${genre}
@@ -986,6 +993,7 @@ function copyOutline() {
 onMounted(async () => {
   // ★ 直连 MiniMax API 后不再需要重启 agents
   await projectStore.loadFromFile()
+  await loadStudioProjectProfile()
   rebuildTimelineFromStore()
   // 恢复 isPending 状态（路由切换后，不会误触按钮）
   if (projectStore.workflow.isProcessing) {
@@ -996,6 +1004,21 @@ onMounted(async () => {
     streamingRole.value = projectStore.streamingRole
   }
 })
+
+async function loadStudioProjectProfile() {
+  try {
+    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioProjectProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
+      studioProfileStatus.value = '已注入创作中台画像'
+      return
+    }
+  } catch {
+    // 首次使用时没有画像文件是正常状态。
+  }
+  studioProjectProfile.value = null
+  studioProfileStatus.value = '未发现创作中台画像'
+}
 
 // ★ keep-alive 已保持组件状态，路由切换不会中断流式输出，不再需要路由守卫
 

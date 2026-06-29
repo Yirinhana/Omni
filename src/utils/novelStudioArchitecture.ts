@@ -47,6 +47,26 @@ export function createDefaultStudioProjectProfile(): StudioProjectProfile {
   }
 }
 
+export function normalizeStudioProjectProfile(profile?: Partial<StudioProjectProfile> | null): StudioProjectProfile {
+  return { ...createDefaultStudioProjectProfile(), ...(profile || {}) }
+}
+
+export function formatStudioProjectProfile(profile?: Partial<StudioProjectProfile> | null): string {
+  const normalized = normalizeStudioProjectProfile(profile)
+  return `【创作中台项目画像】
+- 作品名：${normalized.title || '未命名'}
+- 目标平台：${normalized.platform}
+- 题材类型：${normalized.genre}
+- 读者承诺：${normalized.readerPromise}
+- 目标总章数：${normalized.targetChapters} 章
+- 单章字数：约 ${normalized.targetWordsPerChapter} 字
+- 试写批次：前 ${normalized.pilotChapters} 章
+- 更新节奏：${normalized.updateCadence}
+- 写作风格：${normalized.styleGuide}
+- 禁忌与雷区：${normalized.taboo}
+- 漫剧画风：${normalized.comicStyle}`
+}
+
 export const STUDIO_STAGES: StudioStage[] = [
   {
     key: 'seed',
