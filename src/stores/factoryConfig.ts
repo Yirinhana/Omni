@@ -15,17 +15,23 @@ export interface RoleConfig {
 }
 
 export interface FactoryConfig {
-  roles: {
-    chronicler: RoleConfig
-    editor: RoleConfig
-    auditor: RoleConfig
-    planner: RoleConfig
-    analyst: RoleConfig
-  }
+  roles: Record<FactoryRoleKey, RoleConfig>
   approvalThreshold: number
   styleTemplate: string
   styleEnabled: boolean
 }
+
+export type FactoryRoleKey =
+  | 'analyst'
+  | 'worldbuilder'
+  | 'planner'
+  | 'continuity'
+  | 'chronicler'
+  | 'editor'
+  | 'auditor'
+  | 'comicAdapter'
+  | 'storyboarder'
+  | 'visualPromptDesigner'
 
 /** 默认文风模板 */
 const DEFAULT_STYLE_TEMPLATE = `# 主人写作风格分析
@@ -158,11 +164,16 @@ export const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; 
 function createDefaultConfig(): FactoryConfig {
   return {
     roles: {
+      analyst: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.3, maxTokens: 16384, thinking: false },
+      worldbuilder: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.55, maxTokens: 32768, thinking: false },
+      planner: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.6, maxTokens: 65536, thinking: false },
+      continuity: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.25, maxTokens: 32768, thinking: false },
       chronicler: { provider: 'deepseek', model: 'deepseek-v4-pro', temperature: 0.7, maxTokens: 393216, thinking: true },
       editor: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.5, maxTokens: 16384, thinking: false },
       auditor: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.5, maxTokens: 16384, thinking: false },
-      planner: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.6, maxTokens: 65536, thinking: false },
-      analyst: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.3, maxTokens: 16384, thinking: false }
+      comicAdapter: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.65, maxTokens: 32768, thinking: false },
+      storyboarder: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.55, maxTokens: 32768, thinking: false },
+      visualPromptDesigner: { provider: 'siliconflow', model: 'Qwen/Qwen2.5-VL-72B-Instruct', temperature: 0.5, maxTokens: 32768, thinking: false }
     },
     approvalThreshold: 90,
     styleTemplate: DEFAULT_STYLE_TEMPLATE,
@@ -177,11 +188,22 @@ const ROLE_MAP: Record<string, string> = {
   auditor: 'auditor',
   planner: 'planner',
   analyst: 'analyst',
+  worldbuilder: 'worldbuilder',
+  continuity: 'continuity',
+  comicadapter: 'comicAdapter',
+  storyboarder: 'storyboarder',
+  visualpromptdesigner: 'visualPromptDesigner',
   史官: 'chronicler',
   编辑: 'editor',
   监制: 'auditor',
   细纲师: 'planner',
-  分析师: 'analyst'
+  分析师: 'analyst',
+  设定师: 'worldbuilder',
+  连续性: 'continuity',
+  序监: 'continuity',
+  漫剧改编: 'comicAdapter',
+  分镜师: 'storyboarder',
+  视觉提示词: 'visualPromptDesigner'
 }
 
 export const useFactoryConfigStore = defineStore('factoryConfig', () => {
@@ -198,11 +220,16 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
         // 合并配置，确保新字段有默认值
         config.value = {
           roles: {
+            analyst: { ...defaults.roles.analyst, ...data.roles?.analyst },
+            worldbuilder: { ...defaults.roles.worldbuilder, ...data.roles?.worldbuilder },
+            planner: { ...defaults.roles.planner, ...data.roles?.planner },
+            continuity: { ...defaults.roles.continuity, ...data.roles?.continuity },
             chronicler: { ...defaults.roles.chronicler, ...data.roles?.chronicler },
             editor: { ...defaults.roles.editor, ...data.roles?.editor },
             auditor: { ...defaults.roles.auditor, ...data.roles?.auditor },
-            planner: { ...defaults.roles.planner, ...data.roles?.planner },
-            analyst: { ...defaults.roles.analyst, ...data.roles?.analyst }
+            comicAdapter: { ...defaults.roles.comicAdapter, ...data.roles?.comicAdapter },
+            storyboarder: { ...defaults.roles.storyboarder, ...data.roles?.storyboarder },
+            visualPromptDesigner: { ...defaults.roles.visualPromptDesigner, ...data.roles?.visualPromptDesigner }
           },
           approvalThreshold: data.approvalThreshold ?? defaults.approvalThreshold,
           styleTemplate: data.styleTemplate ?? defaults.styleTemplate,

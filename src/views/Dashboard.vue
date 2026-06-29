@@ -76,6 +76,7 @@
       <div class="card">
         <h3>🚀 快捷入口</h3>
         <div class="quick-actions">
+          <button class="btn-secondary" @click="$router.push('/studio')">🧩 创作中台</button>
           <button class="btn-secondary" @click="$router.push('/script')">📜 剧本工厂</button>
           <button class="btn-secondary" @click="$router.push('/production')">🎬 演绎工厂</button>
           <button class="btn-secondary" @click="$router.push('/publishing')">📖 出版工厂</button>

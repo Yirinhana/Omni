@@ -4,6 +4,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '仪表盘', icon: '🏠' } },
+    { path: '/studio', name: 'studio', component: () => import('@/views/NovelStudio.vue'), meta: { title: '创作中台', icon: '🧩' } },
     { path: '/script', name: 'script', component: () => import('@/views/phase1/AdversarialReview.vue'), meta: { title: '剧本工厂', icon: '📜' } },
     { path: '/production', name: 'production', component: () => import('@/views/phase3/DirectorControl.vue'), meta: { title: '演绎工厂', icon: '🎬' } },
     { path: '/publishing', name: 'publishing', component: () => import('@/views/rendering/ChapterRenderer.vue'), meta: { title: '出版工厂', icon: '📖' } },

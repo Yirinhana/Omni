@@ -39,6 +39,42 @@ pub struct FactoryConfig {
 
 pub fn default_factory_config() -> FactoryConfig {
     let mut roles = std::collections::HashMap::new();
+    roles.insert("analyst".to_string(), RoleConfig {
+        provider: "minimax".to_string(),
+        model: MINIMAX_MODEL.to_string(),
+        temperature: 0.3,
+        max_tokens: 16384,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
+    roles.insert("worldbuilder".to_string(), RoleConfig {
+        provider: "minimax".to_string(),
+        model: MINIMAX_MODEL.to_string(),
+        temperature: 0.55,
+        max_tokens: 32768,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
+    roles.insert("planner".to_string(), RoleConfig {
+        provider: "deepseek".to_string(),
+        model: DEEPSEEK_FLASH_MODEL.to_string(),
+        temperature: 0.6,
+        max_tokens: 65536,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
+    roles.insert("continuity".to_string(), RoleConfig {
+        provider: "deepseek".to_string(),
+        model: DEEPSEEK_FLASH_MODEL.to_string(),
+        temperature: 0.25,
+        max_tokens: 32768,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
     roles.insert("chronicler".to_string(), RoleConfig {
         provider: "deepseek".to_string(),
         model: DEEPSEEK_PRO_MODEL.to_string(),
@@ -66,20 +102,29 @@ pub fn default_factory_config() -> FactoryConfig {
         api_key: None,
         base_url: None,
     });
-    roles.insert("planner".to_string(), RoleConfig {
-        provider: "deepseek".to_string(),
-        model: DEEPSEEK_FLASH_MODEL.to_string(),
-        temperature: 0.6,
-        max_tokens: 65536,
+    roles.insert("comicAdapter".to_string(), RoleConfig {
+        provider: "minimax".to_string(),
+        model: MINIMAX_MODEL.to_string(),
+        temperature: 0.65,
+        max_tokens: 32768,
         thinking: false,
         api_key: None,
         base_url: None,
     });
-    roles.insert("analyst".to_string(), RoleConfig {
-        provider: "minimax".to_string(),
-        model: MINIMAX_MODEL.to_string(),
-        temperature: 0.3,
-        max_tokens: 16384,
+    roles.insert("storyboarder".to_string(), RoleConfig {
+        provider: "deepseek".to_string(),
+        model: DEEPSEEK_FLASH_MODEL.to_string(),
+        temperature: 0.55,
+        max_tokens: 32768,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
+    roles.insert("visualPromptDesigner".to_string(), RoleConfig {
+        provider: "siliconflow".to_string(),
+        model: "Qwen/Qwen2.5-VL-72B-Instruct".to_string(),
+        temperature: 0.5,
+        max_tokens: 32768,
         thinking: false,
         api_key: None,
         base_url: None,
@@ -118,7 +163,17 @@ pub fn get_factory_config() -> &'static Mutex<FactoryConfig> {
 /// 根据角色名查找配置 key
 pub fn resolve_role_key(role: &str) -> &str {
     let role_lower = role.to_lowercase();
-    if role_lower.contains("chronicler") || role_lower.contains("史官") || role_lower.contains("writer") {
+    if role_lower.contains("visualprompt") || role_lower.contains("视觉提示词") || role_lower.contains("ai漫剧提示词") {
+        "visualPromptDesigner"
+    } else if role_lower.contains("storyboard") || role_lower.contains("分镜") {
+        "storyboarder"
+    } else if role_lower.contains("comic") || role_lower.contains("漫剧") || role_lower.contains("改编") {
+        "comicAdapter"
+    } else if role_lower.contains("continuity") || role_lower.contains("连续性") || role_lower.contains("序监") {
+        "continuity"
+    } else if role_lower.contains("worldbuilder") || role_lower.contains("设定师") || role_lower.contains("世界观") {
+        "worldbuilder"
+    } else if role_lower.contains("chronicler") || role_lower.contains("史官") || role_lower.contains("writer") {
         "chronicler"
     } else if role_lower.contains("planner") || role_lower.contains("细纲师") {
         "planner"
@@ -203,6 +258,21 @@ pub fn provider_for_role(
         .map(|s| s == "disabled")
         .unwrap_or(false);
 
+    if role_lower.contains("visualprompt") || role_lower.contains("视觉提示词") || role_lower.contains("ai漫剧提示词") {
+        return (SILICONFLOW_BASE_URL.to_string(), String::new(), "Qwen/Qwen2.5-VL-72B-Instruct".to_string(), false);
+    }
+    if role_lower.contains("storyboard") || role_lower.contains("分镜") {
+        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
+    }
+    if role_lower.contains("comic") || role_lower.contains("漫剧") || role_lower.contains("改编") {
+        return (MINIMAX_BASE_URL.to_string(), minimax_key.to_string(), MINIMAX_MODEL.to_string(), false);
+    }
+    if role_lower.contains("continuity") || role_lower.contains("连续性") || role_lower.contains("序监") {
+        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
+    }
+    if role_lower.contains("worldbuilder") || role_lower.contains("设定师") || role_lower.contains("世界观") {
+        return (MINIMAX_BASE_URL.to_string(), minimax_key.to_string(), MINIMAX_MODEL.to_string(), false);
+    }
     if role_lower.contains("planner") || role_lower.contains("细纲师") {
         return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
     }

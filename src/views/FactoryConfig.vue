@@ -189,17 +189,22 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useFactoryConfigStore, PROVIDER_PRESETS } from '@/stores/factoryConfig'
-import type { ProviderType } from '@/stores/factoryConfig'
+import type { FactoryRoleKey, ProviderType } from '@/stores/factoryConfig'
 
 const store = useFactoryConfigStore()
 const config = store.config
 
 const roleList = [
+  { key: 'analyst' as const, cn: '题材分析师' },
+  { key: 'worldbuilder' as const, cn: '设定师' },
+  { key: 'planner' as const, cn: '细纲师' },
+  { key: 'continuity' as const, cn: '连续性序监' },
   { key: 'chronicler' as const, cn: '史官' },
   { key: 'editor' as const, cn: '编辑' },
   { key: 'auditor' as const, cn: '监制' },
-  { key: 'planner' as const, cn: '细纲师' },
-  { key: 'analyst' as const, cn: '分析师' }
+  { key: 'comicAdapter' as const, cn: '漫剧改编' },
+  { key: 'storyboarder' as const, cn: '分镜师' },
+  { key: 'visualPromptDesigner' as const, cn: '视觉提示词' }
 ]
 
 const providerList = Object.entries(PROVIDER_PRESETS).map(([key, v]) => ({ key, ...v }))
@@ -241,7 +246,7 @@ function getKeyPlaceholder(roleKey: string): string {
   return '输入该厂商的 API Key'
 }
 
-function setProvider(role: keyof typeof config.roles, provider: ProviderType) {
+function setProvider(role: FactoryRoleKey, provider: ProviderType) {
   config.roles[role].provider = provider
   // 自动填充预设 Base URL
   const presetUrl = getPresetBaseUrl(provider)
@@ -270,7 +275,7 @@ function onUrlBlur(roleKey: string) {
   }
 }
 
-function canThink(role: keyof typeof config.roles): boolean {
+function canThink(role: FactoryRoleKey): boolean {
   return config.roles[role].model === 'deepseek-v4-pro'
 }
 
