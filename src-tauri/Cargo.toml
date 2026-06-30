@@ -1,0 +1,27 @@
+[package]
+name = "omni"
+version = "0.0.1"
+description = "Omni —— 2D 像素动作探索桌面游戏"
+authors = ["Omni Authors"]
+edition = "2021"
+rust-version = "1.77"
+
+# Tauri 2 推荐的库结构：业务逻辑放在 lib（omni_lib），
+# main.rs 只是薄薄一层入口去调用它。这样未来若要支持移动端也方便复用。
+[lib]
+name = "omni_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# tauri：桌面应用框架，负责创建原生窗口并在其中嵌入 WebView 加载我们的前端。
+tauri = { version = "2", features = [] }
+# serde / serde_json：未来前端 ↔ Rust 之间传数据用（Phase 0 暂未使用，先备好）。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# 默认无自定义协议；保留位置便于后续扩展。
+default = []

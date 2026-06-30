@@ -1,0 +1,58 @@
+/* 全局基础样式：去掉默认边距，深色背景，画布居中。
+   像素游戏要点：image-rendering: pixelart，让放大的方块保持硬边、不被浏览器糊成马赛克渐变。 */
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  background: #0d0f1a;
+  color: #e8eaf2;
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+}
+
+.title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: #8ea0ff;
+}
+
+.hint {
+  font-size: 13px;
+  color: #6b7088;
+}
+
+/* Phaser 会把 <canvas> 插入这个容器 */
+.game-container {
+  line-height: 0;
+  border: 1px solid #232842;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+}
+
+.game-container canvas {
+  image-rendering: pixelated;
+  display: block;
+}

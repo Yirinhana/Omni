@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "主窗口的默认权限集合。Phase 0 只需要核心窗口能力，后续如需文件读写等再追加。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
