@@ -208,3 +208,66 @@ pub async fn load_script_factory_state() -> Result<String, String> {
         Err(e) => Err(e.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::atomic_write;
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let mut base = std::env::temp_dir();
+        base.push(format!(
+            "omni-factory-atomic-{}-{}",
+            std::process::id(),
+            name
+        ));
+        base
+    }
+
+    #[tokio::test]
+    async fn writes_new_file_from_scratch() {
+        let path = temp_path("write-new");
+        let _ = tokio::fs::remove_file(&path).await;
+        atomic_write(&path, b"hello".as_ref()).await.expect("write ok");
+        let read = tokio::fs::read_to_string(&path).await.unwrap();
+        assert_eq!(read, "hello");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn overwrites_existing_content_atomically() {
+        let path = temp_path("overwrite");
+        atomic_write(&path, b"first".as_ref()).await.unwrap();
+        atomic_write(&path, b"second".as_ref()).await.unwrap();
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), "second");
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn does_not_leave_tmp_file_behind_on_success() {
+        let path = temp_path("no-tmp-leak");
+        let _ = tokio::fs::remove_file(&path).await;
+        atomic_write(&path, b"payload".as_ref()).await.unwrap();
+        // 目录里除了目标文件不能还残留 .tmp.uuid 兄弟
+        let parent = path.parent().expect("parent");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let mut entries = tokio::fs::read_dir(parent).await.unwrap();
+        while let Some(e) = entries.next_entry().await.unwrap() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&format!(".{}.tmp.", name)) {
+                panic!("tmp file leaked: {}", n);
+            }
+        }
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn creates_missing_parent_directories() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("omni-factory-atomic-mkdir-{}", std::process::id()));
+        let leaf = path.join("nested").join("deeper").join("payload.json");
+        let _ = tokio::fs::remove_dir_all(&path).await;
+        atomic_write(&leaf, b"{}".as_ref()).await.expect("nested write ok");
+        assert_eq!(tokio::fs::read_to_string(&leaf).await.unwrap(), "{}");
+        let _ = tokio::fs::remove_dir_all(&path).await;
+    }
+}
