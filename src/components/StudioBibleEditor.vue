@@ -9,6 +9,13 @@
         </p>
       </div>
       <div class="bible-actions">
+        <button
+          v-if="hasUndoSnapshot"
+          class="btn-warn"
+          @click="undoLastSave"
+          :disabled="loading"
+          :title="undoTooltip"
+        >撤销上次保存</button>
         <button class="btn-ghost" @click="reload" :disabled="loading">重新加载</button>
         <button class="btn-primary" @click="save" :disabled="loading">保存</button>
       </div>
@@ -81,6 +88,16 @@ const currentSection = ref<StudioBibleSection>('worldRules')
 const tagInput = ref<Record<string, string>>({})
 const status = ref('')
 const statusKind = ref<'info' | 'success' | 'error'>('info')
+
+// ★ 上一版 bible 快照：每次 save() 前存起来，用户可一键 undo 回到保存前的样子。
+//   只保留一层，够覆盖"手滑删掉一条 → 立刻撤销"的场景。
+const previousBible = ref<StudioBible | null>(null)
+const previousBibleSavedAt = ref<string>('')
+
+const hasUndoSnapshot = computed(() => previousBible.value !== null)
+const undoTooltip = computed(() =>
+  previousBibleSavedAt.value ? `回滚到 ${formatTime(previousBibleSavedAt.value)} 的版本` : '回滚到上次保存前'
+)
 
 const sections = STUDIO_BIBLE_SECTIONS
 
@@ -169,11 +186,39 @@ async function save() {
         entry.updatedAt = entry.updatedAt || new Date().toISOString()
       }
     }
+    // ★ 先尝试读盘上一份，作为 undo 快照；读不到就跳过
+    try {
+      const raw = await readSharedFile(BIBLE_FILENAME)
+      if (raw && raw.trim() && raw.trim() !== '{}') {
+        previousBible.value = normalizeStudioBible(JSON.parse(raw))
+        previousBibleSavedAt.value = previousBible.value.updatedAt || new Date().toISOString()
+      }
+    } catch { /* 首次保存无历史，正常 */ }
+
     bible.value.updatedAt = new Date().toISOString()
     await writeSharedFile(BIBLE_FILENAME, JSON.stringify(bible.value, null, 2))
-    setStatus('已保存到 studio_bible.json', 'success')
+    setStatus('已保存到 studio_bible.json（可撤销）', 'success')
   } catch (e) {
     setStatus('保存失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function undoLastSave() {
+  const snapshot = previousBible.value
+  if (!snapshot) return
+  if (!confirm(`回滚到上次保存前的版本？当前编辑中的改动会被丢弃（保存前的磁盘状态会写回）。`)) return
+  loading.value = true
+  try {
+    bible.value = snapshot
+    await writeSharedFile(BIBLE_FILENAME, JSON.stringify(bible.value, null, 2))
+    previousBible.value = null
+    previousBibleSavedAt.value = ''
+    refreshTagInputs()
+    setStatus('已撤销上次保存', 'success')
+  } catch (e) {
+    setStatus('撤销失败：' + (e instanceof Error ? e.message : String(e)), 'error')
   } finally {
     loading.value = false
   }
@@ -214,7 +259,7 @@ watch(bible, refreshTagInputs, { deep: false })
 .bible-sub { color: var(--text-muted); font-size: 12px; margin: 0; }
 .bible-actions { display: flex; gap: 8px; }
 
-.btn-ghost, .btn-primary {
+.btn-ghost, .btn-primary, .btn-warn {
   padding: 5px 14px;
   border: 1px solid var(--border);
   background: transparent;
@@ -229,7 +274,9 @@ watch(bible, refreshTagInputs, { deep: false })
 .btn-ghost:hover { color: var(--accent); border-color: var(--accent); }
 .btn-primary { border-color: var(--accent); color: var(--paper, #f6f1e6); background: var(--accent); }
 .btn-primary:hover { background: var(--accent-hover); }
-.btn-ghost:disabled, .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-warn { color: var(--warning); border-color: var(--warning); }
+.btn-warn:hover { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.btn-ghost:disabled, .btn-primary:disabled, .btn-warn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .bible-tabs {
   display: flex;
