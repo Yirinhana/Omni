@@ -108,7 +108,15 @@
             <div class="view-toggle">
               <button :class="{ active: viewMode === 'side-by-side' }" @click="viewMode = 'side-by-side'">并排</button>
               <button :class="{ active: viewMode === 'diff' }" @click="viewMode = 'diff'">差异</button>
+              <button v-if="currentRefinedChapter && selectedImportChapter" class="btn-full-diff" @click="openFullDiffModal">详细对比</button>
             </div>
+          </div>
+          <div v-if="currentRefinedChapter && selectedImportChapter" class="diff-summary">
+            <span class="diff-badge removed">− {{ diffMaps.stats.removed }}</span>
+            <span class="diff-badge added">+ {{ diffMaps.stats.added }}</span>
+            <span class="diff-badge unchanged">= {{ diffMaps.stats.unchanged }}</span>
+            <button v-if="currentRefinedChapter.previousRefinedContent" class="btn-rollback-mini" @click="rollbackRefined" title="回滚到上一版精修">↩ 回滚上版</button>
+            <button v-if="currentRefinedChapter.refinedContent !== currentRefinedChapter.originalContent" class="btn-accept-mini" @click="acceptRefinedVersion" title="确认接受，作为下次精修的基版本">✓ 接受为基版</button>
           </div>
           <div class="compare-container" :class="viewMode">
             <!-- 原文 -->
@@ -116,7 +124,7 @@
               <div class="pane-header">原文</div>
               <div class="pane-content" v-if="selectedImportChapter">
                 <div v-for="(para, idx) in splitParagraphs(selectedImportChapter.content)" :key="'orig-'+idx"
-                     class="paragraph" :class="{ changed: isParagraphChanged(idx) }">
+                     class="paragraph" :class="{ changed: isOriginalParaChanged(para) }">
                   {{ para }}
                 </div>
               </div>
@@ -127,7 +135,7 @@
               <div class="pane-header">精修后 <span v-if="currentRefinedChapter" class="refine-score">质量{{ currentRefinedChapter.score }}分</span></div>
               <div class="pane-content" v-if="currentRefinedChapter">
                 <div v-for="(para, idx) in splitParagraphs(currentRefinedChapter.refinedContent)" :key="'ref-'+idx"
-                     class="paragraph" :class="{ changed: isParagraphChanged(idx) }">
+                     class="paragraph" :class="{ changed: isRefinedParaChanged(para) }">
                   {{ para }}
                 </div>
               </div>
@@ -173,6 +181,18 @@
         </div>
       </div>
     </div>
+
+    <!-- ★ 详细版本对比模态框（原文 vs 精修后） -->
+    <ChapterDiffModal
+      :open="showDiffModal"
+      :chapter-title="currentRefinedChapter ? `第${currentRefinedChapter.index + 1}章 ${currentRefinedChapter.title}` : ''"
+      :old-content="selectedImportChapter?.content ?? ''"
+      :new-content="currentRefinedChapter?.refinedContent ?? ''"
+      :old-timestamp="currentRefinedChapter?.previousRefinedAt"
+      @close="showDiffModal = false"
+      @rollback="rollbackRefined"
+      @keep-new="acceptRefinedVersion"
+    />
   </div>
 </template>
 
@@ -180,6 +200,8 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { readSharedFile, writeSharedFile } from '@/api/llm'
+import { diffProseByParagraph, summarizeDiff } from '@/utils/diff'
+import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -192,6 +214,9 @@ interface RefinedChapter {
   report: QualityReport | null
   status: 'pending' | 'refining' | 'done' | 'error'
   log: RefineLogEntry[]
+  // ★ 上一版精修结果（若用户重新精修，允许回滚）
+  previousRefinedContent?: string
+  previousRefinedAt?: string
 }
 
 interface QualityReport {
@@ -366,17 +391,34 @@ async function startRefinery() {
 
 async function refineChapter(ch: { index: number; title: string; content: string }) {
   appendLog('info', `─ 开始精修：第${ch.index + 1}章 ${ch.title}`)
-  const refCh: RefinedChapter = {
-    index: ch.index,
-    title: ch.title,
-    originalContent: ch.content,
-    refinedContent: '',
-    score: 0,
-    report: null,
-    status: 'refining',
-    log: []
+  // ★ 若此章已存在精修记录（重新精修场景），复用旧记录并把当前 refinedContent 存入
+  // previousRefinedContent，保证用户能通过"回滚上版"翻回来。
+  const existing = refinedChapters.value.find(c => c.index === ch.index)
+  let refCh: RefinedChapter
+  if (existing) {
+    if (existing.refinedContent && existing.refinedContent.trim().length > 20) {
+      existing.previousRefinedContent = existing.refinedContent
+      existing.previousRefinedAt = new Date().toISOString()
+    }
+    existing.originalContent = ch.content
+    existing.refinedContent = ''
+    existing.score = 0
+    existing.report = null
+    existing.status = 'refining'
+    refCh = existing
+  } else {
+    refCh = {
+      index: ch.index,
+      title: ch.title,
+      originalContent: ch.content,
+      refinedContent: '',
+      score: 0,
+      report: null,
+      status: 'refining',
+      log: []
+    }
+    refinedChapters.value.push(refCh)
   }
-  refinedChapters.value.push(refCh)
   currentRefinedChapter.value = refCh
 
   let content = ch.content
@@ -587,9 +629,52 @@ function isChapterRefined(index: number): boolean {
   return refinedChapters.value.some(c => c.index === index && c.status === 'done')
 }
 
-function isParagraphChanged(idx: number): boolean {
-  // 简化：总有差异
-  return true
+// ★ 真正的段落 diff：只在选中章节且已精修时计算。
+//   originalSet = 只出现在原文的段落（→ 原文栏标红：被替换掉了）
+//   refinedSet  = 只出现在精修后的段落（→ 精修栏标绿：新加入的）
+const diffMaps = computed<{ removed: Set<string>; added: Set<string>; stats: { unchanged: number; removed: number; added: number } }>(() => {
+  const original = selectedImportChapter.value?.content ?? ''
+  const refined = currentRefinedChapter.value?.refinedContent ?? ''
+  if (!original || !refined) return { removed: new Set(), added: new Set(), stats: { unchanged: 0, removed: 0, added: 0 } }
+  const chunks = diffProseByParagraph(original, refined)
+  const removed = new Set<string>()
+  const added = new Set<string>()
+  for (const c of chunks) {
+    if (c.kind === 'removed') removed.add(c.text)
+    else if (c.kind === 'added') added.add(c.text)
+  }
+  return { removed, added, stats: summarizeDiff(chunks) }
+})
+
+function isOriginalParaChanged(text: string): boolean {
+  return diffMaps.value.removed.has(text.trim())
+}
+
+function isRefinedParaChanged(text: string): boolean {
+  return diffMaps.value.added.has(text.trim())
+}
+
+// ★ 版本对比 modal：完整段级 diff + unified/side 视图
+const showDiffModal = ref(false)
+function openFullDiffModal() {
+  if (!selectedImportChapter.value || !currentRefinedChapter.value) return
+  showDiffModal.value = true
+}
+function acceptRefinedVersion() {
+  // 用户确认接受精修版：把 originalContent 也更新（后续再精修就以此为基）
+  if (!currentRefinedChapter.value) return
+  currentRefinedChapter.value.originalContent = currentRefinedChapter.value.refinedContent
+  appendLog('success', '✅ 已接受当前精修版作为基版本')
+}
+function rollbackRefined() {
+  const cur = currentRefinedChapter.value
+  if (!cur || !cur.previousRefinedContent) return
+  const now = cur.refinedContent
+  const nowAt = new Date().toISOString()
+  cur.refinedContent = cur.previousRefinedContent
+  cur.previousRefinedContent = now
+  cur.previousRefinedAt = nowAt
+  appendLog('info', '↩️ 已回滚到上一版精修结果')
 }
 
 function selectImportChapter(ch: { index: number; title: string; content: string }) {
@@ -941,14 +1026,54 @@ onMounted(() => {
 .pane-content { flex: 1; overflow-y: auto; padding: 12px; background: var(--bg-secondary); font-size: 13px; line-height: 1.8; min-height: 0; }
 .pane-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 13px; }
 .paragraph { margin-bottom: 12px; text-indent: 2em; }
-.paragraph.changed { background: rgba(34,197,94,0.08); border-left: 3px solid var(--success); padding-left: 4px; }
+/* 原文栏里被替换掉的段落染红；精修栏里新增的段落染绿。
+   通过组件级 class chain 区分：.original .changed → 红，.refined .changed → 绿。 */
+.compare-pane.original .paragraph.changed { background: color-mix(in srgb, var(--danger) 8%, transparent); border-left: 3px solid var(--danger); padding-left: 4px; }
+.compare-pane.refined .paragraph.changed { background: color-mix(in srgb, var(--success) 8%, transparent); border-left: 3px solid var(--success); padding-left: 4px; }
 
-.view-toggle { display: flex; gap: 4px; }
+.view-toggle { display: flex; gap: 4px; align-items: center; }
 .view-toggle button {
-  padding: 2px 8px; font-size: 10px; border: 1px solid var(--border);
-  background: var(--bg-tertiary); color: var(--text-secondary); border-radius: 4px; cursor: pointer;
+  padding: 2px 8px; font-size: 11px; border: 1px solid var(--border);
+  background: transparent; color: var(--text-secondary); border-radius: var(--radius); cursor: pointer;
+  font-family: var(--font-serif);
 }
-.view-toggle button.active { background: var(--accent); color: white; border-color: var(--accent); }
+.view-toggle button.active { background: var(--accent); color: var(--paper, #f6f1e6); border-color: var(--accent); }
+.btn-full-diff { color: var(--accent) !important; border-color: var(--accent) !important; margin-left: 6px; }
+.btn-full-diff:hover { background: color-mix(in srgb, var(--accent) 12%, transparent) !important; }
+
+.diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.diff-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  border: 1px solid;
+}
+.diff-badge.removed { color: var(--danger); border-color: var(--danger); }
+.diff-badge.added { color: var(--success); border-color: var(--success); }
+.diff-badge.unchanged { color: var(--text-muted); border-color: var(--border); }
+.btn-rollback-mini, .btn-accept-mini {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  border: 1px solid;
+  background: transparent;
+  cursor: pointer;
+  font-family: var(--font-serif);
+  font-size: 11px;
+}
+.btn-rollback-mini { color: var(--warning); border-color: var(--warning); }
+.btn-rollback-mini:hover { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.btn-accept-mini { color: var(--success); border-color: var(--success); margin-left: 6px; }
+.btn-accept-mini:hover { background: color-mix(in srgb, var(--success) 12%, transparent); }
 
 /* ── 日志 ──────────────────────────────────────────────────────────────────── */
 .refine-log { flex: 1; overflow-y: auto; padding: 4px 0; font-size: 11px; }
