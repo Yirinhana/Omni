@@ -21,6 +21,15 @@ If the global Node/NPM installation is broken, run the same package scripts with
 
 Either `npm` or `pnpm` may install the workspace. Both `package-lock.json` and `pnpm-lock.yaml` are kept in the repo for the two flows; do not delete one because you prefer the other.
 
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every push and PR to `main`/`master`, plus on manual dispatch. Two Windows jobs:
+
+- **frontend** — `pnpm install --no-frozen-lockfile` then `vue-tsc --noEmit` then `vitest run`. Must stay green before merge.
+- **rust** — `cargo check --locked` against `src-tauri/Cargo.toml`, with the Swatinem cache action for the target dir.
+
+Full builds (`vite build`, `cargo build --release`, Tauri bundling) are intentionally NOT in CI — they are slow, non-deterministic on Windows runners, and rarely regress independently of `vue-tsc` + `cargo check`. Run them locally before cutting a release.
+
 ## Unit Tests
 
 Regex-heavy modules (`src/utils/productionParsers.ts`, later `useProduction.ts` scene runner) must have Vitest coverage. Add specs alongside the source (`*.spec.ts`) and run `npm run test` locally. The regex layer accepts both full-width `：` and half-width `:` colons — new patterns must follow the same rule or they will silently miss Chinese model output.

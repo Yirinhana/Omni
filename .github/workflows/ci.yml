@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  frontend:
+    name: frontend (type-check + tests)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+          run_install: false
+
+      - name: Install dependencies
+        # Project ships both `pnpm-lock.yaml` and `package-lock.json`; CI
+        # uses pnpm because `.npmrc` controls the build-approval list for
+        # esbuild / vue-demi. `--no-frozen-lockfile` keeps CI green when the
+        # lockfile drifts slightly from package.json.
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Type-check frontend
+        # Docs/ENGINEERING documents this as the guaranteed path when the
+        # host npm shim is broken — mirror it in CI for identical behavior.
+        run: ./node_modules/.bin/vue-tsc --noEmit --pretty false
+
+      - name: Run Vitest suite
+        run: ./node_modules/.bin/vitest run
+
+  rust:
+    name: rust (cargo check)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cargo check
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked
