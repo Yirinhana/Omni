@@ -112,6 +112,8 @@
               <div class="ch-meta">
                 <span>{{ ch.content.length }}字</span>
                 <button v-if="ch.status === 'pending' && ch.content.length > 0" class="btn-approve-mini" @click.stop="forceApprove(ch)">✅ 通过</button>
+                <!-- ★ 版本对比：仅在有 previousContent 时显示 -->
+                <button v-if="ch.previousContent" class="btn-diff-mini" @click.stop="openDiffModal(ch)" title="对比旧版本">对比</button>
                 <!-- ★ 人工介入按钮（审核卡住时显示） -->
                 <button v-if="pendingIntervention?.chapterIndex === ch.index" class="btn-intervene-mini force" @click.stop="handleIntervention(ch.index, 'force')">✅ 强制通过</button>
                 <button v-if="pendingIntervention?.chapterIndex === ch.index" class="btn-intervene-mini rewrite" @click.stop="handleIntervention(ch.index, 'rewrite')">🔄 重写</button>
@@ -542,6 +544,18 @@
         </div>
       </div>
     </div>
+
+    <!-- ★ 版本对比 -->
+    <ChapterDiffModal
+      :open="diffChapter !== null"
+      :chapter-title="diffChapter ? `第${diffChapter.index + 1}章 ${diffChapter.title}` : ''"
+      :old-content="diffChapter?.previousContent ?? ''"
+      :new-content="diffChapter?.content ?? ''"
+      :old-timestamp="diffChapter?.previousSavedAt"
+      @close="closeDiffModal"
+      @rollback="rollbackChapter"
+      @keep-new="keepNewVersion"
+    />
   </div>
 </template>
 
@@ -561,6 +575,7 @@ import { useProjectStore } from '@/stores/project'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
 import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
 
@@ -739,6 +754,11 @@ interface Chapter {
   plan: ChapterPlan | null     // ★ 细纲
   pendingScenes?: Array<{location: string; characters: string[]; action: string; dialogue_hint: string; emotional_beat: string}>  // ★ 未完成的场景，传递给下一章
   splitCount?: number         // ★ 已拆分次数，防止重复拆分
+  // ★ 版本对比：AI 每次重写前把当前 content 快照到 previousContent，
+  // 用户可在章节列表点"对比"查看 diff，选择回滚或保留新版
+  previousContent?: string
+  previousSavedAt?: string
+  previousReason?: string     // 保留是哪次操作触发的（rewrite/subdivide/edit/manual/...）
   reviewHistory: Array<{
     round: number
     editorVerdict: string
@@ -1092,6 +1112,51 @@ function logAdversarial(icon: string, speaker: string, chapterLabel: string, rou
 
 function scrollDraft() { nextTick(() => { if (draftRef.value) draftRef.value.scrollTop = draftRef.value.scrollHeight }) }
 function scrollBattleLog() { nextTick(() => { if (battleLogRef.value) battleLogRef.value.scrollTop = battleLogRef.value.scrollHeight }) }
+
+// ★ 版本对比：任何 AI/人工重写章节正文前先调用一次，快照当前内容
+// 到 previousContent。已有正文（>20 字）才快照，避免把空白当"旧版本"。
+function snapshotBefore(chapter: Chapter, reason: string) {
+  if (!chapter.content || chapter.content.trim().length <= 20) return
+  chapter.previousContent = chapter.content
+  chapter.previousSavedAt = new Date().toISOString()
+  chapter.previousReason = reason
+}
+
+// ★ 版本对比 modal 状态
+const diffModalChapterIndex = ref<number | null>(null)
+const diffChapter = computed(() => diffModalChapterIndex.value !== null ? chapters.value[diffModalChapterIndex.value] : null)
+
+function openDiffModal(chapter: Chapter) {
+  if (!chapter.previousContent) return
+  diffModalChapterIndex.value = chapter.index
+}
+
+function closeDiffModal() { diffModalChapterIndex.value = null }
+
+function rollbackChapter() {
+  const ch = diffChapter.value
+  if (!ch || !ch.previousContent) return
+  // 回滚：把旧版换回来，同时把现在这个"新版"存进 previousContent 让用户
+  // 后悔时还能再翻回来。改动来源标为 rollback。
+  const currentContent = ch.content
+  const currentTime = new Date().toISOString()
+  ch.content = ch.previousContent
+  ch.previousContent = currentContent
+  ch.previousSavedAt = currentTime
+  ch.previousReason = 'rollback'
+  logAdversarial('↩️', '版本对比', `第${ch.index + 1}章`, null, '已回滚到旧版本（当前版本移入 previousContent，可再次对比）')
+  saveState()
+}
+
+function keepNewVersion() {
+  const ch = diffChapter.value
+  if (!ch) return
+  ch.previousContent = undefined
+  ch.previousSavedAt = undefined
+  ch.previousReason = undefined
+  logAdversarial('✅', '版本对比', `第${ch.index + 1}章`, null, '已丢弃旧版本，保留当前版本')
+  saveState()
+}
 
 function positiveInt(value: unknown, fallback: number): number {
   const n = Number(value)
@@ -3877,6 +3942,7 @@ ${chapter.content}
                   const title2 = splitData.title2 || (origTitle + '·后篇')
 
                   // 更新当前章为第一章
+                  snapshotBefore(chapter, 'split')
                   chapter.content = splitData.chapter1
                   chapter.title = title1
                   if (chapter.plan) chapter.plan.title = title1
@@ -3992,6 +4058,7 @@ ${chapter.content}
       if (rewriteResult.success) {
         const newContent = filterThinkingContent(rewriteResult.content)
         if (newContent && newContent.trim().length > 200) {
+          snapshotBefore(chapter, 'rewrite')
           chapter.content = newContent
           logAdversarial('✍️', '史官', `第${chapterIndex + 1}章`, auditRound.value, `整章重写完成(${newContent.length}字)`)
           await saveState()
@@ -4158,6 +4225,7 @@ ${chapter.content}
         }
       }
 
+      snapshotBefore(chapter, 'paragraph-revise')
       chapter.content = finalParagraphs.join('\n\n')
       logAdversarial('✅', '系统', `第${chapterIndex + 1}章`, auditRound.value, `段落级修订完成(${chapter.content.length}字)，重新提交审核`)
 
@@ -4199,6 +4267,7 @@ ${chapter.content}
           if (result.success) {
             const newContent = filterThinkingContent(result.content)
             if (newContent.trim().length >= minLen * 0.7) {
+              snapshotBefore(chapter, 'chapter-revise')
               chapter.content = newContent
               revised = true
             } else if (newContent.trim().length >= 100) {
@@ -4388,6 +4457,7 @@ async function doStartChronicling() {
           localIdx++
           continue
         }
+        snapshotBefore(chapters.value[i], 'batch-regenerate')
         chapters.value[i].content = content
         chapters.value[i].title = sanitizeTitle(plan?.title || '', i) || `第${i + 1}章`
         currentChapterPlan.value = plan
@@ -4562,6 +4632,7 @@ async function resumeChronicling() {
         i++
         continue
       }
+      snapshotBefore(ch, 'batch-regenerate')
       ch.content = content
       ch.title = plan!.title || ch.title || `第${i + 1}章`
 
@@ -4655,6 +4726,7 @@ async function rewriteFromChapter() {
         i++
         continue
       }
+      snapshotBefore(chapters.value[i], 'batch-regenerate')
       chapters.value[i].content = content
       chapters.value[i].title = plan!.title || chapterTitle.value || `第${i + 1}章`
 
@@ -5096,6 +5168,7 @@ function manualEditChapter(entry: AdversarialEntry) {
 function confirmEditModal() {
   const ch = chapters.value[editModalChapterIndex.value]
   if (!ch) return
+  snapshotBefore(ch, 'manual-edit')
   ch.content = editModalContent.value
   ch.status = 'approved'
   showEditModal.value = false
@@ -5595,8 +5668,10 @@ onMounted(async () => {
 .ch-status.pending { color: #6b7280; }
 .ch-title { font-size: 12px; color: var(--text); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-meta { font-size: 10px; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; }
-.btn-approve-mini { font-size: 10px; padding: 1px 6px; border-radius: 3px; background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid #10b981; cursor: pointer; }
-.btn-approve-mini:hover { background: rgba(16,185,129,0.3); }
+.btn-approve-mini { font-size: 10px; padding: 1px 6px; border-radius: var(--radius); background: transparent; color: var(--success); border: 1px solid var(--success); cursor: pointer; font-family: var(--font-serif); }
+.btn-approve-mini:hover { background: color-mix(in srgb, var(--success) 15%, transparent); }
+.btn-diff-mini { font-size: 10px; padding: 1px 6px; border-radius: var(--radius); background: transparent; color: var(--accent); border: 1px solid var(--accent); cursor: pointer; font-family: var(--font-serif); margin-left: 4px; }
+.btn-diff-mini:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 /* ★ 章节缩略细纲 */
 .ch-plan-hint {
   font-size: 10px; color: var(--text-secondary); margin-top: 2px;

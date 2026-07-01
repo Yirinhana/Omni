@@ -30,4 +30,4 @@ This file tracks the highest-value product gaps from a normal author's point of 
 2. Add consistency repair actions for duplicated summaries and duplicated titles.
 3. Change forced approval into a manual intervention state.
 4. Move length and style constraints into a project settings model.
-5. Add version comparison before accepting regenerated or refined text.
+5. ~~Add version comparison before accepting regenerated or refined text.~~ *Done for the publishing factory: every AI/manual rewrite of a chapter snapshots the previous content into `previousContent`; a "对比" button on the chapter list opens a diff modal with rollback + keep-new actions. Still todo: extend the same pattern to the refinery factory.*
