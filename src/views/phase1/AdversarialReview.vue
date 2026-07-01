@@ -203,7 +203,14 @@ import {
 } from '@/prompts/agents/adversarial'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { useRouter } from 'vue-router'
-import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import {
+  createDefaultStudioProjectProfile,
+  formatStudioProjectProfile,
+  formatStudioBibleForPrompt,
+  normalizeStudioBible,
+  type StudioBible,
+  type StudioProjectProfile
+} from '@/utils/novelStudioArchitecture'
 // ★ 直连 MiniMax API 后不再需要 clearSession/restartAllAgents
 
 // ★ keep-alive 需要组件名
@@ -326,6 +333,9 @@ const studioProjectProfile = ref<StudioProjectProfile | null>(null)
 const studioProfileStatus = ref('未加载项目画像')
 const studioProfilePrompt = computed(() => studioProjectProfile.value ? formatStudioProjectProfile(studioProjectProfile.value) : '')
 
+const studioBible = ref<StudioBible | null>(null)
+const studioBiblePrompt = computed(() => studioBible.value ? formatStudioBibleForPrompt(studioBible.value) : '')
+
 // ── 完整剧本相关状态 ──
 const fullScriptContent = ref('')
 // fullScriptApproved 现在从 projectStore 获取，实现持久化
@@ -403,8 +413,9 @@ function buildSeedPrompt(seed: string) {
   const settingsText = projectStore.getSettingFilesText()
   const settingsBlock = settingsText ? `\n\n【★ 用户提供的设定文件（必须严格遵循，不得编造与之矛盾的内容）】\n${settingsText}\n` : ''
   const profileBlock = studioProfilePrompt.value ? `\n\n${studioProfilePrompt.value}\n` : ''
+  const bibleBlock = studioBiblePrompt.value ? `\n\n【★ 设定圣经（严格遵守，不得推翻）】\n${studioBiblePrompt.value}\n` : ''
 
-  return `用户灵感种子：${seed}${settingsBlock}${profileBlock}
+  return `用户灵感种子：${seed}${settingsBlock}${profileBlock}${bibleBlock}
 
 项目元数据：
 - 题材：${genre}
@@ -794,8 +805,9 @@ function buildFullScriptPrompt(seed: string, currentOutline: string) {
   const settingsText = projectStore.getSettingFilesText()
   const settingsBlock = settingsText ? `\n\n【★ 用户提供的设定文件（必须严格遵循）】\n${settingsText}\n` : ''
   const profileBlock = studioProfilePrompt.value ? `\n\n${studioProfilePrompt.value}\n` : ''
+  const bibleBlock = studioBiblePrompt.value ? `\n\n【★ 设定圣经（严格遵守，不得推翻）】\n${studioBiblePrompt.value}\n` : ''
 
-  return `原始灵感种子：${seed}${settingsBlock}${profileBlock}
+  return `原始灵感种子：${seed}${settingsBlock}${profileBlock}${bibleBlock}
 
 项目元数据：
 - 题材：${genre}
@@ -993,6 +1005,7 @@ onMounted(async () => {
   // ★ 直连 MiniMax API 后不再需要重启 agents
   await projectStore.loadFromFile()
   await loadStudioProjectProfile()
+  await loadStudioBible()
   rebuildTimelineFromStore()
   // 恢复 isPending 状态（路由切换后，不会误触按钮）
   if (projectStore.workflow.isProcessing) {
@@ -1017,6 +1030,17 @@ async function loadStudioProjectProfile() {
   }
   studioProjectProfile.value = null
   studioProfileStatus.value = '未发现创作中台画像'
+}
+
+async function loadStudioBible() {
+  try {
+    const raw = await readSharedFile('studio_bible.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioBible.value = normalizeStudioBible(JSON.parse(raw))
+      return
+    }
+  } catch { /* 未创建设定圣经是正常状态 */ }
+  studioBible.value = null
 }
 
 // ★ keep-alive 已保持组件状态，路由切换不会中断流式输出，不再需要路由守卫

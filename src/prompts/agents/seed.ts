@@ -6,9 +6,13 @@ export function buildArchitectUserPrompt(opts: {
   targetChapters: number
   seedPrompt: string
   projectProfile?: string
+  bible?: string
 }): string {
   const projectProfileBlock = opts.projectProfile?.trim()
     ? `\n${opts.projectProfile.trim()}\n`
+    : ''
+  const bibleBlock = opts.bible?.trim()
+    ? `\n【已有设定圣经（须与此一致，不可推翻）】\n${opts.bible.trim()}\n`
     : ''
 
   return `小说标题：${opts.title}
@@ -16,7 +20,7 @@ export function buildArchitectUserPrompt(opts: {
 基调风格：${opts.tone}
 主题标签：${opts.themes}
 目标总章节数：${opts.targetChapters} 章
-${projectProfileBlock}
+${projectProfileBlock}${bibleBlock}
 
 【核心创意】
 ${opts.seedPrompt}

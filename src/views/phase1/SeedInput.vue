@@ -120,7 +120,14 @@ import { useProjectStore } from '@/stores/project'
 import { useAgentStore } from '@/stores/agent'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { buildArchitectUserPrompt, buildArchitectSystemPrompt } from '@/prompts/agents/seed'
-import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import {
+  createDefaultStudioProjectProfile,
+  formatStudioProjectProfile,
+  formatStudioBibleForPrompt,
+  normalizeStudioBible,
+  type StudioBible,
+  type StudioProjectProfile
+} from '@/utils/novelStudioArchitecture'
 import { readSharedFile } from '@/api/ipc'
 
 const router = useRouter()
@@ -139,6 +146,7 @@ const isGenerating = ref(false)
 const generatedOutline = ref<any>(null)
 const studioProfile = ref<StudioProjectProfile | null>(null)
 const studioProfileStatus = ref('未发现已保存画像')
+const studioBible = ref<StudioBible | null>(null)
 
 const genres = ['玄幻', '仙侠', '科幻', '都市', '历史', '悬疑', '言情', '无限流', '末日', '其他']
 
@@ -151,6 +159,7 @@ const tones = [
 ]
 
 const studioProfilePrompt = computed(() => studioProfile.value ? formatStudioProjectProfile(studioProfile.value) : '')
+const studioBiblePrompt = computed(() => studioBible.value ? formatStudioBibleForPrompt(studioBible.value) : '')
 
 const canGenerate = computed(() => {
   return projectTitle.value && selectedGenre.value && seedPrompt.value.length >= 10
@@ -196,7 +205,8 @@ function buildOutlinePrompt() {
     themes: themeText,
     targetChapters: targetChapters.value,
     seedPrompt: seedPrompt.value,
-    projectProfile: studioProfilePrompt.value
+    projectProfile: studioProfilePrompt.value,
+    bible: studioBiblePrompt.value
   })
 }
 
@@ -213,6 +223,17 @@ async function loadStudioProfile() {
   }
   studioProfile.value = null
   studioProfileStatus.value = '未发现已保存画像'
+}
+
+async function loadStudioBible() {
+  try {
+    const raw = await readSharedFile('studio_bible.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioBible.value = normalizeStudioBible(JSON.parse(raw))
+      return
+    }
+  } catch { /* 未创建设定圣经是正常状态 */ }
+  studioBible.value = null
 }
 
 function applyStudioProfile() {
@@ -328,6 +349,7 @@ function proceedToReview() {
 
 onMounted(() => {
   loadStudioProfile()
+  loadStudioBible()
 })
 
 onUnmounted(() => {

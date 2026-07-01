@@ -592,7 +592,14 @@ import {
 import { useProjectStore } from '@/stores/project'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
-import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import {
+  createDefaultStudioProjectProfile,
+  formatStudioProjectProfile,
+  formatStudioBibleForPrompt,
+  normalizeStudioBible,
+  type StudioBible,
+  type StudioProjectProfile
+} from '@/utils/novelStudioArchitecture'
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
@@ -973,6 +980,12 @@ const studioProjectProfile = ref<StudioProjectProfile | null>(null)
 const studioProfileStatus = ref('未发现创作中台画像，使用当前撰写设置')
 const studioProfilePrompt = computed(() => studioProjectProfile.value ? formatStudioProjectProfile(studioProjectProfile.value) : '')
 
+// ★ 设定圣经：跨工厂共享的核心设定，撰写章节前注入 chronicler
+//   加载失败或没有条目时 bibleBlock 为空字符串，管线不受影响
+const studioBible = ref<StudioBible | null>(null)
+const studioBibleStatus = ref('未加载设定圣经')
+const studioBiblePrompt = computed(() => studioBible.value ? formatStudioBibleForPrompt(studioBible.value) : '')
+
 // ★ 修改后通过编辑器
 const showEditModal = ref(false)
 const editModalContent = ref('')
@@ -1255,6 +1268,24 @@ async function loadStudioProjectProfile() {
   studioProfileStatus.value = '未发现创作中台画像，使用当前撰写设置'
 }
 
+async function loadStudioBible() {
+  try {
+    const raw = await readSharedFile('studio_bible.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioBible.value = normalizeStudioBible(JSON.parse(raw))
+      const promptText = formatStudioBibleForPrompt(studioBible.value)
+      studioBibleStatus.value = promptText
+        ? `已加载 ${promptText.length} 字设定圣经，撰写时会自动注入`
+        : '设定圣经为空，未注入'
+      return
+    }
+  } catch {
+    // 未创建设定圣经是正常情况
+  }
+  studioBible.value = null
+  studioBibleStatus.value = '未加载设定圣经'
+}
+
 function normalizeActChapterPlan(rawPlan: any[] | undefined, targetChapters: number) {
   const acts = outlineData.value.acts || []
   const expectedActs = Math.max(acts.length, rawPlan?.length || 0, 1)
@@ -1324,6 +1355,10 @@ function buildWriterContext(chapterIndex: number): string {
   const parts: string[] = []
   if (studioProfilePrompt.value) {
     parts.push(studioProfilePrompt.value)
+  }
+  // ★ 设定圣经优先注入，让史官知道人物卡/世界规则/连续性约束
+  if (studioBiblePrompt.value) {
+    parts.push('【设定圣经（严格遵守）】\n' + studioBiblePrompt.value)
   }
 
   // 1. 角色状态
@@ -5274,6 +5309,7 @@ function confirmWritingSettings() {
 onMounted(async () => {
   await loadOutlineData()
   await loadStudioProjectProfile()
+  await loadStudioBible()
 
   // ★ 加载已保存的出版状态（断点续连）
   try {
