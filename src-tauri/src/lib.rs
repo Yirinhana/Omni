@@ -209,6 +209,8 @@ pub fn run() {
             restart_omni_if_needed,
             load_factory_config_cmd,
             save_factory_config_cmd,
+            keys::store_api_key,
+            keys::has_stored_api_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

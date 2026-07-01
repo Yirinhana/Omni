@@ -215,3 +215,22 @@ export async function getProductionStatus(): Promise<ProductionStatus> {
 export async function restartOmniIfNeeded(): Promise<string> {
   return invoke<string>('restart_omni_if_needed')
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// API key 存储（OS 凭据管理器）
+// ─────────────────────────────────────────────────────────────────────
+
+export type ApiKeyProvider = 'minimax' | 'deepseek'
+
+/**
+ * 把 API key 存到 OS 凭据管理器。空字符串等于删除已存记录。
+ * 存完后需要重启应用才会被下一次 `keys()` 读取。
+ */
+export async function storeApiKey(provider: ApiKeyProvider, value: string): Promise<void> {
+  await invoke('store_api_key', { provider, value })
+}
+
+/** 查询该 provider 是否已在凭据管理器里存过。 */
+export async function hasStoredApiKey(provider: ApiKeyProvider): Promise<boolean> {
+  return invoke<boolean>('has_stored_api_key', { provider })
+}

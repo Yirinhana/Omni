@@ -92,4 +92,12 @@ The project health page keeps its rules in `src/utils/projectHealth.ts`. Keep th
 
 ## Sensitive Files
 
-Do not commit real keys. Keep `api_keys.json` local and use `api_keys.example.json` as the shareable template.
+Do not commit real keys. `api_keys.json` is now a legacy fallback only — new installs should use the Settings page to store keys in the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service) under service `omni-factory` with users `minimax_api_key` / `deepseek_api_key`. `keys()` resolution order:
+
+1. Environment: `OMNI_MINIMAX_KEY` + `OMNI_DEEPSEEK_KEY` (CI / dev)
+2. OS credential store (recommended for daily use)
+3. `api_keys.json` (legacy, still works — log line will hint at migration)
+
+If you need to blow away stored credentials, `cmdkey /delete:omni-factory:minimax_api_key` on Windows, `security delete-generic-password -s omni-factory -a minimax_api_key` on macOS.
+
+`api_keys.example.json` remains as a shareable template for machines that opt into the legacy flow.

@@ -5,6 +5,27 @@
       <div class="form-group">
         <label>SiliconFlow API Key</label>
         <input type="password" v-model="apiKeys.siliconflow" placeholder="sk-..." />
+        <span class="hint">保存在浏览器 localStorage，仅前端使用</span>
+      </div>
+
+      <div class="form-group">
+        <label>
+          MiniMax API Key
+          <span v-if="hasMinimax" class="key-tag stored">已存于凭据管理器</span>
+          <span v-else class="key-tag missing">未存</span>
+        </label>
+        <input type="password" v-model="minimaxKey" :placeholder="hasMinimax ? '••••••••（清空并保存以删除）' : '粘贴你的 MiniMax key'" />
+        <span class="hint">保存到 Windows 凭据管理器（用户 = omni-factory / minimax_api_key），比 api_keys.json 明文安全。修改后需重启应用。</span>
+      </div>
+
+      <div class="form-group">
+        <label>
+          DeepSeek API Key
+          <span v-if="hasDeepseek" class="key-tag stored">已存于凭据管理器</span>
+          <span v-else class="key-tag missing">未存</span>
+        </label>
+        <input type="password" v-model="deepseekKey" :placeholder="hasDeepseek ? '••••••••（清空并保存以删除）' : '粘贴你的 DeepSeek key'" />
+        <span class="hint">同上，凭据用户 = omni-factory / deepseek_api_key。</span>
       </div>
       <div class="form-group">
         <label>作者笔名（番茄投稿用）</label>
@@ -55,12 +76,18 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useProjectStore } from '@/stores/project'
+import { hasStoredApiKey, storeApiKey } from '@/api/ipc'
 
 const projectStore = useProjectStore()
 
 const apiKeys = ref({
   siliconflow: localStorage.getItem('siliconflow_key') || ''
 })
+
+const minimaxKey = ref('')
+const deepseekKey = ref('')
+const hasMinimax = ref(false)
+const hasDeepseek = ref(false)
 
 const authorName = ref(projectStore.authorName)
 
@@ -71,7 +98,7 @@ const alertRatio = ref(projectStore.budgetAlertRatio)
 const perChapterTokenLimit = ref(projectStore.perChapterTokenLimit)
 const perChapterCostLimit = ref(projectStore.perChapterCostLimit)
 
-onMounted(() => {
+onMounted(async () => {
   authorName.value = projectStore.authorName
   apiBudget.value = projectStore.apiUsage.budget
   promptPrice.value = projectStore.apiUsage.promptPrice
@@ -79,9 +106,21 @@ onMounted(() => {
   alertRatio.value = projectStore.budgetAlertRatio
   perChapterTokenLimit.value = projectStore.perChapterTokenLimit
   perChapterCostLimit.value = projectStore.perChapterCostLimit
+  await refreshStoredKeyStatus()
 })
 
-function saveSettings() {
+async function refreshStoredKeyStatus() {
+  try {
+    hasMinimax.value = await hasStoredApiKey('minimax')
+    hasDeepseek.value = await hasStoredApiKey('deepseek')
+  } catch (e) {
+    console.warn('[Settings] 无法查询凭据管理器状态', e)
+    hasMinimax.value = false
+    hasDeepseek.value = false
+  }
+}
+
+async function saveSettings() {
   localStorage.setItem('siliconflow_key', apiKeys.value.siliconflow)
   projectStore.setAuthorName(authorName.value)
   projectStore.setBudget(Math.max(0, apiBudget.value))
@@ -89,7 +128,33 @@ function saveSettings() {
   projectStore.setBudgetAlertRatio(alertRatio.value)
   projectStore.setPerChapterTokenLimit(perChapterTokenLimit.value)
   projectStore.setPerChapterCostLimit(perChapterCostLimit.value)
-  alert('设置已保存')
+
+  const notices: string[] = []
+  // API key 只在用户实际输入时才写入（空字符串等于删除，也走）
+  if (minimaxKey.value.length > 0 || hasMinimax.value) {
+    try {
+      await storeApiKey('minimax', minimaxKey.value)
+      if (minimaxKey.value.length > 0) notices.push('MiniMax key 已存入凭据管理器')
+      else notices.push('MiniMax key 已从凭据管理器删除')
+      minimaxKey.value = ''
+    } catch (e) {
+      notices.push('MiniMax key 保存失败：' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
+  if (deepseekKey.value.length > 0 || hasDeepseek.value) {
+    try {
+      await storeApiKey('deepseek', deepseekKey.value)
+      if (deepseekKey.value.length > 0) notices.push('DeepSeek key 已存入凭据管理器')
+      else notices.push('DeepSeek key 已从凭据管理器删除')
+      deepseekKey.value = ''
+    } catch (e) {
+      notices.push('DeepSeek key 保存失败：' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
+  await refreshStoredKeyStatus()
+
+  const restartHint = notices.length > 0 ? '\n\nAPI key 变更需重启应用后生效。' : ''
+  alert('设置已保存' + (notices.length > 0 ? '\n\n' + notices.join('\n') : '') + restartHint)
 }
 </script>
 
@@ -152,7 +217,20 @@ button {
   background: var(--accent);
   border: none;
   border-radius: var(--radius);
-  color: white;
+  color: var(--paper, #f6f1e6);
   cursor: pointer;
+  font-family: var(--font-serif);
 }
+
+.key-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  border-radius: var(--radius);
+  border: 1px solid;
+}
+.key-tag.stored { color: var(--success); border-color: var(--success); }
+.key-tag.missing { color: var(--text-muted); border-color: var(--border); }
 </style>
