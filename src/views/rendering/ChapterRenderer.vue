@@ -456,61 +456,14 @@
     </div>
 
 
-    <!-- ★ 撰写设置对话框 -->
-    <div v-if="showWritingSettings" class="modal-overlay" @click.self="showWritingSettings = false">
-      <div class="intervention-modal writing-settings-modal">
-        <div class="modal-header">
-          <h3>📝 撰写设置</h3>
-          <button class="btn-close-modal" @click="showWritingSettings = false">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="setting-item">
-            <label>目标字数</label>
-            <input type="number" v-model.number="writingSettings.targetWords" min="1000" max="10000" step="100" class="setting-input" />
-          </div>
-          <div class="profile-setting-note">
-            <strong>创作中台画像</strong>
-            <span>{{ studioProfileStatus }}</span>
-          </div>
-          <div class="setting-item">
-            <label>生产范围</label>
-            <select v-model="writingSettings.generationScope" class="setting-select">
-              <option value="pilot">试写批次</option>
-              <option value="next">继续下一批</option>
-              <option value="full">全书连续</option>
-            </select>
-          </div>
-          <div class="setting-item" v-if="writingSettings.generationScope !== 'full'">
-            <label>{{ writingSettings.generationScope === 'pilot' ? '试写章数' : '本批章数' }}</label>
-            <input type="number" v-model.number="writingSettings.batchChapters" min="1" max="100" step="1" class="setting-input" />
-          </div>
-          <div class="setting-item">
-            <label>写作风格</label>
-            <select v-model="writingSettings.writingStyle" class="setting-select">
-              <option value="fast">快节奏</option>
-              <option value="standard">标准</option>
-              <option value="slow">慢热</option>
-            </select>
-          </div>
-          <div class="setting-item">
-            <label>
-              <input type="checkbox" v-model="writingSettings.enableAiSmellDetection" />
-              启用AI味检测
-            </label>
-          </div>
-          <div class="setting-item">
-            <label>
-              <input type="checkbox" v-model="writingSettings.enableDialogueDriven" />
-              启用对话驱动
-            </label>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn-modal-cancel" @click="showWritingSettings = false">取消</button>
-          <button class="btn-modal-confirm" @click="confirmWritingSettings">确认开始撰写</button>
-        </div>
-      </div>
-    </div>
+    <!-- ★ 撰写设置对话框（组件在 components/WritingSettingsModal.vue）-->
+    <WritingSettingsModal
+      :open="showWritingSettings"
+      v-model="writingSettings"
+      :studio-profile-status="studioProfileStatus"
+      @close="showWritingSettings = false"
+      @confirm="confirmWritingSettings"
+    />
 
     <!-- ★ 人工介入对话框 -->
     <div v-if="pendingIntervention" class="modal-overlay" @click.self="dismissIntervention">
@@ -601,6 +554,7 @@ import {
   type StudioProjectProfile
 } from '@/utils/novelStudioArchitecture'
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
+import WritingSettingsModal, { type WritingSettings } from '@/components/WritingSettingsModal.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
 
@@ -958,15 +912,7 @@ interface PendingIntervention {
 }
 const pendingIntervention = ref<PendingIntervention | null>(null)
 
-// ★ 撰写设置对话框
-interface WritingSettings {
-  targetWords: number
-  writingStyle: string
-  enableAiSmellDetection: boolean
-  enableDialogueDriven: boolean
-  generationScope: 'pilot' | 'next' | 'full'
-  batchChapters: number
-}
+// ★ 撰写设置对话框（interface 定义已迁到组件）
 const showWritingSettings = ref(false)
 const writingSettings = ref<WritingSettings>({
   targetWords: 3500,
