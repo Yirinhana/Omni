@@ -7,7 +7,7 @@ This file tracks the highest-value product gaps from a normal author's point of 
 - Project-level creation settings: target length, genre conventions, tone, forbidden tropes, reader promise, and platform style.
 - A persistent setting bible editor for world rules, characters, factions, objects, and continuity constraints.
 - Chapter-level rewrite controls: rewrite from outline, rewrite from current draft, edit manually, approve manually, or send back to planning.
-- Visible cost and iteration budget by chapter, not only global token totals.
+- ~~Visible cost and iteration budget by chapter, not only global token totals.~~ *Done: `projectStore.chapterCostMap` aggregates `chapterUsage[]` by chapter index; ChapterRenderer shows a per-row `¥x.xxxx` badge with call-count tooltip, and the Dashboard adds a "成本 Top 章节" card listing the most expensive five.*
 - Manual checkpoints before moving from script to production and from production to publishing.
 
 ## Missing Visibility

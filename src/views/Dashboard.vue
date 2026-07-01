@@ -72,6 +72,19 @@
         <button class="btn-secondary" @click="$router.push('/settings')">调整预算</button>
       </div>
 
+      <!-- 按章成本 Top 5：帮长篇作者一眼看到最贵的几章 -->
+      <div v-if="topChapterCosts.length > 0" class="card">
+        <h3>成本 Top 章节</h3>
+        <div class="cost-top-list">
+          <div v-for="entry in topChapterCosts" :key="entry.index" class="cost-top-row">
+            <span class="cost-top-title">第{{ entry.index + 1 }}章 {{ entry.lastTitle || '未命名' }}</span>
+            <span class="cost-top-meta">{{ entry.tokens.toLocaleString() }} tok · {{ entry.calls }}次</span>
+            <span class="cost-top-value">¥{{ entry.cost.toFixed(4) }}</span>
+          </div>
+        </div>
+        <div class="cost-top-hint">共 {{ projectStore.chapterCostMap.size }} 章有成本记录，累计 ¥{{ chapterCostSum.toFixed(4) }}</div>
+      </div>
+
       <!-- 产物入口 -->
       <div class="card artifact-card">
         <h3>产物与阅读</h3>
@@ -89,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useAgentStore } from '@/stores/agent'
 import { useProjectStore } from '@/stores/project'
 import { openSharedWorkspace } from '@/api/ipc'
@@ -97,6 +110,17 @@ const agentStore = useAgentStore()
 const projectStore = useProjectStore()
 
 const workspaceStatus = ref('')
+
+// 成本最高的前 5 章 —— 帮用户识别需要精简/重写的花销大头
+const topChapterCosts = computed(() =>
+  Array.from(projectStore.chapterCostMap.entries())
+    .map(([index, v]) => ({ index, ...v }))
+    .sort((a, b) => b.cost - a.cost)
+    .slice(0, 5)
+)
+const chapterCostSum = computed(() =>
+  Array.from(projectStore.chapterCostMap.values()).reduce((sum, v) => sum + v.cost, 0)
+)
 
 const productionSteps = [
   { num: '01', title: '创作中台', output: '画像 / 文件 / 漫剧', route: '/studio', phase: '' },
@@ -193,6 +217,13 @@ async function openWorkspace() {
 .artifact-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .artifact-actions .btn-secondary { margin: 0; text-align: center; }
 .workspace-status { margin-top: 12px; color: var(--warning); font-size: 12px; }
+
+.cost-top-list { display: flex; flex-direction: column; gap: 4px; }
+.cost-top-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 6px 10px; background: var(--bg-tertiary); border-radius: var(--radius); font-size: 12px; }
+.cost-top-title { font-family: var(--font-serif); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cost-top-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+.cost-top-value { font-family: var(--font-mono); color: var(--accent); font-weight: 500; }
+.cost-top-hint { margin-top: 8px; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
 
 @media (max-width: 960px) {
   .workflow-card { grid-column: span 1; }

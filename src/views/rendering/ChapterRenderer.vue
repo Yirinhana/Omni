@@ -112,6 +112,12 @@
               <div class="ch-title">{{ ch.title || '未命名' }}</div>
               <div class="ch-meta">
                 <span>{{ ch.content.length }}字</span>
+                <!-- ★ 按章成本 -->
+                <span
+                  v-if="projectStore.chapterCostAt(ch.index)"
+                  class="ch-cost"
+                  :title="`共 ${projectStore.chapterCostAt(ch.index)!.calls} 次调用，累计 ${projectStore.chapterCostAt(ch.index)!.tokens.toLocaleString()} token`"
+                >¥{{ projectStore.chapterCostAt(ch.index)!.cost.toFixed(4) }}</span>
                 <button v-if="ch.status === 'pending' && ch.content.length > 0" class="btn-approve-mini" @click.stop="forceApprove(ch)">✅ 通过</button>
                 <!-- ★ 版本对比：仅在有 previousContent 时显示 -->
                 <button v-if="ch.previousContent" class="btn-diff-mini" @click.stop="openDiffModal(ch)" title="对比旧版本">对比</button>
@@ -5682,6 +5688,7 @@ onMounted(async () => {
 .btn-approve-mini:hover { background: color-mix(in srgb, var(--success) 15%, transparent); }
 .btn-diff-mini { font-size: 10px; padding: 1px 6px; border-radius: var(--radius); background: transparent; color: var(--accent); border: 1px solid var(--accent); cursor: pointer; font-family: var(--font-serif); margin-left: 4px; }
 .btn-diff-mini:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.ch-cost { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); margin-left: 6px; cursor: help; }
 /* ★ 章节缩略细纲 */
 .ch-plan-hint {
   font-size: 10px; color: var(--text-secondary); margin-top: 2px;

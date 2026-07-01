@@ -357,6 +357,33 @@ export const useProjectStore = defineStore('project', () => {
   const budgetUsageRatio = computed(() => apiUsage.value.budget > 0 ? apiUsage.value.totalTokens / apiUsage.value.budget : 0)
   const isBudgetExceeded = computed(() => apiUsage.value.totalTokens >= apiUsage.value.budget)
 
+  // ★ 按章聚合 chapterUsage（一个章节可能有多次调用：初次撰写 + 修订 + 重写）
+  //   返回 { index → { tokens, cost, calls, lastTitle } }
+  const chapterCostMap = computed(() => {
+    const map = new Map<number, { tokens: number; cost: number; calls: number; lastTitle: string }>()
+    for (const entry of chapterUsage.value) {
+      const prev = map.get(entry.index)
+      if (prev) {
+        prev.tokens += entry.totalTokens || 0
+        prev.cost += entry.estimatedCost || 0
+        prev.calls += 1
+        prev.lastTitle = entry.title || prev.lastTitle
+      } else {
+        map.set(entry.index, {
+          tokens: entry.totalTokens || 0,
+          cost: entry.estimatedCost || 0,
+          calls: 1,
+          lastTitle: entry.title || ''
+        })
+      }
+    }
+    return map
+  })
+
+  function chapterCostAt(index: number) {
+    return chapterCostMap.value.get(index)
+  }
+
   return {
     outline, workflow, scriptScore, scriptRound, productionAct,
     currentSeedPrompt, settingFiles, battleLog, generatedScript,
@@ -365,6 +392,7 @@ export const useProjectStore = defineStore('project', () => {
     runningPhase, archCurrentVersion, criticHistory,
     streamingRole, streamingTaskId, fullScriptApproved, authorName,
     apiUsage, chapterUsage, remainingBudget, budgetUsageRatio, isBudgetExceeded, budgetAlertRatio,
+    chapterCostMap, chapterCostAt,
     monitorReports, latestMonitor, phaseUnlocked,
     createProject, updateOutline, completePhase, setProcessing, setProgress, addMonitorReport, setSeedPrompt, setBattleLog, addBattleMessage, setGeneratedScript, setArchitectContent, setLastCriticContent, setLastAuditorContent, reset,
     addSettingFile, removeSettingFile, updateSettingFile, getSettingFilesText,
