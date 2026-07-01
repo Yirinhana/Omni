@@ -2,15 +2,18 @@
   <div class="dashboard">
     <div class="dashboard-header">
       <h1>🏭 Omni-Factory</h1>
-      <p class="subtitle">网文自动化编写系统</p>
+      <p class="subtitle">从灵感、设定、长纲、章节正文到 AI 漫剧提示词的桌面生产台</p>
     </div>
 
     <div class="dashboard-grid">
       <!-- 开始创作卡片 -->
       <div class="card start-card">
-        <h3>🚀 开始创作</h3>
-        <p>从一个灵感开始，用直连 LLM 角色流水线推进大纲、演绎、出版和精修</p>
-        <button class="btn-primary" @click="$router.push('/script')">📜 进入剧本工厂</button>
+        <h3>🚀 当前工作台</h3>
+        <p>先定作品画像，再进入灵感、大纲、试写批次、精修和漫剧提示词。</p>
+        <div class="primary-actions">
+          <button class="btn-primary" @click="$router.push('/studio')">🧩 进入创作中台</button>
+          <button class="btn-secondary" @click="$router.push('/config')">🎛️ 模型配置</button>
+        </div>
       </div>
 
       <!-- 8个Agent实时状态 -->
@@ -31,25 +34,23 @@
       </div>
 
       <!-- 工作流进度 -->
-      <div class="card">
-        <h3>📊 当前阶段</h3>
-        <div class="phase-display">
-          <div class="phase-item" :class="{done: projectStore.workflow.completedPhases.includes('script')}">
-            <span class="phase-num">1</span>
-            <span class="phase-label">剧本工厂</span>
-          </div>
-          <div class="phase-arrow">→</div>
-          <div class="phase-item" :class="{active: projectStore.workflow.currentPhase === 'production'}">
-            <span class="phase-num">2</span>
-            <span class="phase-label">演绎工厂</span>
-          </div>
-          <div class="phase-arrow">→</div>
-          <div class="phase-item">
-            <span class="phase-num">3</span>
-            <span class="phase-label">出版工厂</span>
-          </div>
+      <div class="card workflow-card">
+        <h3>📊 网文生产路径</h3>
+        <div class="workflow-steps">
+          <button
+            v-for="step in productionSteps"
+            :key="step.route"
+            class="workflow-step"
+            :class="{ active: step.phase === projectStore.workflow.currentPhase, done: step.phase && projectStore.workflow.completedPhases.includes(step.phase) }"
+            @click="$router.push(step.route)"
+          >
+            <span class="step-num">{{ step.num }}</span>
+            <span class="step-main">
+              <strong>{{ step.title }}</strong>
+              <small>{{ step.output }}</small>
+            </span>
+          </button>
         </div>
-        <button v-if="projectStore.workflow.currentPhase !== 'script'" class="btn-secondary" @click="$router.push('/script')">回到剧本工厂</button>
       </div>
 
       <!-- API 成本统计 -->
@@ -72,18 +73,16 @@
         <button class="btn-secondary" @click="$router.push('/settings')">⚙️ 调整预算</button>
       </div>
 
-      <!-- 快捷入口 -->
-      <div class="card">
-        <h3>🚀 快捷入口</h3>
-        <div class="quick-actions">
-          <button class="btn-secondary" @click="$router.push('/studio')">🧩 创作中台</button>
-          <button class="btn-secondary" @click="$router.push('/script')">📜 剧本工厂</button>
-          <button class="btn-secondary" @click="$router.push('/production')">🎬 演绎工厂</button>
-          <button class="btn-secondary" @click="$router.push('/publishing')">📖 出版工厂</button>
-          <button class="btn-secondary" @click="$router.push('/refinery')">🔧 精修工厂</button>
-          <button class="btn-secondary" @click="$router.push('/health')">🧭 项目健康度</button>
-          <button class="btn-secondary" @click="$router.push('/reader')">📚 阅读器</button>
+      <!-- 产物入口 -->
+      <div class="card artifact-card">
+        <h3>📁 产物与阅读</h3>
+        <div class="artifact-actions">
+          <button class="btn-secondary" @click="$router.push('/studio')">🧩 查看生成文件</button>
+          <button class="btn-secondary" @click="openWorkspace">📂 打开工作区</button>
+          <button class="btn-secondary" @click="$router.push('/reader')">📚 阅读正文</button>
+          <button class="btn-secondary" @click="$router.push('/health')">🧭 健康度</button>
         </div>
+        <p v-if="workspaceStatus" class="workspace-status">{{ workspaceStatus }}</p>
       </div>
 
     </div>
@@ -91,11 +90,32 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import { useAgentStore } from '@/stores/agent'
 import { useProjectStore } from '@/stores/project'
+import { invoke } from '@tauri-apps/api/core'
 const agentStore = useAgentStore()
 const projectStore = useProjectStore()
+
+const workspaceStatus = ref('')
+
+const productionSteps = [
+  { num: '01', title: '创作中台', output: '画像 / 文件 / 漫剧', route: '/studio', phase: '' },
+  { num: '02', title: '灵感大纲', output: '题材 / 长纲 / 设定', route: '/script', phase: 'script' },
+  { num: '03', title: '章节批次', output: '正文 / 审核 / 状态', route: '/publishing', phase: 'publishing' },
+  { num: '04', title: '精修导出', output: '投稿稿 / TXT / DOCX', route: '/refinery', phase: 'refinery' },
+  { num: '05', title: '阅读检查', output: '连读体验', route: '/reader', phase: '' },
+  { num: '06', title: '模型配置', output: '角色路由', route: '/config', phase: '' },
+]
+
+async function openWorkspace() {
+  workspaceStatus.value = ''
+  try {
+    await invoke('open_shared_workspace')
+  } catch (error) {
+    workspaceStatus.value = error instanceof Error ? error.message : String(error)
+  }
+}
 
 // ★ 直连 LLM API 模式 — 无 Gateway
 </script>
@@ -114,6 +134,9 @@ const projectStore = useProjectStore()
 .btn-primary { padding: 10px 20px; background: var(--accent); color: white; border: none; border-radius: var(--radius); font-size: 14px; cursor: pointer; }
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-secondary { padding: 8px 16px; background: var(--bg-tertiary); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; cursor: pointer; margin-top: 12px; }
+.btn-secondary:hover { border-color: var(--accent); }
+.primary-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.primary-actions .btn-secondary { margin-top: 0; }
 
 .poll-indicator { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
 .poll-indicator.active { background: var(--success); animation: pulse 1.5s infinite; }
@@ -125,12 +148,40 @@ const projectStore = useProjectStore()
 .chip-name { font-size: 12px; font-weight: 500; text-align: center; }
 .chip-status { font-size: 10px; }
 
-.phase-display { display: flex; align-items: center; gap: 10px; }
-.phase-item { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--bg-tertiary); border-radius: var(--radius); font-size: 13px; }
-.phase-item.active { background: var(--accent); color: white; }
-.phase-item.done { background: var(--success); color: white; }
-.phase-num { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.2); border-radius: 50%; font-size: 11px; font-weight: 600; }
-.phase-arrow { color: var(--text-muted); }
+.workflow-card { grid-column: span 2; }
+.workflow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.workflow-step {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 72px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-tertiary);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.workflow-step:hover { border-color: var(--accent); }
+.workflow-step.active { border-color: var(--accent); background: rgba(59,130,246,0.12); }
+.workflow-step.done { border-color: var(--success); background: rgba(16,185,129,0.12); }
+.step-num {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255,255,255,0.08);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+.step-main { display: grid; gap: 4px; min-width: 0; }
+.step-main strong { font-size: 13px; }
+.step-main small { color: var(--text-secondary); font-size: 11px; }
 
 .conn-list { display: flex; flex-direction: column; gap: 8px; }
 .conn-row { display: flex; justify-content: space-between; padding: 8px 12px; background: var(--bg-tertiary); border-radius: var(--radius); font-size: 13px; }
@@ -138,7 +189,13 @@ const projectStore = useProjectStore()
 .err { color: var(--danger); }
 .warn { color: var(--warning); }
 
-.quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.quick-actions .btn-secondary { margin: 0; text-align: center; }
+.artifact-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.artifact-actions .btn-secondary { margin: 0; text-align: center; }
+.workspace-status { margin-top: 12px; color: var(--warning); font-size: 12px; }
+
+@media (max-width: 960px) {
+  .workflow-card { grid-column: span 1; }
+  .workflow-steps { grid-template-columns: 1fr; }
+}
 
 </style>
