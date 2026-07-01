@@ -200,7 +200,13 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { readSharedFile, writeSharedFile } from '@/api/llm'
+import { readSharedFile as ipcReadSharedFile } from '@/api/ipc'
 import { diffProseByParagraph, summarizeDiff } from '@/utils/diff'
+import {
+  formatStudioBibleForPrompt,
+  normalizeStudioBible,
+  type StudioBible
+} from '@/utils/novelStudioArchitecture'
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
@@ -246,6 +252,24 @@ const currentRefinedChapter = ref<RefinedChapter | null>(null)
 const currentQualityReport = ref<QualityReport | null>(null)
 const refineLog = ref<RefineLogEntry[]>([])
 const isRefining = ref(false)
+
+// ★ 设定圣经：精修师必须知道人物/世界规则，否则会把"梅子姐"改成"梅子姐姐"之类破坏原义
+const studioBible = ref<StudioBible | null>(null)
+const studioBiblePrompt = computed(() => studioBible.value ? formatStudioBibleForPrompt(studioBible.value) : '')
+function withBibleSystem(base: string): string {
+  const block = studioBiblePrompt.value
+  return block ? `${base}\n\n【★ 设定圣经（严格遵守，不得推翻）】\n${block}` : base
+}
+async function loadStudioBible() {
+  try {
+    const raw = await ipcReadSharedFile('studio_bible.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      studioBible.value = normalizeStudioBible(JSON.parse(raw))
+      return
+    }
+  } catch { /* 未创建 bible 是正常状态 */ }
+  studioBible.value = null
+}
 const refineryStatus = ref('就绪')
 const importSource = ref<'publishing' | 'file'>('publishing')
 const showRules = ref(true)
@@ -283,7 +307,8 @@ const progressPercent = computed(() => {
 onMounted(async () => {
   await loadPublishingChapters()
   await loadRefineryState()
-  appendLog('info', '精修工厂已启动')
+  await loadStudioBible()
+  appendLog('info', studioBiblePrompt.value ? `精修工厂已启动（已注入 ${studioBiblePrompt.value.length} 字设定圣经）` : '精修工厂已启动')
 })
 
 onUnmounted(() => {
@@ -538,13 +563,13 @@ ${sampleText}
 - 一个字都不许删减，只能改写
 - 拆长段为短段，但段落拆分后内容总量不变
 - 输出纯文本，不要JSON，不要解释`
-  
+
   const userMsg = `请精修以下第${ch.index + 1}章《${ch.title}》的内容：\n\n${content}`
-  
+
   try {
     resetStream()
     const result = await invokeStream('refiner', {
-      system,
+      system: withBibleSystem(system),
       messages: [{ role: 'user', content: userMsg }],
       temperature: 0.3,
       maxTokens: 16384,
@@ -592,7 +617,7 @@ async function qualityCheck(content: string): Promise<QualityReport> {
   try {
     const system = `你是质量检查员，专门审计AI写作残留。只输出JSON：{"residualAI": "高/中/低", "issues": ["问题1", ...], "score": 0-100}`
     const result = await invokeStream('auditor', {
-      system,
+      system: withBibleSystem(system),
       messages: [{ role: 'user', content: `审计以下文本的AI残留：\n\n${content.substring(0, 2000)}` }],
       temperature: 0.1,
       maxTokens: 512
