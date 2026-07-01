@@ -547,53 +547,54 @@ export function useProduction() {
     if (!isReadyToSave) return
     try {
       const { saveProductionFactoryState } = await import('@/api/ipc')
-      const data = {
-        title: outlineData.value.title,
+      const { serializeProductionSnapshot } = await import('@/utils/productionSnapshot')
+      const raw = serializeProductionSnapshot({
+        title: outlineData.value.title || '',
         characters: characters.value,
         dialogueLog: dialogueLog.value,
         scenes: scenes.value,
         parsedScenes: parsedScenes.value,
         currentSceneIndex: currentSceneIndex.value,
         currentEventIndex: currentEventIndex.value,
-        sceneEventProgress: Object.fromEntries(sceneEventProgress.value),
+        sceneEventProgress: sceneEventProgress.value,
         sceneRetryCount: sceneRetryCount.value,
         eventTurnCount: eventTurnCount.value,
         runningPhase: runningPhase.value,
         judgments: judgments.value,
-        auditResults: auditResults.value,
-        savedAt: new Date().toISOString(),
-      }
-      await saveProductionFactoryState(JSON.stringify(data))
+        auditResults: auditResults.value
+      })
+      await saveProductionFactoryState(raw)
     } catch (e) { console.error('[saveProductionState]', e) }
   }
 
   async function loadProductionState(title: string): Promise<boolean> {
     try {
       const { loadProductionFactoryState } = await import('@/api/ipc')
+      const { deserializeProductionSnapshot, hasResumableContent } = await import('@/utils/productionSnapshot')
       const content = await loadProductionFactoryState()
-      if (!content || content === '{}') return false
-      const data = JSON.parse(content)
-      if (data.characters?.length > 0) characters.value = data.characters
-      if (data.dialogueLog?.length > 0) dialogueLog.value = data.dialogueLog
-      if (data.scenes?.length > 0) scenes.value = data.scenes
-      if (data.parsedScenes?.length > 0) parsedScenes.value = data.parsedScenes
-      if (typeof data.currentSceneIndex === 'number') currentSceneIndex.value = data.currentSceneIndex
-      if (typeof data.currentEventIndex === 'number') currentEventIndex.value = data.currentEventIndex
-      if (data.sceneEventProgress && typeof data.sceneEventProgress === 'object') {
-        sceneEventProgress.value = new Map(Object.entries(data.sceneEventProgress).map(([k, v]) => [Number(k), Number(v)]))
-      }
-      if (typeof data.sceneRetryCount === 'number') sceneRetryCount.value = data.sceneRetryCount
-      if (typeof data.eventTurnCount === 'number') eventTurnCount.value = data.eventTurnCount
-      if (data.runningPhase) runningPhase.value = data.runningPhase
-      if (data.judgments?.length > 0) judgments.value = data.judgments
-      if (data.auditResults?.length > 0) auditResults.value = data.auditResults
-      if (data.characters?.length > 0 || data.scenes?.length > 0) {
-        hasResumableState.value = true
-      }
+      const snap = deserializeProductionSnapshot(content)
+      if (!snap) return false
 
+      if (snap.characters.length > 0) characters.value = snap.characters
+      if (snap.dialogueLog.length > 0) dialogueLog.value = snap.dialogueLog
+      if (snap.scenes.length > 0) scenes.value = snap.scenes
+      if (snap.parsedScenes.length > 0) parsedScenes.value = snap.parsedScenes
+      currentSceneIndex.value = snap.currentSceneIndex
+      currentEventIndex.value = snap.currentEventIndex
+      sceneEventProgress.value = new Map(
+        Object.entries(snap.sceneEventProgress).map(([k, v]) => [Number(k), v])
+      )
+      sceneRetryCount.value = snap.sceneRetryCount
+      eventTurnCount.value = snap.eventTurnCount
+      runningPhase.value = snap.runningPhase
+      if (snap.judgments.length > 0) judgments.value = snap.judgments
+      if (snap.auditResults.length > 0) auditResults.value = snap.auditResults
+
+      const resumable = hasResumableContent(snap)
+      if (resumable) hasResumableState.value = true
       productionProjectTitle.value = title
-      console.log(`[loadProductionState] 已恢复: 场景${data.scenes?.length || 0}个, 日志${data.dialogueLog?.length || 0}条, 章节${data.chapters?.length || 0}章, runningPhase=${data.runningPhase}`)
-      return data.characters?.length > 0 || data.scenes?.length > 0
+      console.log(`[loadProductionState] 已恢复: 场景${snap.scenes.length}个, 日志${snap.dialogueLog.length}条, runningPhase=${snap.runningPhase}`)
+      return resumable
     } catch (e) { return false }
   }
 
