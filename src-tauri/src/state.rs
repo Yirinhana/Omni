@@ -1,0 +1,210 @@
+//! 共享工作区文件访问 + 状态文件持久化。
+//!
+//! 所有 Tauri 命令、路径解析、原子写入统一放在此模块，避免在 `lib.rs`
+//! 里散落 `format!("D:\\...")` 硬编码路径。
+
+/// 共享工作区根目录。解析顺序：
+/// 1. `OMNI_SHARED_WORKSPACE` 环境变量（测试/开发覆盖）
+/// 2. 旧路径 `D:\Omni-Factory\shared_workspace` —— **仅在已存在时** 使用，
+///    保证老用户历史数据不迁移即可继续读写
+/// 3. OS app-data 目录：Windows `%APPDATA%\omni-factory\shared_workspace`，
+///    其它平台退化到 `$HOME/.local/share/omni-factory/shared_workspace`
+///
+/// 前两种情况保持既有目录，第三种会按需 `create_dir_all`。
+pub fn shared_workspace_root() -> Result<std::path::PathBuf, String> {
+    if let Ok(env_root) = std::env::var("OMNI_SHARED_WORKSPACE") {
+        let p = std::path::PathBuf::from(env_root);
+        std::fs::create_dir_all(&p).map_err(|e| format!("create shared workspace (env): {}", e))?;
+        return Ok(p);
+    }
+
+    let legacy = std::path::PathBuf::from("D:\\Omni-Factory\\shared_workspace");
+    if legacy.exists() {
+        return Ok(legacy);
+    }
+
+    let base = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| std::path::PathBuf::from(h).join(".local").join("share"))
+        })
+        .ok_or_else(|| "cannot resolve OS app-data dir".to_string())?;
+    let root = base.join("omni-factory").join("shared_workspace");
+    std::fs::create_dir_all(&root).map_err(|e| format!("create shared workspace: {}", e))?;
+    Ok(root)
+}
+
+pub fn shared_workspace_path(filename: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let base = shared_workspace_root()?;
+    if let Some(name) = filename {
+        let candidate = std::path::Path::new(name);
+        if candidate.is_absolute() || name.contains("..") {
+            return Err("invalid shared filename".to_string());
+        }
+        Ok(base.join(candidate))
+    } else {
+        Ok(base)
+    }
+}
+
+/// 已知状态文件的封装，避免每个 Tauri 命令都拼字符串。
+pub fn state_file(name: &str) -> Result<std::path::PathBuf, String> {
+    shared_workspace_path(Some(name))
+}
+
+/// 原子写入：先写到同目录 `.{name}.tmp.{uuid}`，再 `rename` 覆盖目标文件。
+///
+/// 相较 `tokio::fs::write` 的优势：
+/// - 写入过程若进程崩溃／断电，目标文件保持旧内容，不会留下截断后的 JSON。
+/// - 阅读侧永远看到一个完整版本（Windows 的 `MoveFileEx` 与 POSIX 的 `rename` 均为原子操作）。
+///
+/// 用于所有 `state_file(*)` 路径以及 `write_shared_file` / `write_binary_shared_file`。
+pub async fn atomic_write<P: AsRef<std::path::Path>>(path: P, contents: impl AsRef<[u8]>) -> Result<(), String> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await
+            .map_err(|e| format!("atomic write (mkdir {}): {}", parent.display(), e))?;
+    }
+    let filename = path.file_name()
+        .ok_or_else(|| format!("atomic write: path has no file name ({})", path.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let tmp = path.with_file_name(format!(".{}.tmp.{}", filename, uuid::Uuid::new_v4()));
+    if let Err(e) = tokio::fs::write(&tmp, contents.as_ref()).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("atomic write (tmp {}): {}", tmp.display(), e));
+    }
+    if let Err(e) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("atomic write (rename -> {}): {}", path.display(), e));
+    }
+    Ok(())
+}
+
+// ===== 通用共享文件读写 =====
+
+#[tauri::command]
+pub async fn read_shared_file(filename: String) -> Result<String, String> {
+    let path = shared_workspace_path(Some(&filename))?;
+    tokio::fs::read_to_string(&path).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn write_shared_file(filename: String, content: String) -> Result<(), String> {
+    let path = shared_workspace_path(Some(&filename))?;
+    atomic_write(&path, content).await
+}
+
+#[tauri::command]
+pub async fn write_binary_shared_file(filename: String, data: Vec<u8>) -> Result<(), String> {
+    let path = shared_workspace_path(Some(&filename))?;
+    atomic_write(&path, data).await
+}
+
+#[tauri::command]
+pub async fn open_shared_workspace() -> Result<(), String> {
+    let path = shared_workspace_path(None)?;
+    tokio::fs::create_dir_all(&path).await.map_err(|e| e.to_string())?;
+    std::process::Command::new("explorer.exe")
+        .arg(path)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reveal_shared_file(filename: String) -> Result<(), String> {
+    let path = shared_workspace_path(Some(&filename))?;
+    if tokio::fs::metadata(&path).await.is_err() {
+        return Err(format!("file not found: {}", filename));
+    }
+    let select_arg = format!("/select,{}", path.display());
+    std::process::Command::new("explorer.exe")
+        .arg(select_arg)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ===== 出版工厂：章节持久化 =====
+
+#[tauri::command]
+pub async fn save_production_chapters(chapters: String) -> Result<(), String> {
+    let path = state_file("production_chapters.json")?;
+    atomic_write(&path, chapters).await
+}
+
+#[tauri::command]
+pub async fn load_production_chapters() -> Result<String, String> {
+    let path = state_file("production_chapters.json")?;
+    match tokio::fs::read_to_string(&path).await {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("[]".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// ===== 精修工厂持久化 =====
+
+#[tauri::command]
+pub async fn save_refinery_state(state: String) -> Result<(), String> {
+    let path = state_file("refinery_state.json")?;
+    atomic_write(&path, state).await
+}
+
+#[tauri::command]
+pub async fn load_refinery_state() -> Result<String, String> {
+    let path = state_file("refinery_state.json")?;
+    match tokio::fs::read_to_string(&path).await {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// ===== 演绎工厂状态持久化 =====
+
+#[tauri::command]
+pub async fn save_production_factory_state(state: String) -> Result<(), String> {
+    let path = state_file("production_factory_state.json")?;
+    atomic_write(&path, state).await
+}
+
+#[tauri::command]
+pub async fn load_production_factory_state() -> Result<String, String> {
+    let path = state_file("production_factory_state.json")?;
+    match tokio::fs::read_to_string(&path).await {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn delete_production_factory_state() -> Result<(), String> {
+    let path = state_file("production_factory_state.json")?;
+    tokio::fs::remove_file(&path).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { String::new() }
+        else { e.to_string() }
+    })
+}
+
+// ===== 剧本工厂状态持久化 =====
+
+#[tauri::command]
+pub async fn save_script_factory_state(state: String) -> Result<(), String> {
+    let path = state_file("script_factory_state.json")?;
+    atomic_write(&path, state).await
+}
+
+#[tauri::command]
+pub async fn load_script_factory_state() -> Result<String, String> {
+    let path = state_file("script_factory_state.json")?;
+    match tokio::fs::read_to_string(&path).await {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
