@@ -27,7 +27,7 @@ Regex-heavy modules (`src/utils/productionParsers.ts`, later `useProduction.ts` 
 
 ## State Files
 
-Runtime state is split across several files under `D:\Omni-Factory\shared_workspace`:
+Runtime state is split across several files inside the shared workspace root:
 
 | File | Owner | Purpose |
 | --- | --- | --- |
@@ -35,6 +35,17 @@ Runtime state is split across several files under `D:\Omni-Factory\shared_worksp
 | `production_factory_state.json` | Production factory | Scene/event progress and resumable production state |
 | `publishing_state.json` | Publishing factory | Chapters, summaries, review log, coverage, plans |
 | `refinery_state.json` | Refinery factory | Imported and refined chapter state |
+| `production_chapters.json` | Production factory | Published chapter blob written by 史官 |
+
+### Shared workspace resolution
+
+`shared_workspace_root()` in `src-tauri/src/lib.rs` decides the root directory in this order:
+
+1. `OMNI_SHARED_WORKSPACE` environment variable (developer/test override, always wins if set).
+2. Legacy path `D:\Omni-Factory\shared_workspace` — used **only if it already exists**, so existing installs keep reading their historical data without migration.
+3. OS app-data default: `%APPDATA%\omni-factory\shared_workspace` on Windows, `$HOME/.local/share/omni-factory/shared_workspace` on Unix. Created on demand.
+
+All state-file access goes through `state_file(name)` / `shared_workspace_path(filename)` — do not write new hardcoded `D:\...` paths.
 
 Any new workflow feature should state which file owns the data, how it recovers after restart, and what consistency checks protect it.
 
