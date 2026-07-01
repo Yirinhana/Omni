@@ -4,10 +4,10 @@
     <div class="control-console">
       <div class="console-left">
         <button class="btn-console primary" @click="startChronicling" :disabled="isChronicling || !outlineLoaded">
-          📝 全部撰写
+          📝 开始批次
         </button>
         <button v-if="hasResumableChapters" class="btn-console" @click="resumeChronicling" :disabled="isChronicling" style="background:rgba(16,185,129,0.15);color:#10b981;border-color:#10b981">
-          ▶️ 继续撰写
+          ▶️ 继续批次
         </button>
         <button class="btn-console" @click="rewriteFromChapter" :disabled="isChronicling || chapters.length === 0">
           ✏️ 从第
@@ -449,6 +449,22 @@
             <label>目标字数</label>
             <input type="number" v-model.number="writingSettings.targetWords" min="1000" max="10000" step="100" class="setting-input" />
           </div>
+          <div class="profile-setting-note">
+            <strong>创作中台画像</strong>
+            <span>{{ studioProfileStatus }}</span>
+          </div>
+          <div class="setting-item">
+            <label>生产范围</label>
+            <select v-model="writingSettings.generationScope" class="setting-select">
+              <option value="pilot">试写批次</option>
+              <option value="next">继续下一批</option>
+              <option value="full">全书连续</option>
+            </select>
+          </div>
+          <div class="setting-item" v-if="writingSettings.generationScope !== 'full'">
+            <label>{{ writingSettings.generationScope === 'pilot' ? '试写章数' : '本批章数' }}</label>
+            <input type="number" v-model.number="writingSettings.batchChapters" min="1" max="100" step="1" class="setting-input" />
+          </div>
           <div class="setting-item">
             <label>写作风格</label>
             <select v-model="writingSettings.writingStyle" class="setting-select">
@@ -538,6 +554,7 @@ import { invokeAgentStream } from '@/api/llm'
 import { useProjectStore } from '@/stores/project'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
+import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
 
 defineOptions({ name: 'ChapterRenderer' })
 
@@ -655,6 +672,7 @@ interface ChapterContext {
   title: string                           // 作品标题
   premise: string                         // 核心创意
   fullOutline: string                     // 大纲全文（不截断）
+  projectProfile: string                  // 创作中台画像
 
   // ── 卷级信息 ──
   actIndex: number                        // 当前卷索引
@@ -892,14 +910,21 @@ interface WritingSettings {
   writingStyle: string
   enableAiSmellDetection: boolean
   enableDialogueDriven: boolean
+  generationScope: 'pilot' | 'next' | 'full'
+  batchChapters: number
 }
 const showWritingSettings = ref(false)
 const writingSettings = ref<WritingSettings>({
   targetWords: 3500,
   writingStyle: 'standard',
   enableAiSmellDetection: true,
-  enableDialogueDriven: false
+  enableDialogueDriven: false,
+  generationScope: 'pilot',
+  batchChapters: 10
 })
+const studioProjectProfile = ref<StudioProjectProfile | null>(null)
+const studioProfileStatus = ref('未发现创作中台画像，使用当前撰写设置')
+const studioProfilePrompt = computed(() => studioProjectProfile.value ? formatStudioProjectProfile(studioProjectProfile.value) : '')
 
 // ★ 修改后通过编辑器
 const showEditModal = ref(false)
@@ -1062,6 +1087,81 @@ function logAdversarial(icon: string, speaker: string, chapterLabel: string, rou
 function scrollDraft() { nextTick(() => { if (draftRef.value) draftRef.value.scrollTop = draftRef.value.scrollHeight }) }
 function scrollBattleLog() { nextTick(() => { if (battleLogRef.value) battleLogRef.value.scrollTop = battleLogRef.value.scrollHeight }) }
 
+function positiveInt(value: unknown, fallback: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback
+}
+
+function applyStudioProfileToWritingSettings(profile: StudioProjectProfile) {
+  writingSettings.value.targetWords = positiveInt(profile.targetWordsPerChapter, writingSettings.value.targetWords)
+  writingSettings.value.batchChapters = positiveInt(profile.pilotChapters, writingSettings.value.batchChapters)
+}
+
+async function loadStudioProjectProfile() {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      const loadedProfile: StudioProjectProfile = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
+      studioProjectProfile.value = loadedProfile
+      applyStudioProfileToWritingSettings(loadedProfile)
+      studioProfileStatus.value = `已加载：${loadedProfile.targetChapters}章 / 单章${loadedProfile.targetWordsPerChapter}字 / 试写${loadedProfile.pilotChapters}章`
+      return
+    }
+  } catch {
+    // 首次使用时没有画像文件是正常状态。
+  }
+  studioProjectProfile.value = null
+  studioProfileStatus.value = '未发现创作中台画像，使用当前撰写设置'
+}
+
+function normalizeActChapterPlan(rawPlan: any[] | undefined, targetChapters: number) {
+  const acts = outlineData.value.acts || []
+  const expectedActs = Math.max(acts.length, rawPlan?.length || 0, 1)
+  const minPerAct = targetChapters >= expectedActs * 2 ? 2 : 1
+  const baseTotal = minPerAct * expectedActs
+  const remaining = Math.max(0, targetChapters - baseTotal)
+  const weights = Array.from({ length: expectedActs }, (_, i) => {
+    const raw = Number(rawPlan?.[i]?.chapters)
+    const summaryWeight = String(acts[i]?.summary || acts[i]?.detail || '').length
+    return Number.isFinite(raw) && raw > 0 ? raw : Math.max(1, summaryWeight || 1)
+  })
+  const weightTotal = weights.reduce((sum, item) => sum + item, 0) || expectedActs
+  const allocations = weights.map(weight => minPerAct + Math.floor(remaining * weight / weightTotal))
+  let diff = targetChapters - allocations.reduce((sum, item) => sum + item, 0)
+  let cursor = 0
+  while (diff !== 0 && allocations.length > 0) {
+    const idx = cursor % allocations.length
+    if (diff > 0) {
+      allocations[idx]++
+      diff--
+    } else if (allocations[idx] > minPerAct) {
+      allocations[idx]--
+      diff++
+    }
+    cursor++
+    if (cursor > 10000) break
+  }
+  return allocations.map((chapters, index) => ({
+    actIndex: index,
+    actTitle: rawPlan?.[index]?.actTitle || acts[index]?.title || `第${index + 1}卷`,
+    chapters,
+    reason: rawPlan?.[index]?.reason || '按创作中台目标章数重新分配'
+  }))
+}
+
+function resolveProductionStop(startIndex: number): number | null {
+  if (writingSettings.value.generationScope === 'full') return null
+  const batch = positiveInt(writingSettings.value.batchChapters, studioProjectProfile.value?.pilotChapters || 10)
+  if (writingSettings.value.generationScope === 'pilot') return batch
+  return startIndex + batch
+}
+
+function formatProductionGate(stopExclusive: number | null): string {
+  if (stopExclusive == null) return '全书连续生产'
+  return `本批到第 ${stopExclusive} 章后暂停`
+}
+
 // ★ 从大纲文本提取搜索关键词（用于细纲师联网搜索）
 function extractSearchTopics(text: string): string[] {
   const topics: string[] = []
@@ -1082,6 +1182,9 @@ function extractSearchTopics(text: string): string[] {
 // ★ 新增：为史官构建完整上下文，不再依赖演绎日志
 function buildWriterContext(chapterIndex: number): string {
   const parts: string[] = []
+  if (studioProfilePrompt.value) {
+    parts.push(studioProfilePrompt.value)
+  }
 
   // 1. 角色状态
   const charEntries = Object.entries(characterStates.value)
@@ -1220,6 +1323,7 @@ function buildChapterContext(chapterIndex: number): ChapterContext {
     title: outlineData.value.title || '未命名',
     premise: outlineData.value.premise || '',
     fullOutline: outActs,
+    projectProfile: studioProfilePrompt.value,
     actIndex: actIdx,
     actSummary: actSummaryText,
     prevChapterEnd,
@@ -1357,8 +1461,10 @@ async function analyzeStoryScale(_retryCount: number = 0): Promise<{ targetChapt
 
   const outActs = buildFullOutline()
   const charList = (outlineData.value as any).characters?.map((c: any) => `${c.name}: ${c.description || ''}`).join('\n') || ''
+  const profileBlock = studioProfilePrompt.value ? `\n${studioProfilePrompt.value}\n` : ''
 
-  const prompt = `你是网文规模评估师。根据剧本大纲的题材、复杂度和内容量，参考同类代表作的字数，估算这部作品的总字数和章节数。
+  const prompt = `你是网文规模评估师。根据剧本大纲的题材、复杂度和内容量，估算这部作品的总字数和章节数。
+${profileBlock}
 
 【作品】${outlineData.value.title || '未命名'}
 【核心创意】${outlineData.value.premise || ''}
@@ -1408,6 +1514,13 @@ ${charList}
    - 规模是参考作品的百分之几？
 5. 得出估算：总字数、总章节数（总字数÷2500）
 
+【创作中台硬约束】
+- 如果提供了项目画像，targetChapters 必须等于画像中的目标总章数。
+- wordsPerChapter 必须优先使用画像中的单章字数。
+- targetWords = targetChapters × wordsPerChapter。
+- actChapterPlan 需要把目标总章数分配到每一卷，不能自行扩成百万长篇。
+- 用户可以先试写一批章节；规模评估只负责全书目标，不要求一次性写完整本。
+
 ═══════════════════════════════════════
 【输出格式】严格JSON，不要markdown代码块：
 {
@@ -1430,14 +1543,13 @@ ${charList}
 1. actChapterPlan中所有chapters之和必须等于targetChapters
 2. 每卷最少2章
 3. ★★★ actChapterPlan的卷数必须与大纲的卷数完全一致！大纲有几卷就输出几个actChapterPlan条目，不得合并或省略任何一卷。如果你只看到部分卷次，仍然必须为每一卷输出对应的条目。
-4. targetWords由用户选择篇幅决定（见下方参数），默认80万字起步，也可选20万/50万/100万/200万字。参考同类作品：18集完整故事的网文通常在100-300万字范围，但短篇/中篇同样有市场价值。
+4. targetWords由创作中台画像或用户选择篇幅决定，不要因为参考作品很长就擅自放大目标。
 
 【用户可选篇幅】
 - 短篇：20万字（80章×2500字）
-- 中篇：50万字（200章×2500字）
-- 长篇：80万字（320章×2500字）
-- 超长篇：150万字（600章×2500字）
-- 百万长篇：200万字（800章×2500字）`
+- 中篇：30万字（120章×2500字）
+- 长篇：50万字（200章×2500字）
+- 超长篇：80万字（320章×2500字）`
 
   // ★ 直接监听 Tauri 事件，不走 invokeStream
   let rawContent = ''
@@ -1480,30 +1592,41 @@ ${charList}
       const analysis = JSON.parse(fixedJson)
       let targetChapters = analysis.targetChapters || 50
       let targetWords = analysis.targetWords || (targetChapters * 2500)
+      const profileTargetChapters = positiveInt(studioProjectProfile.value?.targetChapters, 0)
+      const wordsPerChapter = positiveInt(studioProjectProfile.value?.targetWordsPerChapter || analysis.wordsPerChapter, writingSettings.value.targetWords || 2500)
+      if (profileTargetChapters > 0) {
+        targetChapters = profileTargetChapters
+        targetWords = targetChapters * wordsPerChapter
+        writingSettings.value.targetWords = wordsPerChapter
+        logAdversarial('🎛️', '创作中台', '规模', null, `使用画像硬约束：${targetChapters}章 × ${wordsPerChapter}字`)
+      }
+      const normalizedActPlan = normalizeActChapterPlan(analysis.actChapterPlan, targetChapters)
+      actChapterPlan.value = normalizedActPlan
       // ★ 校验：卷数必须与大纲一致
       const expectedActs = outlineData.value.acts?.length || 0
       if (Array.isArray(analysis.actChapterPlan) && analysis.actChapterPlan.length > 0) {
         if (expectedActs > 0 && analysis.actChapterPlan.length !== expectedActs) {
-          logAdversarial('⚠️', '分析师', '规模', null, `卷数不匹配：大纲有${expectedActs}卷，分析师只输出${analysis.actChapterPlan.length}卷，将重试...`)
-          throw new Error(`卷数不匹配：期望${expectedActs}卷，实际${analysis.actChapterPlan.length}卷`)
+          logAdversarial('⚠️', '分析师', '规模', null, `卷数不匹配：大纲有${expectedActs}卷，分析师输出${analysis.actChapterPlan.length}卷，已按大纲卷数配平`)
         }
-        actChapterPlan.value = analysis.actChapterPlan
-        logAdversarial('✅', '分析师', '规模', null, `分析完成：${(targetWords / 10000).toFixed(1)}万字 / ${targetChapters}章（${analysis.actChapterPlan.length}卷）`)
-        analysis.actChapterPlan.forEach((a: any) => {
+        logAdversarial('✅', '分析师', '规模', null, `分析完成：${(targetWords / 10000).toFixed(1)}万字 / ${targetChapters}章（${normalizedActPlan.length}卷）`)
+        normalizedActPlan.forEach((a: any) => {
           logAdversarial('📋', '分析师', `第${a.actIndex + 1}卷`, null, `${a.actTitle}: ${a.chapters}章 — ${a.reason}`)
         })
       } else {
         logAdversarial('✅', '分析师', '规模', null, `分析完成：${(targetWords / 10000).toFixed(1)}万字 / ${targetChapters}章 — ${analysis.reason?.slice(0, 80)}`)
+        normalizedActPlan.forEach((a: any) => {
+          logAdversarial('📋', '分析师', `第${a.actIndex + 1}卷`, null, `${a.actTitle}: ${a.chapters}章 — ${a.reason}`)
+        })
       }
       // ★ 尊重用户选择的目标字数，不再强制上调
       if (targetWords < 200000) {
         logAdversarial('⚠️', '分析师', '规模', null, `目标字数${(targetWords / 10000).toFixed(1)}万字过低，提醒：短篇可能影响故事完整性`)
       }
       planGenStatus.value = `📊 分析结果：${(targetWords / 10000).toFixed(1)}万字 / ${targetChapters}章`
-      planAnalysisResult.value = { targetChapters, targetWords, reason: analysis.reason || '' }
+      planAnalysisResult.value = { targetChapters, targetWords, reason: `${analysis.reason || ''}${profileTargetChapters > 0 ? '；已应用创作中台目标章数。' : ''}` }
       await saveState()  // ★ 持久化分析师结果
       logAgentOutput('Architect', '分析师', rawContent, true)
-      return { targetChapters, targetWords, reason: analysis.reason || '' }
+      return { targetChapters, targetWords, reason: planAnalysisResult.value.reason }
     }
   } catch (e: any) {
     logAdversarial('⚠️', '分析师', '规模', null, `分析失败: ${e.message}，重试...`)
@@ -1518,10 +1641,13 @@ ${charList}
 
   // fallback
   const outLen = outActs.length + (outlineData.value.premise?.length || 0)
-  const fallback = Math.max(20, Math.min(80, Math.round(outLen * 8 / 2500)))
+  const profileFallback = positiveInt(studioProjectProfile.value?.targetChapters, 0)
+  const fallback = profileFallback || Math.max(20, Math.min(80, Math.round(outLen * 8 / 2500)))
+  const wordsPerChapter = positiveInt(studioProjectProfile.value?.targetWordsPerChapter, writingSettings.value.targetWords || 2500)
   logAdversarial('⚠️', '分析师', '规模', null, `使用默认估算：${fallback}章`)
-  planAnalysisResult.value = { targetChapters: fallback, targetWords: fallback * 2500, reason: '默认估算' }
-  return { targetChapters: fallback, targetWords: fallback * 2500, reason: '默认估算' }
+  actChapterPlan.value = normalizeActChapterPlan(undefined, fallback)
+  planAnalysisResult.value = { targetChapters: fallback, targetWords: fallback * wordsPerChapter, reason: profileFallback ? '使用创作中台画像兜底' : '默认估算' }
+  return { targetChapters: fallback, targetWords: fallback * wordsPerChapter, reason: planAnalysisResult.value.reason }
 }
 
 // ===== ★ 按卷分批展开细纲 =====
@@ -3060,6 +3186,9 @@ async function callEditorReview(chapterContent: string, chapterIndex: number = 0
 【章节内容】（段落已编号）
 ${numberedContent}
 
+【创作中台画像】
+${ctx.projectProfile || '未配置'}
+
 【大纲参考】
 ${ctx.fullOutline.slice(0, 3000)}
 
@@ -3201,6 +3330,9 @@ async function callAuditorReview(chapterContent: string, chapterIndex: number = 
    - 场景切换时是否有锚定句？
 
 你不负责评价文笔、节奏、描写等具体内容质量——那是编辑的工作。
+
+【创作中台画像】
+${ctx.projectProfile || '未配置'}
 
 【字数检查】
 本章正文约${chapterContent.length}字，目标${targetWords}字，合格范围${minWords}-${maxWords}字。
@@ -4136,6 +4268,8 @@ async function doStartChronicling() {
     if (globalChapterIdx > 0) {
       logAdversarial('🔄', '系统', '', null, `从第${globalChapterIdx + 1}章续连`)
     }
+    const stopChapterExclusive = resolveProductionStop(globalChapterIdx)
+    logAdversarial('🚦', '生产闸门', '', null, formatProductionGate(stopChapterExclusive))
 
     // ★ Step 0: 分析师分析每卷章节数（只跑一次）
     if (actChapterPlan.value.length === 0) {
@@ -4152,6 +4286,7 @@ async function doStartChronicling() {
     }
 
     // ★ 按卷循环
+    let reachedProductionGate = false
     for (let actIdx = 0; actIdx < numActs; actIdx++) {
       // 检查覆盖度（可能前几卷已经覆盖完了）
       const coverage = await checkOutlineCoverage()
@@ -4181,6 +4316,11 @@ async function doStartChronicling() {
       // ★ 用 while 循环代替 for，因为拆分可能增加章节数
       let localIdx = 0
       while (localIdx < actChapterPlan.value[actIdx]?.chapters || 0) {
+        if (stopChapterExclusive != null && globalChapterIdx >= stopChapterExclusive) {
+          reachedProductionGate = true
+          logAdversarial('⏸', '生产闸门', '', null, `已完成到第${globalChapterIdx}章，本批暂停，等待用户查看质量后继续`)
+          break
+        }
         // ★ 暂停检查
         while (isPaused.value && !isStopped.value) {
           await new Promise(r => setTimeout(r, 500))
@@ -4277,6 +4417,7 @@ async function doStartChronicling() {
         globalChapterIdx++
         localIdx++
       }
+      if (reachedProductionGate) break
 
       // 本卷完成，检查覆盖度
       const actCoverage = await checkOutlineCoverage()
@@ -4284,7 +4425,11 @@ async function doStartChronicling() {
       logAdversarial('📊', '覆盖度', `第${actIdx + 1}卷完成`, null, `大纲覆盖度${(actCoverage * 100).toFixed(0)}%`)
     }
 
-    logAdversarial('🎊', '系统', '全部', null, `共${chapters.value.length}章，撰写+审核完成！`)
+    if (reachedProductionGate) {
+      logAdversarial('✅', '系统', '批次', null, `本批完成：共${chapters.value.length}章，可查看正文、导出或继续下一批`)
+    } else {
+      logAdversarial('🎊', '系统', '全部', null, `共${chapters.value.length}章，撰写+审核完成！`)
+    }
     scrollBattleLog()
   } catch (e: any) {
     logAdversarial('❌', '系统', '错误', null, e.message || String(e))
@@ -4296,6 +4441,9 @@ async function doStartChronicling() {
 // ===== ★ 继续撰写（断点续连专用） =====
 async function resumeChronicling() {
   if (isChronicling.value) return
+  if (writingSettings.value.generationScope === 'pilot') {
+    writingSettings.value.generationScope = 'next'
+  }
 
   // 找到第一个需要处理的章节
   let resumeIndex = -1
@@ -4326,6 +4474,8 @@ async function resumeChronicling() {
   }
 
   isChronicling.value = true
+  const stopChapterExclusive = resolveProductionStop(resumeIndex >= 0 ? resumeIndex : chapters.value.length)
+  logAdversarial('🚦', '生产闸门', '', null, formatProductionGate(stopChapterExclusive))
 
   // ★ P0修复：最大章节数安全上限，防止无界循环
   const MAX_TOTAL_CHAPTERS = 1000
@@ -4334,6 +4484,10 @@ async function resumeChronicling() {
     let i = resumeIndex >= 0 ? resumeIndex : chapters.value.length
 
     while (i < MAX_TOTAL_CHAPTERS) {
+      if (stopChapterExclusive != null && i >= stopChapterExclusive) {
+        logAdversarial('⏸', '生产闸门', '', null, `已完成到第${i}章，本批暂停，等待用户查看质量后继续`)
+        break
+      }
       // ★ 暂停/停止检查
       if (isStopped.value) break
       while (isPaused.value && !isStopped.value) {
@@ -4963,13 +5117,19 @@ function confirmWritingSettings() {
   for (const plan of allChapterPlans.value) {
     if (plan) plan.target_words = newTarget
   }
-  logAdversarial('⚙️', '系统', '', null, `写作设置已更新：目标字数 ${newTarget}字`)
+  const scopeLabel = writingSettings.value.generationScope === 'full'
+    ? '全书连续'
+    : writingSettings.value.generationScope === 'pilot'
+      ? `试写${writingSettings.value.batchChapters}章`
+      : `下一批${writingSettings.value.batchChapters}章`
+  logAdversarial('⚙️', '系统', '', null, `写作设置已更新：目标字数 ${newTarget}字，范围：${scopeLabel}`)
   doStartChronicling()
 }
 
 // ===== 初始化 =====
 onMounted(async () => {
   await loadOutlineData()
+  await loadStudioProjectProfile()
 
   // ★ 加载已保存的出版状态（断点续连）
   try {
@@ -5579,6 +5739,18 @@ onMounted(async () => {
   padding: 4px 8px; color: var(--text-secondary);
 }
 .modal-body { padding: 16px; }
+.profile-setting-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(59,130,246,0.08);
+}
+.profile-setting-note strong { font-size: 12px; color: var(--text); }
+.profile-setting-note span { font-size: 11px; color: var(--text-secondary); line-height: 1.5; }
 .modal-footer {
   display: flex; gap: 8px; justify-content: flex-end;
   padding: 12px 16px; border-top: 1px solid var(--border);
