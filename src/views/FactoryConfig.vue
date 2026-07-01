@@ -15,7 +15,8 @@
               <span class="role-key">{{ role.key }}</span>
             </div>
             <div class="role-current">
-              <span class="provider-badge" :style="{ borderColor: getProviderColor(config.roles[role.key].provider), color: getProviderColor(config.roles[role.key].provider) }">
+              <!-- badge 不再套 provider 色板，避免暖色主题上跳出鲜蓝/鲜绿 -->
+              <span class="provider-badge">
                 {{ getProviderLabel(config.roles[role.key].provider) }}
               </span>
               <span class="model-badge">{{ config.roles[role.key].model || '未设置' }}</span>
@@ -33,7 +34,6 @@
                     :key="p.key"
                     class="provider-tag"
                     :class="{ active: config.roles[role.key].provider === p.key }"
-                    :style="config.roles[role.key].provider === p.key ? { background: p.color + '22', borderColor: p.color, color: p.color } : {}"
                     @click="setProvider(role.key, p.key as any)"
                   >{{ p.label }}</button>
                 </div>
@@ -331,7 +331,10 @@ function showToast(type: 'success' | 'error', msg: string) {
 .factory-config {
   max-width: 900px;
   margin: 0 auto;
-  padding: 20px 0;
+  padding: 20px 24px 40px;
+  /* 父容器 .app-main 是 overflow:hidden；这里必须自己滚 */
+  height: 100%;
+  overflow-y: auto;
 }
 
 h2 {
@@ -407,7 +410,7 @@ h2 {
 .role-key {
   font-size: 11px;
   color: var(--text-muted);
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .role-current {
@@ -419,8 +422,10 @@ h2 {
 .provider-badge {
   font-size: 11px;
   padding: 2px 8px;
-  border: 1px solid;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
   border-radius: var(--radius);
+  font-family: var(--font-mono);
   font-weight: 500;
 }
 
@@ -448,19 +453,12 @@ h2 {
   background: var(--bg-tertiary);
 }
 
-/* Expand transition */
+/* Expand transition：不用 max-height 硬值（会截断），只淡入淡出即可 */
 .expand-enter-active, .expand-leave-active {
-  transition: all 0.2s ease;
-  overflow: hidden;
+  transition: opacity 0.15s ease;
 }
-.expand-enter-from, .expand-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
-.expand-enter-to, .expand-leave-from {
-  opacity: 1;
-  max-height: 600px;
-}
+.expand-enter-from, .expand-leave-to { opacity: 0; }
+.expand-enter-to, .expand-leave-from { opacity: 1; }
 
 /* Control Groups */
 .control-group {
@@ -495,6 +493,11 @@ h2 {
 .provider-tag:hover {
   border-color: var(--border-strong);
   color: var(--text);
+}
+.provider-tag.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* Model Row */
@@ -670,7 +673,7 @@ h2 {
 
 .toggle input:checked + .toggle-slider::after {
   transform: translateX(16px);
-  background: #fff;
+  background: var(--paper, #f6f1e6);
 }
 
 .toggle.disabled {
@@ -735,7 +738,7 @@ h2 {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
-  font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
   resize: vertical;
@@ -769,7 +772,9 @@ h2 {
 
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--paper, #f6f1e6);
+  font-family: var(--font-serif);
+  letter-spacing: 0.05em;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -815,12 +820,12 @@ h2 {
 
 .toast.success {
   background: var(--success);
-  color: #fff;
+  color: var(--paper, #f6f1e6);
 }
 
 .toast.error {
   background: var(--danger);
-  color: #fff;
+  color: var(--paper, #f6f1e6);
 }
 
 @keyframes toast-in {
