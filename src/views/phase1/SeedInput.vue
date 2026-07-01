@@ -121,7 +121,7 @@ import { useAgentStore } from '@/stores/agent'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { buildArchitectUserPrompt, buildArchitectSystemPrompt } from '@/prompts/agents/seed'
 import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
-import { invoke } from '@tauri-apps/api/core'
+import { readSharedFile } from '@/api/ipc'
 
 const router = useRouter()
 const projectStore = useProjectStore()
@@ -202,7 +202,7 @@ function buildOutlinePrompt() {
 
 async function loadStudioProfile() {
   try {
-    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    const raw = await readSharedFile('studio_project_profile.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
       studioProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
       studioProfileStatus.value = '已加载，生成时会自动注入'

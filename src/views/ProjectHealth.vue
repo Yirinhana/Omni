@@ -72,7 +72,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
+import {
+  loadScriptFactoryState,
+  loadProductionFactoryState,
+  loadRefineryState,
+  readSharedFile
+} from '@/api/ipc'
 import { analyzeProjectHealth, type FactoryHealthInput } from '@/utils/projectHealth'
 
 interface SourceStatus {
@@ -104,10 +109,10 @@ function parseState(raw: string): unknown {
 }
 
 async function readState(source: SourceStatus): Promise<unknown> {
-  if (source.key === 'scriptState') return parseState(await invoke<string>('load_script_factory_state'))
-  if (source.key === 'productionState') return parseState(await invoke<string>('load_production_factory_state'))
-  if (source.key === 'refineryState') return parseState(await invoke<string>('load_refinery_state'))
-  return parseState(await invoke<string>('read_shared_file', { filename: source.file }))
+  if (source.key === 'scriptState') return parseState(await loadScriptFactoryState())
+  if (source.key === 'productionState') return parseState(await loadProductionFactoryState())
+  if (source.key === 'refineryState') return parseState(await loadRefineryState())
+  return parseState(await readSharedFile(source.file))
 }
 
 async function refresh() {

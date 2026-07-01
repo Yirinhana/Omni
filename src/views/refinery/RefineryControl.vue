@@ -828,7 +828,7 @@ async function exportRefined(mode: 'all' | 'single') {
     const uint8 = new Uint8Array(arrayBuffer)
 
     // 保存到 shared_workspace/精修稿/ 目录
-    const { invoke } = await import('@tauri-apps/api/core')
+    const { writeBinarySharedFile } = await import('@/api/ipc')
     const safeTitle = '精修稿'
     let docxFile: string
     if (mode === 'single') {
@@ -837,8 +837,8 @@ async function exportRefined(mode: 'all' | 'single') {
     } else {
       docxFile = `全部_${new Date().toISOString().slice(0, 10)}.docx`
     }
-    await invoke('write_binary_shared_file', { filename: `${safeTitle}/${docxFile}`, data: Array.from(uint8) })
-    const fullPath = `D:\\Omni-Factory\\shared_workspace\\${safeTitle}\\${docxFile}`
+    await writeBinarySharedFile(`${safeTitle}/${docxFile}`, Array.from(uint8))
+    const fullPath = `${safeTitle}/${docxFile}`
     appendLog('success', `导出成功：${fullPath}`)
     alert(`✅ 导出成功！\n\n文件：${docxFile}\n位置：D:\\Omni-Factory\\shared_workspace\\${safeTitle}\\`)
   } catch (e: any) {

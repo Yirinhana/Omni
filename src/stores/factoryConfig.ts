@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
+import { loadFactoryConfig, saveFactoryConfig } from '@/api/ipc'
 
 export type ProviderType = 'minimax' | 'deepseek' | 'siliconflow' | 'openai' | 'qwen' | 'glm' | 'custom'
 
@@ -213,7 +213,7 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
   /** 从 Rust 后端加载配置 */
   async function loadConfig() {
     try {
-      const saved = await invoke<string>('load_factory_config_cmd')
+      const saved = await loadFactoryConfig()
       if (saved && saved !== '{}') {
         const data = JSON.parse(saved) as Partial<FactoryConfig>
         const defaults = createDefaultConfig()
@@ -251,7 +251,7 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
   async function saveConfig() {
     try {
       const json = JSON.stringify(config.value, null, 2)
-      await invoke('save_factory_config_cmd', { state: json })
+      await saveFactoryConfig(json)
       console.log('[factoryConfig] 工厂配置已保存')
       return true
     } catch (e) {

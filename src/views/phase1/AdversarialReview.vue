@@ -201,7 +201,7 @@ import {
   type OutlineMeta,
   type RoundRecord
 } from '@/prompts/agents/adversarial'
-import { invoke } from '@tauri-apps/api/core'
+import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { useRouter } from 'vue-router'
 import { createDefaultStudioProjectProfile, formatStudioProjectProfile, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
 // ★ 直连 MiniMax API 后不再需要 clearSession/restartAllAgents
@@ -961,10 +961,9 @@ async function applyScript() {
   })
 
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    await invoke('write_shared_file', {
-      filename: 'outline_for_production.json',
-      content: JSON.stringify({
+    await writeSharedFile(
+      'outline_for_production.json',
+      JSON.stringify({
         title: script.title || outline?.title || '',
         genre: outline?.genre || '',
         tone: outline?.tone || '',
@@ -975,8 +974,8 @@ async function applyScript() {
         acts: script.acts,
         architectRawContent: scriptToUse,
         appliedAt: new Date().toISOString(),
-      }),
-    })
+      })
+    )
   } catch (e) { console.error('[applyScript] 保存大纲失败:', e) }
   projectStore.completePhase('script')
   // ★ 绕过演绎工厂，直接进出版工厂按章生成正文
@@ -1007,7 +1006,7 @@ onMounted(async () => {
 
 async function loadStudioProjectProfile() {
   try {
-    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    const raw = await readSharedFile('studio_project_profile.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
       studioProjectProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
       studioProfileStatus.value = '已注入创作中台画像'

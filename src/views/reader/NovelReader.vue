@@ -253,8 +253,8 @@ const parsedContent = computed(() => {
 const loadWorks = async () => {
   isLoading.value = true
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const content = await invoke<string>('read_shared_file', { filename: 'publishing_state.json' })
+    const { readSharedFile } = await import('@/api/ipc')
+    const content = await readSharedFile('publishing_state.json')
     const state = JSON.parse(content)
 
 

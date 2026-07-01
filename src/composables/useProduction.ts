@@ -493,8 +493,8 @@ export function useProduction() {
   // ===== 核心逻辑:剧本加载 =====
   async function loadOutlineFromScriptFactory(silent = false, skipRestore = false) {
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      const content = await invoke<string>('read_shared_file', { filename: 'outline_for_production.json' })
+      const { readSharedFile } = await import('@/api/ipc')
+      const content = await readSharedFile('outline_for_production.json')
       const data = JSON.parse(content)
 
       outlineRawContent.value = data.architectRawContent || content
@@ -546,7 +546,7 @@ export function useProduction() {
   async function saveProductionState() {
     if (!isReadyToSave) return
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
+      const { saveProductionFactoryState } = await import('@/api/ipc')
       const data = {
         title: outlineData.value.title,
         characters: characters.value,
@@ -563,14 +563,14 @@ export function useProduction() {
         auditResults: auditResults.value,
         savedAt: new Date().toISOString(),
       }
-      await invoke('save_production_factory_state', { state: JSON.stringify(data) })
+      await saveProductionFactoryState(JSON.stringify(data))
     } catch (e) { console.error('[saveProductionState]', e) }
   }
 
   async function loadProductionState(title: string): Promise<boolean> {
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      const content = await invoke<string>('load_production_factory_state')
+      const { loadProductionFactoryState } = await import('@/api/ipc')
+      const content = await loadProductionFactoryState()
       if (!content || content === '{}') return false
       const data = JSON.parse(content)
       if (data.characters?.length > 0) characters.value = data.characters
@@ -613,8 +613,8 @@ export function useProduction() {
     productionProjectTitle.value = ''
 
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('delete_production_factory_state')
+      const { deleteProductionFactoryState } = await import('@/api/ipc')
+      await deleteProductionFactoryState()
     } catch (e) { console.error('[resetProductionState]', e) }
 
     dialogueLog.value.push({
@@ -1385,24 +1385,24 @@ export function useProduction() {
     expandedCharId.value = null
 
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('save_production_factory_state', {
+      // 修复：Rust `save_production_factory_state` 只接受 { state: String }，
+      // 原代码用 `{ title, data }` 键名，Tauri 反序列化直接失败被 catch 吞掉，
+      // 导致重开演绎时旧状态从未清空。迁到类型化 wrapper 后编译期就能挡下。
+      const { saveProductionFactoryState } = await import('@/api/ipc')
+      await saveProductionFactoryState(JSON.stringify({
         title: outlineData.value.title || 'untitled',
-        data: JSON.stringify({
-          title: outlineData.value.title || 'untitled',
-          characters: [],
-          dialogueLog: [],
-          scenes: scenes.value,
-          parsedScenes: parsedScenes.value,
-          currentSceneIndex: 0,
-          currentEventIndex: 0,
-          sceneEventProgress: Object.fromEntries(sceneEventProgress.value),
-          eventTurnCount: 0,
-          sceneRetryCount: 0,
-          judgments: [],
-          auditResults: []
-        })
-      })
+        characters: [],
+        dialogueLog: [],
+        scenes: scenes.value,
+        parsedScenes: parsedScenes.value,
+        currentSceneIndex: 0,
+        currentEventIndex: 0,
+        sceneEventProgress: Object.fromEntries(sceneEventProgress.value),
+        eventTurnCount: 0,
+        sceneRetryCount: 0,
+        judgments: [],
+        auditResults: []
+      }))
     } catch (e) { /* ignore */ }
 
     dialogueLog.value.push({
@@ -1802,8 +1802,8 @@ export function useProduction() {
 
     pollInterval = setInterval(async () => {
       try {
-        const { invoke } = await import('@tauri-apps/api/core')
-        const content = await invoke<string>('read_shared_file', { filename: 'outline_for_production.json' })
+        const { readSharedFile } = await import('@/api/ipc')
+        const content = await readSharedFile('outline_for_production.json')
         const data = JSON.parse(content)
         if (data.title && data.title !== lastOutlineTitle) {
           console.log('[DirectorControl] 检测到新剧本:', data.title)
@@ -1843,8 +1843,8 @@ export function useProduction() {
     runningPhase.value = 'idle'
     productionProjectTitle.value = ''
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('delete_production_factory_state')
+      const { deleteProductionFactoryState } = await import('@/api/ipc')
+      await deleteProductionFactoryState()
     } catch (e) {
       console.error('删除演绎状态失败:', e)
     }
@@ -1872,25 +1872,23 @@ export function useProduction() {
     hasResumableState.value = false
     runningPhase.value = 'idle'
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('save_production_factory_state', {
-        state: JSON.stringify({
-          title: outlineData.value.title,
-          characters: [],
-          dialogueLog: [],
-          scenes: [],
-          parsedScenes: parsedScenes.value,
-          currentSceneIndex: 0,
-          currentEventIndex: 0,
-          sceneEventProgress: {},
-          sceneRetryCount: 0,
-          eventTurnCount: 0,
-          runningPhase: 'idle',
-          judgments: [],
-          auditResults: [],
-          savedAt: new Date().toISOString(),
-        })
-      })
+      const { saveProductionFactoryState } = await import('@/api/ipc')
+      await saveProductionFactoryState(JSON.stringify({
+        title: outlineData.value.title,
+        characters: [],
+        dialogueLog: [],
+        scenes: [],
+        parsedScenes: parsedScenes.value,
+        currentSceneIndex: 0,
+        currentEventIndex: 0,
+        sceneEventProgress: {},
+        sceneRetryCount: 0,
+        eventTurnCount: 0,
+        runningPhase: 'idle',
+        judgments: [],
+        auditResults: [],
+        savedAt: new Date().toISOString(),
+      }))
     } catch (e) { /* ignore */ }
     await startProduction()
   }

@@ -173,7 +173,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
+import {
+  openSharedWorkspace,
+  revealSharedFile,
+  readSharedFile,
+  writeSharedFile,
+  loadScriptFactoryState,
+  loadProductionFactoryState,
+  loadRefineryState
+} from '@/api/ipc'
 import { PROVIDER_PRESETS, useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { createDefaultStudioProjectProfile, STUDIO_ARTIFACTS, STUDIO_STAGES, type StudioArtifact, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
@@ -294,7 +302,7 @@ function selectArtifact(key: string) {
 async function openWorkspace() {
   workspaceStatus.value = ''
   try {
-    await invoke('open_shared_workspace')
+    await openSharedWorkspace()
   } catch (error) {
     workspaceStatus.value = error instanceof Error ? error.message : String(error)
   }
@@ -303,17 +311,17 @@ async function openWorkspace() {
 async function revealArtifact(artifact: ArtifactState) {
   workspaceStatus.value = ''
   try {
-    await invoke('reveal_shared_file', { filename: artifact.filename })
+    await revealSharedFile(artifact.filename)
   } catch (error) {
     workspaceStatus.value = error instanceof Error ? error.message : String(error)
   }
 }
 
 async function readArtifact(artifact: StudioArtifact): Promise<string> {
-  if (artifact.source === 'script') return await invoke<string>('load_script_factory_state')
-  if (artifact.source === 'production') return await invoke<string>('load_production_factory_state')
-  if (artifact.source === 'refinery') return await invoke<string>('load_refinery_state')
-  return await invoke<string>('read_shared_file', { filename: artifact.filename })
+  if (artifact.source === 'script') return await loadScriptFactoryState()
+  if (artifact.source === 'production') return await loadProductionFactoryState()
+  if (artifact.source === 'refinery') return await loadRefineryState()
+  return await readSharedFile(artifact.filename)
 }
 
 function summarizeContent(raw: string): string {
@@ -357,7 +365,7 @@ async function refreshArtifacts() {
 
 async function loadProfile() {
   try {
-    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    const raw = await readSharedFile('studio_project_profile.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
       projectProfile.value = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
       profileStatus.value = '已加载'
@@ -371,10 +379,10 @@ async function loadProfile() {
 }
 
 async function saveProfile() {
-  await invoke('write_shared_file', {
-    filename: 'studio_project_profile.json',
-    content: JSON.stringify(projectProfile.value, null, 2)
-  })
+  await writeSharedFile(
+    'studio_project_profile.json',
+    JSON.stringify(projectProfile.value, null, 2)
+  )
   profileStatus.value = '已保存 studio_project_profile.json'
   await refreshArtifacts()
   selectedKey.value = 'studioProfile'
@@ -466,10 +474,7 @@ async function generateComicPrompts() {
       visualPrompts
     }
 
-    await invoke('write_shared_file', {
-      filename: 'comic_prompt_state.json',
-      content: JSON.stringify(state, null, 2)
-    })
+    await writeSharedFile('comic_prompt_state.json', JSON.stringify(state, null, 2))
     comicResult.value = state
     comicStatus.value = '已保存 comic_prompt_state.json'
     await refreshArtifacts()

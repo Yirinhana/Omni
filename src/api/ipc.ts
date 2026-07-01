@@ -1,0 +1,217 @@
+// Tauri IPC 契约。每个 Rust `#[tauri::command]` 都在这里有一个对应的类型化包装函数。
+//
+// 使用方式：
+//   import { loadScriptFactoryState, writeSharedFile } from '@/api/ipc'
+// 而不是：
+//   import { invoke } from '@tauri-apps/api/core'
+//   await invoke('load_script_factory_state')  // any 返回值
+//
+// 命令签名与 `src-tauri/src/` 保持一致；改动 Rust 端时必须同步更新此文件。
+
+import { invoke } from '@tauri-apps/api/core'
+
+// ─────────────────────────────────────────────────────────────────────
+// LLM 调用
+// ─────────────────────────────────────────────────────────────────────
+
+/**
+ * MiniMax/DeepSeek/OpenAI-compatible 提供商在 SSE 流末尾回传的 usage 字段。
+ * 命名为 snake_case，与 provider 原样透传保持一致；前端需要 camelCase
+ * 时请自行映射（`stores/project.ts` 已有转换逻辑）。
+ */
+export interface LlmUsage {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  [key: string]: unknown
+}
+
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface LlmRequest {
+  system: string
+  messages: LlmMessage[]
+  temperature?: number
+  max_tokens?: number
+  /** DeepSeek thinking mode control */
+  thinking?: { type: string }
+}
+
+export interface LlmResult {
+  success: boolean
+  content: string
+  error?: string
+  usage?: LlmUsage
+}
+
+export async function invokeLlm(agentWorkspace: string, request: LlmRequest): Promise<LlmResult> {
+  return invoke<LlmResult>('invoke_llm', { agentWorkspace, request })
+}
+
+/** 返回 taskId；结果通过 `llm-chunk` / `llm-done` 事件推送。 */
+export async function invokeLlmStream(
+  agentWorkspace: string,
+  request: LlmRequest,
+  streamId?: string | null
+): Promise<string> {
+  return invoke<string>('invoke_llm_stream', {
+    agentWorkspace,
+    request,
+    streamId: streamId ?? null
+  })
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 共享工作区文件读写（走 shared_workspace_root 解析）
+// ─────────────────────────────────────────────────────────────────────
+
+export async function readSharedFile(filename: string): Promise<string> {
+  return invoke<string>('read_shared_file', { filename })
+}
+
+export async function writeSharedFile(filename: string, content: string): Promise<void> {
+  await invoke('write_shared_file', { filename, content })
+}
+
+export async function writeBinarySharedFile(filename: string, data: number[]): Promise<void> {
+  await invoke('write_binary_shared_file', { filename, data })
+}
+
+export async function openSharedWorkspace(): Promise<void> {
+  await invoke('open_shared_workspace')
+}
+
+export async function revealSharedFile(filename: string): Promise<void> {
+  await invoke('reveal_shared_file', { filename })
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 状态持久化（每个工厂各自的 JSON 状态文件）
+// 返回值统一为字符串（Rust 端 `atomic_write` 写、`read_to_string` 读）
+// ─────────────────────────────────────────────────────────────────────
+
+export async function loadScriptFactoryState(): Promise<string> {
+  return invoke<string>('load_script_factory_state')
+}
+
+export async function saveScriptFactoryState(state: string): Promise<void> {
+  await invoke('save_script_factory_state', { state })
+}
+
+export async function loadProductionFactoryState(): Promise<string> {
+  return invoke<string>('load_production_factory_state')
+}
+
+export async function saveProductionFactoryState(state: string): Promise<void> {
+  await invoke('save_production_factory_state', { state })
+}
+
+export async function deleteProductionFactoryState(): Promise<void> {
+  await invoke('delete_production_factory_state')
+}
+
+export async function loadRefineryState(): Promise<string> {
+  return invoke<string>('load_refinery_state')
+}
+
+export async function saveRefineryState(state: string): Promise<void> {
+  await invoke('save_refinery_state', { state })
+}
+
+export async function loadProductionChapters(): Promise<string> {
+  return invoke<string>('load_production_chapters')
+}
+
+export async function saveProductionChapters(chapters: string): Promise<void> {
+  await invoke('save_production_chapters', { chapters })
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 工厂配置（factory_config.rs）
+// ─────────────────────────────────────────────────────────────────────
+
+export async function loadFactoryConfig(): Promise<string> {
+  return invoke<string>('load_factory_config_cmd')
+}
+
+export async function saveFactoryConfig(state: string): Promise<void> {
+  await invoke('save_factory_config_cmd', { state })
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 联网搜索（DuckDuckGo Lite）
+// ─────────────────────────────────────────────────────────────────────
+
+export interface SearchResultItem {
+  title: string
+  url: string
+  snippet: string
+}
+
+export interface SearchWebResponse {
+  results: SearchResultItem[]
+  note?: string
+}
+
+/** 返回 JSON 字符串（Rust 命令原样返回 serde_json 序列化后的字符串）。 */
+export async function searchWebRaw(query: string, maxResults?: number): Promise<string> {
+  return invoke<string>('search_web', { query, maxResults })
+}
+
+/** 便捷版本：解析 searchWebRaw 的 JSON。失败返回空结果。 */
+export async function searchWeb(query: string, maxResults?: number): Promise<SearchWebResponse> {
+  const raw = await searchWebRaw(query, maxResults)
+  try {
+    const parsed = JSON.parse(raw) as SearchWebResponse
+    return { results: parsed.results ?? [], note: parsed.note }
+  } catch {
+    return { results: [] }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 元信息 / 诊断
+// ─────────────────────────────────────────────────────────────────────
+
+export interface AgentInfo {
+  id: string
+  name: string
+  displayName: string
+  icon: string
+  color: string
+  workspace: string
+}
+
+export async function listAgents(): Promise<AgentInfo[]> {
+  return invoke<AgentInfo[]>('list_agents')
+}
+
+export async function getLogs(): Promise<string[]> {
+  return invoke<string[]>('get_logs')
+}
+
+export async function frontendLog(msg: string): Promise<void> {
+  await invoke('frontend_log', { msg })
+}
+
+export async function readProductionLog(lines?: number): Promise<string> {
+  return invoke<string>('read_production_log', { lines })
+}
+
+export interface ProductionStatus {
+  state?: unknown
+  last_stream?: string | null
+  running?: boolean
+  [key: string]: unknown
+}
+
+export async function getProductionStatus(): Promise<ProductionStatus> {
+  return invoke<ProductionStatus>('get_production_status')
+}
+
+export async function restartOmniIfNeeded(): Promise<string> {
+  return invoke<string>('restart_omni_if_needed')
+}

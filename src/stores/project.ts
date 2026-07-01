@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { loadScriptFactoryState, saveScriptFactoryState } from '@/api/ipc'
 import type { Outline, PhaseType } from '@/types'
 
 export interface MonitorReport {
@@ -109,7 +110,7 @@ export const useProjectStore = defineStore('project', () => {
   // ★ 从文件加载状态
   async function loadFromFile() {
     try {
-      const saved = await invoke<string>('load_script_factory_state')
+      const saved = await loadScriptFactoryState()
       if (saved && saved !== '{}') {
         const data = JSON.parse(saved)
         if (data.currentSeedPrompt !== undefined) currentSeedPrompt.value = data.currentSeedPrompt
@@ -178,7 +179,7 @@ export const useProjectStore = defineStore('project', () => {
         chapterUsage: chapterUsage.value,
         budgetAlertRatio: budgetAlertRatio.value,
       }
-      await invoke('save_script_factory_state', { state: JSON.stringify(data) })
+      await saveScriptFactoryState(JSON.stringify(data))
     } catch (e) {
       console.error('[projectStore] 保存文件失败:', e)
     }
@@ -270,7 +271,7 @@ export const useProjectStore = defineStore('project', () => {
     streamingTaskId.value = ''
     // 清除文件
     try {
-      await invoke('save_script_factory_state', { state: '{}' })
+      await saveScriptFactoryState('{}')
     } catch (e) {
       console.error('[projectStore] 清除文件失败:', e)
     }

@@ -92,7 +92,7 @@
 import { ref } from 'vue'
 import { useAgentStore } from '@/stores/agent'
 import { useProjectStore } from '@/stores/project'
-import { invoke } from '@tauri-apps/api/core'
+import { openSharedWorkspace } from '@/api/ipc'
 const agentStore = useAgentStore()
 const projectStore = useProjectStore()
 
@@ -110,7 +110,7 @@ const productionSteps = [
 async function openWorkspace() {
   workspaceStatus.value = ''
   try {
-    await invoke('open_shared_workspace')
+    await openSharedWorkspace()
   } catch (error) {
     workspaceStatus.value = error instanceof Error ? error.message : String(error)
   }
