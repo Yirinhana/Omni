@@ -8,6 +8,13 @@ import {
   dialogueIcon
 } from '@/utils/productionFormatters'
 import {
+  containsGarbagePattern,
+  parseAuditVerdict,
+  parseAuditTotal,
+  parseAuditDimension,
+  normalizeAuditText
+} from '@/utils/sceneAuditParser'
+import {
   filterThinkingContent,
   parseScriptActs,
   parseScenesFromDirectorOutput,
@@ -635,14 +642,7 @@ export function useProduction() {
 
       let auditPassed = true
       let auditReason = ''
-      const GARBAGE_PATTERNS = [
-        '根据用户的提示', '根据您的提示', '用户提到', '场景9、16缺少',
-        '用户要求我', '你已经成功', '请严格按照', '严格按照剧本原文',
-        '正在分析您的需求', '我已经成功', 'scene_index', '场景编号缺失',
-        '正式场景编号', '请检查场景', '解析结果如下'
-      ]
-      const hasGarbage = GARBAGE_PATTERNS.some(p => result.content.includes(p))
-      if (hasGarbage) {
+      if (containsGarbagePattern(result.content)) {
         writeDebugLog('WARN', `场景解析输出疑似垃圾内容,触发重试`)
         auditPassed = false
         auditReason = '输出包含非场景内容(prompt回显或分析文字)'
@@ -687,56 +687,17 @@ export function useProduction() {
           } else {
             const auditText = auditResult.content
             writeDebugLog('AUDIT', `监制原文: ${auditText.slice(0, 500)}`)
-            const auditTextNorm = auditText
-              .replace(/：/g, ':')
-              .replace(/—/g, '-')
-              .replace(/／/g, '/')
-              .replace(/（/g, '(')
-              .replace(/）/g, ')')
+            const normalizedAudit = normalizeAuditText(auditText)
+            auditPassed = parseAuditVerdict(auditText) === 'PASS'
 
-            auditPassed = /审核结论[:]\s*PASS/i.test(auditTextNorm)
-
-            const totalMatch = auditTextNorm.match(/总分[:]\s*(\d+)/)
-            const parseDimension = (name: string): { score: number, reason: string } => {
-              const normalized = auditText
-                .replace(/\*\*/g, '')
-                .replace(/：/g, ':')
-                .replace(/—/g, '-')
-                .replace(/／/g, '/')
-                .replace(/（/g, '(')
-                .replace(/）/g, ')')
-                .replace(/\u2014/g, '-')
-              const clean = normalized
-              let m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+\s*[-]\s*(.+)'))
-              if (m) return { score: parseInt(m[1]), reason: m[2].trim() }
-              m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+\s*\n([\s\S]+?)(?=\n\n|\n[\u4e00-\u9fa5]+:|\n缺失|\n编造|\n理由|$)'))
-              if (m) return { score: parseInt(m[1]), reason: m[2].trim().split('\n').join(' ').slice(0, 100) }
-              m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*\/\s*\d+'))
-              if (m) return { score: parseInt(m[1]), reason: '合格' }
-              m = clean.match(new RegExp(name + '[:]\s*(\d+)\s*分'))
-              if (m) return { score: parseInt(m[1]), reason: '合格' }
-              m = clean.match(new RegExp(name + '[:]\s*(\d+)'))
-              if (m) return { score: parseInt(m[1]), reason: '' }
-              const fullLineRegex = new RegExp('.*' + name + '.*', 'i')
-              for (const line of clean.split('\n')) {
-                if (fullLineRegex.test(line)) {
-                  const nums = line.match(/\d+/g)
-                  if (nums && nums.length >= 2) {
-                    return { score: parseInt(nums[0]), reason: '(自动提取)' }
-                  } else if (nums && nums.length === 1) {
-                    return { score: parseInt(nums[0]), reason: '(自动提取)' }
-                  }
-                }
-              }
-              return { score: 0, reason: '未解析' }
-            }
-            const fidelity = parseDimension('剧本忠实度')
-            const coverage = parseDimension('场景覆盖率')
-            const ending = parseDimension('结局覆盖')
+            const fidelity = parseAuditDimension(auditText, '剧本忠实度')
+            const coverage = parseAuditDimension(auditText, '场景覆盖率')
+            const ending = parseAuditDimension(auditText, '结局覆盖')
             const dimensionSum = fidelity.score + coverage.score + ending.score
-            const totalScore = totalMatch ? parseInt(totalMatch[1]) : (dimensionSum > 0 ? dimensionSum : 0)
+            const explicitTotal = parseAuditTotal(auditText)
+            const totalScore = explicitTotal ?? (dimensionSum > 0 ? dimensionSum : 0)
             if (totalScore === 0 && fidelity.reason === '未解析' && coverage.reason === '未解析' && ending.reason === '未解析') {
-              writeDebugLog('AUDIT', `⚠️ 评分解析全失败! fidelity=${fidelity.score} coverage=${coverage.score} ending=${ending.score} auditTextNorm=${auditTextNorm.substring(0, 200)}`)
+              writeDebugLog('AUDIT', `⚠️ 评分解析全失败! fidelity=${fidelity.score} coverage=${coverage.score} ending=${ending.score} auditText=${auditText.substring(0, 200)}`)
             }
             auditResults.value.push({
               id: crypto.randomUUID(), timestamp: new Date().toLocaleTimeString(), sceneTitle: '场景解析审核',
@@ -748,15 +709,15 @@ export function useProduction() {
                 { name: '结局覆盖', score: ending.score, maxScore: 30, reason: ending.reason }
               ],
               passed: auditPassed,
-              reason: (auditTextNorm.match(/理由[:]([^\n]+)/) || [])[1]?.trim() || '',
-              missing: (auditTextNorm.match(/缺失[:]([^\n]+)/) || [])[1]?.trim() || '',
-              fabricated: (auditTextNorm.match(/编造[:]([^\n]+)/) || [])[1]?.trim() || ''
+              reason: (normalizedAudit.match(/理由[:]([^\n]+)/) || [])[1]?.trim() || '',
+              missing: (normalizedAudit.match(/缺失[:]([^\n]+)/) || [])[1]?.trim() || '',
+              fabricated: (normalizedAudit.match(/编造[:]([^\n]+)/) || [])[1]?.trim() || ''
             })
 
             if (!auditPassed) {
-              const reasonMatch = auditTextNorm.match(/理由[:]([^\n]+)/)
+              const reasonMatch = normalizedAudit.match(/理由[:]([^\n]+)/)
               auditReason = reasonMatch ? reasonMatch[1].trim() : '监制认为场景解析不完整'
-              const missingMatch = auditTextNorm.match(/缺失[:]([^\n]+)/)
+              const missingMatch = normalizedAudit.match(/缺失[:]([^\n]+)/)
               auditMissing = missingMatch ? missingMatch[1].trim() : ''
               writeDebugLog('WARN', `监制审核不通过: ${auditReason}`)
               if (auditMissing) {
