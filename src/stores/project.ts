@@ -107,6 +107,12 @@ export const useProjectStore = defineStore('project', () => {
   const budgetAlertRatio = ref(0.8)
   const budgetAlertFired = ref(false)
 
+  // ★ 单章硬预算：单章成本/token 超过阈值时 ChapterRenderer 会主动 abort，
+  //   避免个别章节因为反复修订/长搜索/触发递归吞掉整个项目预算。
+  //   0 表示不限（默认关闭）。
+  const perChapterTokenLimit = ref(0)
+  const perChapterCostLimit = ref(0)
+
   // ★ 从文件加载状态
   async function loadFromFile() {
     try {
@@ -143,6 +149,8 @@ export const useProjectStore = defineStore('project', () => {
         }
         if (Array.isArray(data.chapterUsage)) chapterUsage.value = data.chapterUsage
         if (typeof data.budgetAlertRatio === 'number') budgetAlertRatio.value = data.budgetAlertRatio
+        if (typeof data.perChapterTokenLimit === 'number') perChapterTokenLimit.value = Math.max(0, data.perChapterTokenLimit)
+        if (typeof data.perChapterCostLimit === 'number') perChapterCostLimit.value = Math.max(0, data.perChapterCostLimit)
         console.log('[projectStore] 已从文件恢复剧本工厂状态')
       }
     } catch (e) {
@@ -178,6 +186,8 @@ export const useProjectStore = defineStore('project', () => {
         apiUsage: apiUsage.value,
         chapterUsage: chapterUsage.value,
         budgetAlertRatio: budgetAlertRatio.value,
+        perChapterTokenLimit: perChapterTokenLimit.value,
+        perChapterCostLimit: perChapterCostLimit.value,
       }
       await saveScriptFactoryState(JSON.stringify(data))
     } catch (e) {
@@ -384,6 +394,30 @@ export const useProjectStore = defineStore('project', () => {
     return chapterCostMap.value.get(index)
   }
 
+  /**
+   * 检查某章节当前累计消耗是否触发单章硬预算。返回 'ok' | 'soft' | 'hard'。
+   * - hard: token/cost 至少一个超上限，chronicler 应立刻停手
+   * - soft: 距离上限 <=15%，可以警告用户但先跑完当前调用
+   * - ok:  未接近
+   * 任一 limit 为 0 视为不限。
+   */
+  function chapterBudgetState(index: number): 'ok' | 'soft' | 'hard' {
+    const entry = chapterCostMap.value.get(index)
+    if (!entry) return 'ok'
+    const tokenLimit = perChapterTokenLimit.value
+    const costLimit = perChapterCostLimit.value
+    if (tokenLimit <= 0 && costLimit <= 0) return 'ok'
+    const tokenRatio = tokenLimit > 0 ? entry.tokens / tokenLimit : 0
+    const costRatio = costLimit > 0 ? entry.cost / costLimit : 0
+    const ratio = Math.max(tokenRatio, costRatio)
+    if (ratio >= 1) return 'hard'
+    if (ratio >= 0.85) return 'soft'
+    return 'ok'
+  }
+
+  function setPerChapterTokenLimit(limit: number) { perChapterTokenLimit.value = Math.max(0, Math.round(limit)) }
+  function setPerChapterCostLimit(limit: number) { perChapterCostLimit.value = Math.max(0, limit) }
+
   return {
     outline, workflow, scriptScore, scriptRound, productionAct,
     currentSeedPrompt, settingFiles, battleLog, generatedScript,
@@ -392,7 +426,8 @@ export const useProjectStore = defineStore('project', () => {
     runningPhase, archCurrentVersion, criticHistory,
     streamingRole, streamingTaskId, fullScriptApproved, authorName,
     apiUsage, chapterUsage, remainingBudget, budgetUsageRatio, isBudgetExceeded, budgetAlertRatio,
-    chapterCostMap, chapterCostAt,
+    chapterCostMap, chapterCostAt, chapterBudgetState,
+    perChapterTokenLimit, perChapterCostLimit, setPerChapterTokenLimit, setPerChapterCostLimit,
     monitorReports, latestMonitor, phaseUnlocked,
     createProject, updateOutline, completePhase, setProcessing, setProgress, addMonitorReport, setSeedPrompt, setBattleLog, addBattleMessage, setGeneratedScript, setArchitectContent, setLastCriticContent, setLastAuditorContent, reset,
     addSettingFile, removeSettingFile, updateSettingFile, getSettingFilesText,

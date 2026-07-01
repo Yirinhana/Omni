@@ -37,6 +37,16 @@
         <label>预算告警阈值（已用比例 ≥ 此值时告警）</label>
         <input type="number" v-model.number="alertRatio" min="0" max="1" step="0.05" />
       </div>
+      <div class="form-group">
+        <label>单章硬预算 · Token 上限</label>
+        <input type="number" v-model.number="perChapterTokenLimit" min="0" step="1000" />
+        <span class="hint">超过此值时该章会自动暂停并进入人工介入。0 = 不限制。</span>
+      </div>
+      <div class="form-group">
+        <label>单章硬预算 · 成本上限（元）</label>
+        <input type="number" v-model.number="perChapterCostLimit" min="0" step="0.01" />
+        <span class="hint">推荐按"单章目标字数 × 单价 × 3~5 倍"设置，留足修订预算。0 = 不限制。</span>
+      </div>
       <button @click="saveSettings">保存</button>
     </div>
   </div>
@@ -58,6 +68,8 @@ const apiBudget = ref(projectStore.apiUsage.budget)
 const promptPrice = ref(projectStore.apiUsage.promptPrice)
 const completionPrice = ref(projectStore.apiUsage.completionPrice)
 const alertRatio = ref(projectStore.budgetAlertRatio)
+const perChapterTokenLimit = ref(projectStore.perChapterTokenLimit)
+const perChapterCostLimit = ref(projectStore.perChapterCostLimit)
 
 onMounted(() => {
   authorName.value = projectStore.authorName
@@ -65,6 +77,8 @@ onMounted(() => {
   promptPrice.value = projectStore.apiUsage.promptPrice
   completionPrice.value = projectStore.apiUsage.completionPrice
   alertRatio.value = projectStore.budgetAlertRatio
+  perChapterTokenLimit.value = projectStore.perChapterTokenLimit
+  perChapterCostLimit.value = projectStore.perChapterCostLimit
 })
 
 function saveSettings() {
@@ -73,6 +87,8 @@ function saveSettings() {
   projectStore.setBudget(Math.max(0, apiBudget.value))
   projectStore.setPrices(promptPrice.value, completionPrice.value)
   projectStore.setBudgetAlertRatio(alertRatio.value)
+  projectStore.setPerChapterTokenLimit(perChapterTokenLimit.value)
+  projectStore.setPerChapterCostLimit(perChapterCostLimit.value)
   alert('设置已保存')
 }
 </script>

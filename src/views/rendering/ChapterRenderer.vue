@@ -3906,6 +3906,21 @@ async function auditLoop(chapterIndex: number, _depth: number = 0) {
       return
     }
 
+    // ★ 单章硬预算检查：超阈值直接跳出审核循环，让用户决定是否上调
+    const budgetState = projectStore.chapterBudgetState(chapterIndex)
+    if (budgetState === 'hard') {
+      const cost = projectStore.chapterCostAt(chapterIndex)
+      logAdversarial('💰', '系统', `第${chapterIndex + 1}章`, auditRound.value, `本章已消耗 ${cost?.tokens.toLocaleString() ?? 0} tok / ¥${cost?.cost.toFixed(4) ?? '0'}，触发单章硬预算，暂停等待人工处理`)
+      chapter.status = 'needs_review'
+      pendingIntervention.value = { chapterIndex, reason: 'chapter-budget-exhausted', editorScore: 0, auditorScore: 0 }
+      isChronicling.value = false
+      await saveState()
+      return
+    } else if (budgetState === 'soft' && auditRound.value === 1) {
+      const cost = projectStore.chapterCostAt(chapterIndex)
+      logAdversarial('⚠️', '系统', `第${chapterIndex + 1}章`, auditRound.value, `接近单章预算上限（当前 ${cost?.tokens.toLocaleString() ?? 0} tok / ¥${cost?.cost.toFixed(4) ?? '0'}），若继续修订可能被硬预算 abort`)
+    }
+
     auditRound.value++
 
     // 每5轮自动保存（防止中途崩溃丢失进度）
