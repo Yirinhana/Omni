@@ -10,3 +10,9 @@ Thumbs.db
 *.log
 api_keys.json
 .env
+
+# 手动备份文件（重构过程中的 .bak / .bak-YYYY / .bak\d+ 等）
+*.bak
+*.bak-*
+*.bak[0-9]*
+startup_err.txt
