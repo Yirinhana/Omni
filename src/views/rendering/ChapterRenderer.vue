@@ -551,6 +551,12 @@ import { useResizable, useResizableV } from '@/composables/useResizable'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useAgentStream, filterThinkingContent } from '@/composables/useAgentStream'
 import { invokeAgentStream } from '@/api/llm'
+import {
+  readSharedFile,
+  writeSharedFile,
+  writeBinarySharedFile,
+  searchWebRaw
+} from '@/api/ipc'
 import { useProjectStore } from '@/stores/project'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
@@ -1099,8 +1105,7 @@ function applyStudioProfileToWritingSettings(profile: StudioProjectProfile) {
 
 async function loadStudioProjectProfile() {
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const raw = await invoke<string>('read_shared_file', { filename: 'studio_project_profile.json' })
+    const raw = await readSharedFile('studio_project_profile.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
       const loadedProfile: StudioProjectProfile = { ...createDefaultStudioProjectProfile(), ...JSON.parse(raw) }
       studioProjectProfile.value = loadedProfile
@@ -1364,8 +1369,7 @@ async function loadOutlineData() {
 
   // fallback：读取演绎工厂写入的共享文件
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const content = await invoke<string>('read_shared_file', { filename: 'outline_for_production.json' })
+    const content = await readSharedFile('outline_for_production.json')
     const data = JSON.parse(content)
     if (!data.acts || data.acts.length === 0) {
       outlineError.value = '大纲缺少卷次数据，请先在剧本工厂生成大纲'
@@ -1943,11 +1947,10 @@ async function generateActSummary(actIndex: number): Promise<string> {
   try {
     const topics = extractSearchTopics(actSummary)
     if (topics.length > 0) {
-      const { invoke } = await import('@tauri-apps/api/core')
       const results: string[] = []
       for (const t of topics.slice(0, 3)) {
         try {
-          const r = await invoke<string>('search_web', { query: t, maxResults: 3 })
+          const r = await searchWebRaw(t, 3)
           const p = JSON.parse(r)
           if (p.results?.length) {
             results.push(`[${t}] ` + p.results.map((x: any) => `${x.title}: ${x.snippet}`).join(' | '))
@@ -2026,11 +2029,10 @@ async function generateChapterPlanDynamic(
   try {
     const topics = extractSearchTopics(actSummary)
     if (topics.length > 0) {
-      const { invoke } = await import('@tauri-apps/api/core')
       const results: string[] = []
       for (const t of topics.slice(0, 2)) {
         try {
-          const r = await invoke<string>('search_web', { query: t, maxResults: 2 })
+          const r = await searchWebRaw(t, 2)
           const p = JSON.parse(r)
           if (p.results?.length) results.push(`[${t}] ` + p.results.map((x: any) => x.snippet).join(' | '))
         } catch {}
@@ -2198,11 +2200,10 @@ async function generateActChapterPlans(actIndex: number, actChapterCount: number
     const topics = extractSearchTopics(actSummary)
     if (topics.length > 0) {
       logAdversarial('🔍', '搜索', '细纲师', null, `自动搜索: ${topics.join('; ')}`)
-      const { invoke } = await import('@tauri-apps/api/core')
       const results: string[] = []
       for (const t of topics.slice(0, 3)) {
         try {
-          const r = await invoke<string>('search_web', { query: t, maxResults: 3 })
+          const r = await searchWebRaw(t, 3)
           const p = JSON.parse(r)
           if (p.results?.length) {
             results.push(`[${t}] ` + p.results.map((x: any) => `${x.title}: ${x.snippet}`).join(' | '))
@@ -3073,8 +3074,7 @@ ${plan.drives_next ? `★ 驱动下章: ${plan.drives_next}` : ''}
     logAdversarial('🔍', '搜索', `第${chapterIndex + 1}章`, null, `史官请求搜索: ${queries.join('; ')}`)
     for (const q of queries) {
       try {
-        const { invoke } = await import('@tauri-apps/api/core')
-        const searchResult = await invoke<string>('search_web', { query: q, maxResults: 3 })
+        const searchResult = await searchWebRaw(q, 3)
         const parsed = JSON.parse(searchResult)
         if (parsed.results && parsed.results.length > 0) {
           const snippets = parsed.results.map((r: any, i: number) =>
@@ -4719,7 +4719,6 @@ async function exportToDocx(mode: 'all' | 'single' | 'tomato-docx' | 'tomato-txt
   try {
     const title = outlineData.value.title || projectStore.outline?.title || '未命名'
     const safeTitle = title.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名'
-    const { invoke } = await import('@tauri-apps/api/core')
 
     // ===== 番茄 TXT 投稿格式 =====
     if (mode === 'tomato-txt') {
@@ -4749,8 +4748,8 @@ async function exportToDocx(mode: 'all' | 'single' | 'tomato-docx' | 'tomato-txt
       const encoder = new TextEncoder()
       const data = Array.from(encoder.encode(txt))
       const txtFile = `${safeTitle}_番茄投稿_${new Date().toISOString().slice(0, 10)}.txt`
-      await invoke('write_binary_shared_file', { filename: `${safeTitle}/tomato/${txtFile}`, data })
-      const fullPath = `D:\\Omni-Factory\\shared_workspace\\${safeTitle}\\tomato\\${txtFile}`
+      await writeBinarySharedFile(`${safeTitle}/tomato/${txtFile}`, data)
+      const fullPath = `${safeTitle}/tomato/${txtFile}`
       logAdversarial('✅', '系统', '', null, `导出成功：${fullPath}`)
       planGenStatus.value = `📄 已导出到 ${safeTitle}/tomato 文件夹`
       alert(`✅ 导出成功！\n\n文件：${txtFile}\n位置：${fullPath}`)
@@ -4924,7 +4923,7 @@ async function exportToDocx(mode: 'all' | 'single' | 'tomato-docx' | 'tomato-txt
       docxFile = `${safeTitle}_${new Date().toISOString().slice(0, 10)}.docx`
     }
     const subDir = mode === 'tomato-docx' ? 'tomato/' : ''
-    await invoke('write_binary_shared_file', { filename: `${safeTitle}/${subDir}${docxFile}`, data: Array.from(uint8) })
+    await writeBinarySharedFile(`${safeTitle}/${subDir}${docxFile}`, Array.from(uint8))
     const fullPath = `D:\\Omni-Factory\\shared_workspace\\${safeTitle}\\${subDir}${docxFile}`
     logAdversarial('✅', '系统', '', null, `导出成功：${fullPath}`)
     planGenStatus.value = `📄 已导出到 ${safeTitle}${subDir ? '/' + subDir.replace('/', '') : ''} 文件夹`
@@ -4984,8 +4983,7 @@ async function resetPublishing() {
     scrollBattleLog()
     // ★ 重置后必须清空持久化文件，否则 onMounted 会从磁盘恢复旧数据
     try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('write_shared_file', { filename: 'publishing_state.json', content: '{}' })
+      await writeSharedFile('publishing_state.json', '{}')
     } catch (e) {
       // ignore
     }
@@ -4995,7 +4993,6 @@ async function resetPublishing() {
 // ===== 持久化（★ 增加状态追踪） =====
 async function saveState() {
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
     const state: PublishingState = {
       chapters: chapters.value.map(c => ({
         index: c.index, title: c.title, content: c.content,
@@ -5018,7 +5015,7 @@ async function saveState() {
       actSummaries: actSummaries.value.length > 0 ? actSummaries.value : undefined,
       outlineDataSnapshot: outlineData.value ? { title: outlineData.value.title || '', premise: outlineData.value.premise || '', acts: outlineData.value.acts || [], rawContent: outlineData.value.rawContent || '' } : undefined
     }
-    await invoke('write_shared_file', { filename: 'publishing_state.json', content: JSON.stringify(state, null, 2) })
+    await writeSharedFile('publishing_state.json', JSON.stringify(state, null, 2))
   } catch (e) {
     logAdversarial('❌', '系统', '', null, '保存状态失败：' + ((e as Error).message || String(e)))
   }
@@ -5133,8 +5130,7 @@ onMounted(async () => {
 
   // ★ 加载已保存的出版状态（断点续连）
   try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const content = await invoke<string>('read_shared_file', { filename: 'publishing_state.json' })
+    const content = await readSharedFile('publishing_state.json')
     const state: PublishingState = JSON.parse(content)
     if (state.chapters && state.chapters.length > 0) {
       chapters.value = state.chapters
