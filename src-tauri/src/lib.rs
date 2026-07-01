@@ -1207,7 +1207,7 @@ async fn orchestrate_production(
         })
     };
 
-    tokio::fs::write(
+    atomic_write(
         state_file("production_factory_state.json")?,
         next_state.to_string()
     ).await.map_err(|e| format!("save state error: {}", e))?;
@@ -1305,7 +1305,7 @@ async fn read_shared_file(filename: String) -> Result<String, String> {
 #[tauri::command]
 async fn write_shared_file(filename: String, content: String) -> Result<(), String> {
     let path = shared_workspace_path(Some(&filename))?;
-    tokio::fs::write(&path, content).await.map_err(|e| e.to_string())
+    atomic_write(&path, content).await
 }
 
 /// 共享工作区根目录。解析顺序：
@@ -1357,6 +1357,35 @@ fn shared_workspace_path(filename: Option<&str>) -> Result<std::path::PathBuf, S
 /// 已知状态文件的封装，避免每个 Tauri 命令都拼字符串。
 fn state_file(name: &str) -> Result<std::path::PathBuf, String> {
     shared_workspace_path(Some(name))
+}
+
+/// 原子写入：先写到同目录 `.{name}.tmp.{uuid}`，再 `rename` 覆盖目标文件。
+///
+/// 相较 `tokio::fs::write` 的优势：
+/// - 写入过程若进程崩溃／断电，目标文件保持旧内容，不会留下截断后的 JSON。
+/// - 阅读侧永远看到一个完整版本（Windows 的 `MoveFileEx` 与 POSIX 的 `rename` 均为原子操作）。
+///
+/// 用于所有 `state_file(*)` 路径以及 `write_shared_file` / `write_binary_shared_file`。
+async fn atomic_write<P: AsRef<std::path::Path>>(path: P, contents: impl AsRef<[u8]>) -> Result<(), String> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await
+            .map_err(|e| format!("atomic write (mkdir {}): {}", parent.display(), e))?;
+    }
+    let filename = path.file_name()
+        .ok_or_else(|| format!("atomic write: path has no file name ({})", path.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let tmp = path.with_file_name(format!(".{}.tmp.{}", filename, uuid::Uuid::new_v4()));
+    if let Err(e) = tokio::fs::write(&tmp, contents.as_ref()).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("atomic write (tmp {}): {}", tmp.display(), e));
+    }
+    if let Err(e) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(format!("atomic write (rename -> {}): {}", path.display(), e));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1481,16 +1510,13 @@ fn strip_html(s: &str) -> String {
 #[tauri::command]
 async fn write_binary_shared_file(filename: String, data: Vec<u8>) -> Result<(), String> {
     let path = shared_workspace_path(Some(&filename))?;
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
-    }
-    tokio::fs::write(&path, data).await.map_err(|e| e.to_string())
+    atomic_write(&path, data).await
 }
 
 #[tauri::command]
 async fn save_production_chapters(chapters: String) -> Result<(), String> {
     let path = state_file("production_chapters.json")?;
-    tokio::fs::write(&path, chapters).await.map_err(|e| e.to_string())
+    atomic_write(&path, chapters).await
 }
 
 #[tauri::command]
@@ -1509,7 +1535,7 @@ async fn load_production_chapters() -> Result<String, String> {
 #[tauri::command]
 async fn save_refinery_state(state: String) -> Result<(), String> {
     let path = state_file("refinery_state.json")?;
-    tokio::fs::write(&path, state).await.map_err(|e| e.to_string())
+    atomic_write(&path, state).await
 }
 
 #[tauri::command]
@@ -1552,7 +1578,7 @@ fn frontend_log(msg: String) {
 #[tauri::command]
 async fn save_production_factory_state(state: String) -> Result<(), String> {
     let path = state_file("production_factory_state.json")?;
-    tokio::fs::write(&path, state).await.map_err(|e| e.to_string())
+    atomic_write(&path, state).await
 }
 
 #[tauri::command]
@@ -1578,7 +1604,7 @@ async fn delete_production_factory_state() -> Result<(), String> {
 #[tauri::command]
 async fn save_script_factory_state(state: String) -> Result<(), String> {
     let path = state_file("script_factory_state.json")?;
-    tokio::fs::write(&path, state).await.map_err(|e| e.to_string())
+    atomic_write(&path, state).await
 }
 
 #[tauri::command]
