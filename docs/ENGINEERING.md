@@ -11,10 +11,17 @@ The app no longer depends on long-running external Agent processes. UI copy and 
 Use these commands before pushing project changes:
 
 ```powershell
-npm run check:frontend
-npm run check:tauri
-npm run test
-npm run build
+npm run check         # runs check:frontend + check:tauri + test + test:rust
+npm run build         # full production build (slow)
+```
+
+Individual steps:
+
+```powershell
+npm run check:frontend   # vue-tsc --noEmit
+npm run check:tauri      # cargo check on src-tauri
+npm run test             # vitest run (frontend)
+npm run test:rust        # cargo test --lib (Rust unit tests)
 ```
 
 If the global Node/NPM installation is broken, run the same package scripts with a known-good Node runtime or call `node_modules/.bin/vue-tsc.cmd`, `node_modules/.bin/vite.cmd` and `node_modules/.bin/vitest.CMD run` directly.

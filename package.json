@@ -5,11 +5,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc && vite build",
-    "check": "npm run check:frontend && npm run check:tauri && npm run test",
+    "check": "npm run check:frontend && npm run check:tauri && npm run test && npm run test:rust",
     "check:frontend": "vue-tsc --noEmit",
     "check:tauri": "cargo check --manifest-path src-tauri/Cargo.toml",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri-dev": "tauri dev",
