@@ -23,7 +23,7 @@ pub fn keys() -> &'static ApiKeys {
         let env_deepseek = std::env::var("OMNI_DEEPSEEK_KEY").ok();
         if let (Some(m), Some(d)) = (&env_minimax, &env_deepseek) {
             if !m.is_empty() && !d.is_empty() {
-                eprintln!("[API] Loaded keys from environment");
+                tracing::info!(target = "omni::keys", source = "env", "Loaded API keys from environment");
                 return ApiKeys { minimax_key: m.clone(), deepseek_key: d.clone() };
             }
         }
@@ -39,14 +39,14 @@ pub fn keys() -> &'static ApiKeys {
                     let minimax_key = obj["minimax_api_key"].as_str().unwrap_or_default().to_string();
                     let deepseek_key = obj["deepseek_api_key"].as_str().unwrap_or_default().to_string();
                     if !minimax_key.is_empty() && !deepseek_key.is_empty() {
-                        eprintln!("[API] Loaded keys from {}", path.display());
+                        tracing::info!(target = "omni::keys", path = %path.display(), "Loaded API keys from file");
                         return ApiKeys { minimax_key, deepseek_key };
                     }
                 }
             }
         }
         // 环境变量部分设置的情况下也 fallback 使用它们
-        eprintln!("[API] WARNING: api_keys.json not found, using empty keys!");
+        tracing::warn!(target = "omni::keys", "api_keys.json not found and env vars not set — using empty keys");
         ApiKeys {
             minimax_key: env_minimax.unwrap_or_default(),
             deepseek_key: env_deepseek.unwrap_or_default(),

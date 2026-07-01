@@ -36,7 +36,9 @@ fn log_append(buffer: &LogBuffer, msg: &str) {
     if logs.len() > MAX_LOG_LINES {
         logs.remove(0);
     }
-    eprintln!("{}", line);
+    // 保留原 msg 给 frontend log-buffer；同时把内容送去结构化 tracing
+    // 便于用 RUST_LOG 过滤/重定向。
+    tracing::info!(target = "omni::stream", "{}", msg);
 }
 
 // ★ 已删除 agent_port_from_workspace / agent_model_from_workspace — 不再需要 Agent 端口路由
@@ -114,7 +116,7 @@ fn invoke_llm(
         });
 
         if let Err(e) = app.emit("llm-result", payload) {
-            eprintln!("[llm] [EMIT FAILED] {}", e);
+            tracing::error!(target = "omni::llm", error = %e, "Tauri emit failed");
         }
     });
 
@@ -205,7 +207,7 @@ fn invoke_llm_stream(
     let log_line = format!("[{}] [STREAM START] task_id={} provider={} model={}\n",
         chrono::Local::now().format("%H:%M:%S"), tid, provider_name, provider_model);
     let _ = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).and_then(|mut f| std::io::Write::write_all(&mut f, log_line.as_bytes()));
-    eprintln!("[omni:stream] [STREAM START] task_id={} provider={} model={}", tid, provider_name, provider_model);
+    tracing::info!(target = "omni::stream", task_id = %tid, provider = %provider_name, model = %provider_model, "stream start");
 
     tauri::async_runtime::spawn(async move {
         let mut req_json: serde_json::Value = match serde_json::from_str(&serde_json::to_string(&request).unwrap_or_default()) {
@@ -270,7 +272,7 @@ async fn call_minimax_stream(
     {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[minimax:stream] [CLIENT ERROR] {}", e);
+            tracing::error!(target = "omni::minimax", error = %e, "reqwest client build failed");
             let _ = app.emit(
                 "llm-error",
                 serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": e.to_string() })
@@ -288,7 +290,7 @@ async fn call_minimax_stream(
         let cap: u64 = if base_url.contains("deepseek") { 393216 } else { 163840 };
         if mt > cap {
             req["max_tokens"] = serde_json::json!(cap);
-            eprintln!("[MAX_TOKENS CAP] {} -> {} (provider limit)", mt, cap);
+            tracing::debug!(target = "omni::minimax", requested = mt, capped_to = cap, "max_tokens capped to provider limit");
         }
     }
 
@@ -301,7 +303,7 @@ async fn call_minimax_stream(
     let body = match serde_json::to_string(&req) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("[minimax:stream] [JSON ERROR] {}", e);
+            tracing::error!(target = "omni::minimax", error = %e, "serialize request body failed");
             let _ = app.emit(
                 "llm-error",
                 serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": e.to_string() })
@@ -1302,8 +1304,24 @@ fn frontend_log(msg: String) {
 
 // ★ 已删除 Hermes Memory System — Omni 不应操作 Yalili (D盘) 的文件
 
+/// 初始化结构化日志：
+/// - 默认级别 info；可用 `RUST_LOG=omni::stream=debug,omni::minimax=trace` 调粒度
+/// - 输出到 stderr（保持和原 eprintln! 一致，Tauri devtools 也能捕获）
+/// - `try_init` 保证重复调用（如测试）不会 panic
+fn init_tracing() {
+    use tracing_subscriber::{fmt, EnvFilter};
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,omni=info"));
+    let _ = fmt()
+        .with_env_filter(filter)
+        .with_target(true)
+        .with_ansi(false)
+        .try_init();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    init_tracing();
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
@@ -1313,7 +1331,7 @@ pub fn run() {
         .manage(Arc::new(Mutex::new(Vec::<String>::new())))
         .setup(|_app| {
             // ★ 不再启动 Agent 进程，直连 MiniMax API
-            eprintln!("[Omni] Direct MiniMax API mode — no agent processes needed");
+            tracing::info!(target = "omni", "Direct MiniMax/DeepSeek API mode — no agent processes needed");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

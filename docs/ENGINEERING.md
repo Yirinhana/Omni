@@ -21,6 +21,29 @@ If the global Node/NPM installation is broken, run the same package scripts with
 
 Either `npm` or `pnpm` may install the workspace. Both `package-lock.json` and `pnpm-lock.yaml` are kept in the repo for the two flows; do not delete one because you prefer the other.
 
+## Structured Logging
+
+The Rust backend uses `tracing` + `tracing-subscriber`. `init_tracing()` runs at the top of `run()` and reads `RUST_LOG` at startup, defaulting to `info,omni=info`.
+
+Common targets (each corresponds to a `target = "..."` on the tracing macro sites):
+
+| Target | Emitted by |
+| --- | --- |
+| `omni` | app-wide lifecycle events |
+| `omni::stream` | LLM stream lifecycle + frontend log-buffer mirror |
+| `omni::llm` | Tauri `emit` failures for stream events |
+| `omni::minimax` | provider-specific errors / caps |
+| `omni::keys` | API key loading |
+| `omni::config` | factory config loading & saving |
+
+Examples:
+
+```powershell
+$env:RUST_LOG = "warn,omni::stream=debug,omni::minimax=trace"
+```
+
+The frontend log buffer (`get_logs` command) is still populated by `log_append` regardless of the filter — the tracing call is a mirror, not a replacement.
+
 ## Continuous Integration
 
 `.github/workflows/ci.yml` runs on every push and PR to `main`/`master`, plus on manual dispatch. Two Windows jobs:

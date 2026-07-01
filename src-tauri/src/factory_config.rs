@@ -145,12 +145,12 @@ fn load_factory_config_impl() -> FactoryConfig {
     for path in &candidates {
         if let Ok(content) = std::fs::read_to_string(path) {
             if let Ok(cfg) = serde_json::from_str::<FactoryConfig>(&content) {
-                eprintln!("[CONFIG] Loaded factory config from {}", path.display());
+                tracing::info!(target = "omni::config", path = %path.display(), "Loaded factory config");
                 return cfg;
             }
         }
     }
-    eprintln!("[CONFIG] factory_config.json not found, using defaults");
+    tracing::info!(target = "omni::config", "factory_config.json not found, using defaults");
     default_factory_config()
 }
 
@@ -321,6 +321,6 @@ pub fn save_factory_config_cmd(state: String) -> Result<(), String> {
     let stored = get_factory_config();
     let mut guard = stored.lock().map_err(|e| e.to_string())?;
     *guard = cfg;
-    eprintln!("[CONFIG] Factory config saved and updated");
+    tracing::info!(target = "omni::config", "factory config saved");
     Ok(())
 }
