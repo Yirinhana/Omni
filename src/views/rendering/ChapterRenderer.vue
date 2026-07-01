@@ -1286,6 +1286,16 @@ async function loadStudioBible() {
   studioBibleStatus.value = '未加载设定圣经'
 }
 
+/**
+ * 给 planner / evaluator 类角色的 system prompt 追加 bible 上下文。
+ * 无 bible 时原样返回，不产生多余空白。
+ */
+function withBibleSystem(base: string): string {
+  const block = studioBiblePrompt.value
+  if (!block) return base
+  return `${base}\n\n【★ 设定圣经（严格遵守，不得推翻）】\n${block}`
+}
+
 function normalizeActChapterPlan(rawPlan: any[] | undefined, targetChapters: number) {
   const acts = outlineData.value.acts || []
   const expectedActs = Math.max(acts.length, rawPlan?.length || 0, 1)
@@ -1730,7 +1740,7 @@ ${charList}
   const unlisteners: UnlistenFn[] = []
   try {
     const taskId = await invokeAgentStream('Architect', {
-      system: '你是网文规模评估师。严格以JSON格式输出。',
+      system: withBibleSystem('你是网文规模评估师。严格以JSON格式输出。'),
       messages: [{ role: 'user', content: prompt }],
       temperature: 0.3,
       maxTokens: 16384,
@@ -1888,7 +1898,7 @@ ${outActs}
     const unlisteners: UnlistenFn[] = []
     try {
       const taskId = await invokeAgentStream('Chronicler', {
-        system: '你是网文细纲师。输出严格JSON数组。',
+        system: withBibleSystem('你是网文细纲师。输出严格JSON数组。'),
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.6,
         maxTokens: 393216,
@@ -1958,7 +1968,7 @@ ${existingSkeletonDesc}
 [\n  { "title": "...", "summary": "...", "actIndex": 0, "event_summary": "...", "pace": "快/中/慢", "hook": "...", "transition_in": "...", "foreshadow_hint": "..." }\n]`
           try {
             const subdivideTaskId = await invokeAgentStream('Chronicler', {
-              system: '你是网文细纲师。输出严格JSON数组。',
+              system: withBibleSystem('你是网文细纲师。输出严格JSON数组。'),
               messages: [{ role: 'user', content: subdividePrompt }],
               temperature: 0.6,
               maxTokens: 393216,
@@ -2053,7 +2063,7 @@ async function expandChapterScenes(skeleton: ChapterSkeleton, chapterIndex: numb
 **字数约束**：本章正文目标 3000-5000 中文字，场景数量和对话提示按此字数设计。`
 
   const result = await invokeStream('planner', {
-    system: '你是网文细纲师。输出严格JSON对象，不要markdown代码块。',
+    system: withBibleSystem('你是网文细纲师。输出严格JSON对象，不要markdown代码块。'),
     messages: [{ role: 'user', content: prompt }],
     temperature: 0.6,
     maxTokens: 393216, // ★ DeepSeek V4 Pro 384K，拉满
@@ -2161,7 +2171,7 @@ ${prevSummary}
 
   try {
     const result = await invokeStream('planner', {
-      system: '你是网文策划师，擅长分析剧本结构和规划章节。输出详细、结构化的卷级摘要。',
+      system: withBibleSystem('你是网文策划师，擅长分析剧本结构和规划章节。输出详细、结构化的卷级摘要。'),
       messages: [{ role: 'user', content: prompt }],
       temperature: 0.6,
       maxTokens: 65536,
@@ -2278,7 +2288,7 @@ ${searchRef}
     planAttempt++
     try {
       const result = await invokeStream('planner', {
-        system: '你是网文细纲师。输出严格JSON，不要markdown代码块。scenes最多5个，每个scene的action/dialogue_hint/emotional_beat各不超过30字，cause/effect各不超过50字。每个scene必须有cause和effect字段，整章必须有state_before/state_after/core_change/drives_next字段。',
+        system: withBibleSystem('你是网文细纲师。输出严格JSON，不要markdown代码块。scenes最多5个，每个scene的action/dialogue_hint/emotional_beat各不超过30字，cause/effect各不超过50字。每个scene必须有cause和effect字段，整章必须有state_before/state_after/core_change/drives_next字段。'),
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.6,
         maxTokens: 65536,
@@ -2462,7 +2472,7 @@ ${searchRef}
 
     try {
       const result = await invokeStream('planner', {
-        system: '你是网文细纲师。输出严格JSON数组，不要markdown代码块。',
+        system: withBibleSystem('你是网文细纲师。输出严格JSON数组，不要markdown代码块。'),
         messages: [{ role: 'user', content: oneShotPrompt }],
         temperature: 0.6,
         maxTokens: 393216,
@@ -2605,7 +2615,7 @@ ${searchRef}
 
         try {
           const result = await invokeStream('planner', {
-            system: '你是网文细纲师。输出严格JSON数组，不要markdown代码块。',
+            system: withBibleSystem('你是网文细纲师。输出严格JSON数组，不要markdown代码块。'),
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.6,
             maxTokens: 393216,
@@ -2765,7 +2775,7 @@ async function generateChapterPlans(targetChapters: number, startIndex: number =
 
       try {
         const result = await invokeStream('planner', {
-          system: '你是网文细纲师。输出严格JSON数组，不要markdown代码块。',
+          system: withBibleSystem('你是网文细纲师。输出严格JSON数组，不要markdown代码块。'),
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.6,
           maxTokens: 393216,
@@ -2950,7 +2960,7 @@ ${transitionLine}
 ⚠️ outline_progress: 仔细对比大纲内容，评估写完本章后大纲已被覆盖的比例(0.0-1.0)。不要盲目给高值！`
 
   const result = await invokeStream('planner', {
-    system: '你是网文细纲师。输出严格JSON格式，不要带markdown代码块标记。scenes至少包含2个场景。',
+    system: withBibleSystem('你是网文细纲师。输出严格JSON格式，不要带markdown代码块标记。scenes至少包含2个场景。'),
     messages: [{ role: 'user', content: prompt }],
     temperature: 0.6,
     maxTokens: 393216, // ★ DeepSeek V4 Pro 384K，拉满
