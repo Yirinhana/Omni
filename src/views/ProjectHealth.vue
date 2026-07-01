@@ -49,6 +49,24 @@
       <p v-else class="empty">当前没有需要优先处理的项目。</p>
     </section>
 
+    <section v-if="report.reviewQueue.length > 0" class="health-section">
+      <div class="section-title">
+        <h2>章节审阅队列</h2>
+        <span>{{ report.reviewQueue.length }} 章待处理</span>
+      </div>
+      <div class="review-queue">
+        <div v-for="item in report.reviewQueue" :key="item.index + '-' + item.reason" class="review-item" :class="item.severity">
+          <div class="review-line">
+            <span class="review-index">第{{ item.index + 1 }}章</span>
+            <span class="review-title">{{ item.title }}</span>
+            <span class="review-tag" :class="item.reason">{{ item.reasonLabel }}</span>
+            <button class="review-jump" @click="jumpToChapter(item.index)">去处理 →</button>
+          </div>
+          <div class="review-detail">{{ item.detail }}</div>
+        </div>
+      </div>
+    </section>
+
     <section class="health-section">
       <div class="section-title">
         <h2>诊断结果</h2>
@@ -72,6 +90,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   loadScriptFactoryState,
   loadProductionFactoryState,
@@ -79,6 +98,14 @@ import {
   readSharedFile
 } from '@/api/ipc'
 import { analyzeProjectHealth, type FactoryHealthInput } from '@/utils/projectHealth'
+
+const router = useRouter()
+
+function jumpToChapter(index: number) {
+  // 章节都在出版工厂里；ChapterRenderer 通过 chapters 列表挑选，
+  // 目前没有 deep-link，先把用户送到 /publishing，后续可加 query 支持。
+  router.push({ path: '/publishing', query: { chapter: String(index) } })
+}
 
 interface SourceStatus {
   key: keyof FactoryHealthInput
@@ -195,6 +222,25 @@ onMounted(refresh)
 .finding-item p { color: var(--text-secondary); font-size: 13px; margin-bottom: 8px; }
 .finding-item footer { color: var(--text); font-size: 13px; }
 .empty { color: var(--text-secondary); font-size: 13px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+
+/* 章节审阅队列 */
+.review-queue { display: grid; gap: 8px; }
+.review-item { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; border-left: 3px solid var(--border); }
+.review-item.danger { border-left-color: var(--danger); }
+.review-item.warn { border-left-color: var(--warning); }
+.review-item.info { border-left-color: var(--accent-hover); }
+.review-line { display: flex; align-items: center; gap: 10px; }
+.review-index { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
+.review-title { font-family: var(--font-serif); color: var(--text); font-size: 13px; letter-spacing: 0.03em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.review-tag { font-family: var(--font-serif); font-size: 11px; padding: 1px 8px; border-radius: var(--radius); border: 1px solid; flex-shrink: 0; }
+.review-tag.forced-approval { color: var(--danger); border-color: var(--danger); }
+.review-tag.empty-approved { color: var(--danger); border-color: var(--danger); }
+.review-tag.error { color: var(--warning); border-color: var(--warning); }
+.review-tag.needs_review { color: var(--warning); border-color: var(--warning); }
+.review-tag.under_review { color: var(--accent-hover); border-color: var(--accent-hover); }
+.review-jump { padding: 3px 10px; border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: var(--radius); cursor: pointer; font-family: var(--font-serif); font-size: 11px; letter-spacing: 0.05em; }
+.review-jump:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.review-detail { margin-top: 4px; padding-left: 4px; color: var(--text-muted); font-size: 12px; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 

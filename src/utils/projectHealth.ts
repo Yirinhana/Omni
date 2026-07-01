@@ -23,6 +23,24 @@ export interface HealthReport {
   metrics: HealthMetric[]
   findings: HealthFinding[]
   nextActions: string[]
+  reviewQueue: ReviewQueueItem[]
+}
+
+export type ReviewReason =
+  | 'forced-approval'
+  | 'empty-approved'
+  | 'error'
+  | 'needs_review'
+  | 'under_review'
+  | 'unwritten'
+
+export interface ReviewQueueItem {
+  index: number
+  title: string
+  reason: ReviewReason
+  reasonLabel: string
+  severity: HealthSeverity
+  detail: string
 }
 
 export interface FactoryHealthInput {
@@ -334,5 +352,90 @@ export function analyzeProjectHealth(input: FactoryHealthInput): HealthReport {
     .slice(0, 4)
     .map(item => item.action)
 
-  return { score, status: maxSeverity, headline, metrics, findings, nextActions }
+  const reviewQueue = buildReviewQueue(chapters)
+
+  return { score, status: maxSeverity, headline, metrics, findings, nextActions, reviewQueue }
+}
+
+/**
+ * 按严重度排序的章节审阅队列。用于健康度页展示"需要人工先看这几章"。
+ *
+ * 排序：forced-approval (最紧急，因为它被隐蔽地标记为通过) → empty-approved
+ * → error → needs_review → under_review。同一批内按章节序号升序。
+ */
+export function buildReviewQueue(chapters: unknown[]): ReviewQueueItem[] {
+  const items: ReviewQueueItem[] = []
+  chapters.forEach((raw, i) => {
+    const ch = asRecord(raw)
+    const index = typeof ch.index === 'number' ? ch.index : i
+    const title = chapterTitle(ch) || '未命名'
+    const status = chapterStatus(ch)
+    const contentLen = chapterContentLength(ch)
+    const forced = chapterForcedApproval(ch)
+
+    if (forced) {
+      items.push({
+        index, title,
+        reason: 'forced-approval',
+        reasonLabel: '强制通过待复核',
+        severity: 'danger',
+        detail: `绕过审核标记为通过（原因：${forced.reason || '未知'}）。`
+      })
+      return  // 一章只放一个最紧要的原因，避免队列爆炸
+    }
+    if (status === 'approved' && contentLen === 0) {
+      items.push({
+        index, title,
+        reason: 'empty-approved',
+        reasonLabel: '空正文却已通过',
+        severity: 'danger',
+        detail: '状态为 approved 但正文为空，属于假通过。'
+      })
+      return
+    }
+    if (status === 'error') {
+      items.push({
+        index, title,
+        reason: 'error',
+        reasonLabel: '撰写失败',
+        severity: 'warn',
+        detail: '史官撰写多次失败，需要人工重跑或跳过。'
+      })
+      return
+    }
+    if (status === 'needs_review') {
+      items.push({
+        index, title,
+        reason: 'needs_review',
+        reasonLabel: '监制建议复审',
+        severity: 'warn',
+        detail: '监制发现问题，建议人工评估后再决定通过/重写。'
+      })
+      return
+    }
+    if (status === 'under_review') {
+      items.push({
+        index, title,
+        reason: 'under_review',
+        reasonLabel: '审核中断',
+        severity: 'info',
+        detail: '审核循环没跑完就切走，重启后可能重新触发审核。'
+      })
+      return
+    }
+  })
+
+  const reasonOrder: Record<ReviewReason, number> = {
+    'forced-approval': 0,
+    'empty-approved': 1,
+    'error': 2,
+    'needs_review': 3,
+    'under_review': 4,
+    'unwritten': 5
+  }
+  items.sort((a, b) => {
+    const r = reasonOrder[a.reason] - reasonOrder[b.reason]
+    return r !== 0 ? r : a.index - b.index
+  })
+  return items
 }

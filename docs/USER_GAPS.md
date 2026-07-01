@@ -14,7 +14,7 @@ This file tracks the highest-value product gaps from a normal author's point of 
 
 - A health dashboard showing state file availability, approved chapter count, summary consistency, duplicate titles, and forced approval risk.
 - Diff views between generated versions, especially before accepting rewrites or refinements.
-- A review queue that ranks chapters by severity instead of leaving users to inspect every chapter manually.
+- ~~A review queue that ranks chapters by severity instead of leaving users to inspect every chapter manually.~~ *Done: `buildReviewQueue()` in `projectHealth.ts` ranks chapters by forced-approval > empty-approved > error > needs_review > under_review; the health page renders the queue with per-row "去处理" buttons that deep-link `/publishing?chapter=N` and auto-select the chapter on arrival.*
 - Clear explanation of whether the system is using direct API role routing or external Agent processes.
 
 ## Workflow Risks

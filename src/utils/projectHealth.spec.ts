@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { analyzeProjectHealth } from './projectHealth'
+import { analyzeProjectHealth, buildReviewQueue } from './projectHealth'
 
 describe('projectHealth · forcedApproval semantics', () => {
   it('separates forced-approval chapters from clean approvals in the progress metric', () => {
@@ -62,5 +62,51 @@ describe('projectHealth · forcedApproval semantics', () => {
     const report = analyzeProjectHealth({ publishingState })
     expect(report.findings.find(f => f.id === 'forced-approval')).toBeUndefined()
     expect(report.findings.find(f => f.id === 'forced-approval-legacy')).toBeUndefined()
+  })
+})
+
+describe('buildReviewQueue', () => {
+  it('sorts by severity: forced > empty > error > needs_review > under_review', () => {
+    const chapters = [
+      { index: 0, title: 'under', content: 'x'.repeat(500), status: 'under_review' },
+      { index: 1, title: 'error', content: '', status: 'error' },
+      { index: 2, title: 'forced', content: 'x'.repeat(500), status: 'approved',
+        forcedApproval: { at: 't', reason: 'manual' } },
+      { index: 3, title: 'needs', content: 'x'.repeat(500), status: 'needs_review' },
+      { index: 4, title: 'empty', content: '', status: 'approved' }
+    ]
+    const q = buildReviewQueue(chapters)
+    expect(q.map(item => item.reason)).toEqual([
+      'forced-approval', 'empty-approved', 'error', 'needs_review', 'under_review'
+    ])
+  })
+
+  it('emits one entry per chapter and picks the most severe reason', () => {
+    // 空正文 + 强制通过：应报为 forced-approval（更紧急），不重复报 empty-approved
+    const chapters = [
+      { index: 0, title: '灾难章', content: '', status: 'approved',
+        forcedApproval: { at: 't', reason: 'intervention' } }
+    ]
+    const q = buildReviewQueue(chapters)
+    expect(q).toHaveLength(1)
+    expect(q[0].reason).toBe('forced-approval')
+  })
+
+  it('returns empty queue for a healthy project', () => {
+    const chapters = [
+      { index: 0, title: 'ok1', content: 'x'.repeat(500), status: 'approved' },
+      { index: 1, title: 'ok2', content: 'x'.repeat(500), status: 'approved' }
+    ]
+    expect(buildReviewQueue(chapters)).toEqual([])
+  })
+
+  it('carries index and human-readable label for each item', () => {
+    const q = buildReviewQueue([
+      { index: 42, title: '战狼', content: '', status: 'error' }
+    ])
+    expect(q[0].index).toBe(42)
+    expect(q[0].title).toBe('战狼')
+    expect(q[0].reasonLabel).toBe('撰写失败')
+    expect(q[0].severity).toBe('warn')
   })
 })

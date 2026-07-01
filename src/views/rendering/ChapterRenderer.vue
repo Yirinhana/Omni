@@ -568,6 +568,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, type Ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useResizable, useResizableV } from '@/composables/useResizable'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useAgentStream, filterThinkingContent } from '@/composables/useAgentStream'
@@ -5285,6 +5286,19 @@ onMounted(async () => {
     }
   } catch (e) {
     // 无保存状态，首次启动
+  }
+
+  // ★ deep-link：从审阅队列 /publishing?chapter=N 跳进来时自动选中
+  const route = useRoute()
+  const chapterQuery = route.query.chapter
+  if (typeof chapterQuery === 'string') {
+    const idx = parseInt(chapterQuery, 10)
+    const target = chapters.value.find(c => c.index === idx)
+    if (target) {
+      await nextTick()
+      selectChapter(target)
+      scrollDraft()
+    }
   }
 })
 </script>
