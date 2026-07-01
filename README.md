@@ -155,8 +155,18 @@ npm run build
 
 ## 版本
 
-当前版本：0.2.0  
-构建产物：`Omni-Factory_0.2.0_x64-setup.exe`
+当前版本：0.3.0  
+构建产物：`Omni-Factory_0.3.0_x64-setup.exe`
+
+### 0.3.0 主要变更
+
+- **样式**：文人书斋 + 夜读双主题，宋体标题、去 emoji、去紫色渐变
+- **可靠性**：状态文件原子写入、`shared_workspace` 三段解析（env / legacy / OS app-data）
+- **可维护性**：Rust `lib.rs` 1367→215 行，抽出 `llm.rs / state.rs / search.rs / keys.rs`；前端引入 `@/api/ipc` 类型化 IPC 层
+- **观察性**：Rust 结构化 `tracing` 日志、GitHub Actions CI
+- **安全**：API keys 支持 OS 凭据管理器
+- **功能**：设定圣经编辑器 + 全链路 prompt 注入（seed / adversarial / planner / chronicler / refiner / auditor）· 章节版本对比 + 一键回滚 · 单章硬预算 abort · 强制通过重定义 · 章节审阅队列 + Dashboard badge · 按章成本可视化 · 章节级重写菜单
+- **测试**：Vitest 22→63、新增 Rust 4 个单测
 
 ## 技术栈
 
