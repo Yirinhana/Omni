@@ -121,10 +121,20 @@
                 <button v-if="ch.status === 'pending' && ch.content.length > 0" class="btn-approve-mini" @click.stop="forceApprove(ch)">✅ 通过</button>
                 <!-- ★ 版本对比：仅在有 previousContent 时显示 -->
                 <button v-if="ch.previousContent" class="btn-diff-mini" @click.stop="openDiffModal(ch)" title="对比旧版本">对比</button>
+                <!-- ★ 章节操作菜单：任何有内容/有细纲的章节都能开启 -->
+                <button v-if="ch.content.length > 0 || ch.plan" class="btn-menu-mini" @click.stop="toggleActionMenu(ch.index)" :title="'章节操作'">⋯</button>
                 <!-- ★ 人工介入按钮（审核卡住时显示） -->
                 <button v-if="pendingIntervention?.chapterIndex === ch.index" class="btn-intervene-mini force" @click.stop="handleIntervention(ch.index, 'force')">✅ 强制通过</button>
                 <button v-if="pendingIntervention?.chapterIndex === ch.index" class="btn-intervene-mini rewrite" @click.stop="handleIntervention(ch.index, 'rewrite')">🔄 重写</button>
                 <button v-if="pendingIntervention?.chapterIndex === ch.index" class="btn-intervene-mini edit" @click.stop="openEditModal(ch.index)">✏️ 修改后通过</button>
+              </div>
+              <!-- ★ 章节操作菜单展开 -->
+              <div v-if="openActionMenu === ch.index" class="ch-action-menu" @click.stop>
+                <button v-if="ch.plan" class="ch-action-btn" @click="rewriteFromPlan(ch)">从细纲重写<span class="ch-action-hint">清空正文，让史官按现有细纲重跑</span></button>
+                <button v-if="ch.content.length > 0" class="ch-action-btn" @click="polishCurrentDraft(ch)">润色当前草稿<span class="ch-action-hint">保留正文，请编辑做精修去 AI 味</span></button>
+                <button class="ch-action-btn" @click="openEditModal(ch.index); openActionMenu = null">手工编辑<span class="ch-action-hint">直接改正文并保存</span></button>
+                <button v-if="ch.plan" class="ch-action-btn" @click="sendBackToPlanning(ch)">退回细纲<span class="ch-action-hint">清空细纲和正文，重回细纲师</span></button>
+                <button class="ch-action-btn cancel" @click="openActionMenu = null">取消</button>
               </div>
               <!-- ★ 细纲缩略 -->
               <div v-if="ch.plan" class="ch-plan-hint">
@@ -1166,6 +1176,55 @@ function keepNewVersion() {
   ch.previousSavedAt = undefined
   ch.previousReason = undefined
   logAdversarial('✅', '版本对比', `第${ch.index + 1}章`, null, '已丢弃旧版本，保留当前版本')
+  saveState()
+}
+
+// ★ 章节操作菜单：始终可用的重写/退回控件
+const openActionMenu = ref<number | null>(null)
+
+function toggleActionMenu(index: number) {
+  openActionMenu.value = openActionMenu.value === index ? null : index
+}
+
+/** 从细纲重写：清空正文，重新跑审核循环让史官按当前细纲重新撰写 */
+function rewriteFromPlan(ch: Chapter) {
+  if (!confirm(`确定从细纲重写第${ch.index + 1}章？当前正文会被清空（旧版本会保留到 previousContent，可对比回滚）。`)) return
+  snapshotBefore(ch, 'rewrite-from-plan')
+  ch.content = ''
+  ch.status = 'pending'
+  ch.forcedApproval = undefined
+  openActionMenu.value = null
+  logAdversarial('🔄', '章节操作', `第${ch.index + 1}章`, null, '从细纲重写（清空正文，重跑审核）')
+  saveState()
+  // 触发一次审核循环，走完整生产管线
+  auditLoop(ch.index)
+}
+
+/** 润色当前草稿：保留正文，让编辑按 revise 分支做段落级微调 */
+function polishCurrentDraft(ch: Chapter) {
+  if (!ch.content || ch.content.length < 100) {
+    alert('当前草稿正文过短，无法润色。请先"从细纲重写"生成初稿。')
+    return
+  }
+  if (!confirm(`确定润色第${ch.index + 1}章？将保留当前正文，走一遍审核+段落级修订。`)) return
+  ch.status = 'pending'
+  ch.forcedApproval = undefined
+  openActionMenu.value = null
+  logAdversarial('✍️', '章节操作', `第${ch.index + 1}章`, null, '润色当前草稿（保留正文，重跑审核）')
+  saveState()
+  auditLoop(ch.index)
+}
+
+/** 退回细纲：清空正文和细纲，交给细纲师重新规划这一章 */
+function sendBackToPlanning(ch: Chapter) {
+  if (!confirm(`确定把第${ch.index + 1}章退回细纲师？现有细纲和正文都会被清空，可对比旧正文。`)) return
+  snapshotBefore(ch, 'send-back-to-planning')
+  ch.content = ''
+  ch.plan = null
+  ch.status = 'pending'
+  ch.forcedApproval = undefined
+  openActionMenu.value = null
+  logAdversarial('↩', '章节操作', `第${ch.index + 1}章`, null, '退回细纲师（需重新调用 planner 生成细纲后再撰写）')
   saveState()
 }
 
@@ -5703,6 +5762,42 @@ onMounted(async () => {
 .btn-diff-mini { font-size: 10px; padding: 1px 6px; border-radius: var(--radius); background: transparent; color: var(--accent); border: 1px solid var(--accent); cursor: pointer; font-family: var(--font-serif); margin-left: 4px; }
 .btn-diff-mini:hover { background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .ch-cost { font-size: 10px; color: var(--text-muted); font-family: var(--font-mono); margin-left: 6px; cursor: help; }
+.btn-menu-mini {
+  font-size: 12px; padding: 0 8px; margin-left: 4px;
+  background: transparent; border: 1px solid var(--border);
+  color: var(--text-muted); border-radius: var(--radius);
+  cursor: pointer; line-height: 16px;
+}
+.btn-menu-mini:hover { color: var(--accent); border-color: var(--accent); }
+.ch-action-menu {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.ch-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  text-align: left;
+}
+.ch-action-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.ch-action-btn.cancel { color: var(--text-muted); }
+.ch-action-btn.cancel:hover { border-color: var(--border); background: transparent; color: var(--text); }
+.ch-action-hint { font-size: 10px; color: var(--text-muted); font-family: var(--font-sans); font-weight: normal; }
 /* ★ 章节缩略细纲 */
 .ch-plan-hint {
   font-size: 10px; color: var(--text-secondary); margin-top: 2px;
