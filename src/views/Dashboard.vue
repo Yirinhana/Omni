@@ -92,7 +92,10 @@
           <button class="btn-secondary" @click="$router.push('/studio')">查看生成文件</button>
           <button class="btn-secondary" @click="openWorkspace">打开工作区</button>
           <button class="btn-secondary" @click="$router.push('/reader')">阅读正文</button>
-          <button class="btn-secondary" @click="$router.push('/health')">校勘</button>
+          <button class="btn-secondary review-btn" @click="$router.push('/health')">
+            校勘
+            <span v-if="reviewCount > 0" class="review-badge" :class="reviewCountClass">{{ reviewCount }} 待复核</span>
+          </button>
         </div>
         <p v-if="workspaceStatus" class="workspace-status">{{ workspaceStatus }}</p>
       </div>
@@ -102,14 +105,41 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onActivated, onMounted } from 'vue'
 import { useAgentStore } from '@/stores/agent'
 import { useProjectStore } from '@/stores/project'
-import { openSharedWorkspace } from '@/api/ipc'
+import { openSharedWorkspace, readSharedFile } from '@/api/ipc'
+import { buildReviewQueue, type ReviewQueueItem } from '@/utils/projectHealth'
 const agentStore = useAgentStore()
 const projectStore = useProjectStore()
 
 const workspaceStatus = ref('')
+
+// ★ 读一次 publishing_state.json，在 Dashboard 上显示待复核章节数
+//   不做完整健康度分析——只关心章节队列，避免多加载其它 state 文件
+const reviewQueue = ref<ReviewQueueItem[]>([])
+const reviewCount = computed(() => reviewQueue.value.length)
+const reviewCountClass = computed(() => {
+  const hasDanger = reviewQueue.value.some(item => item.severity === 'danger')
+  return hasDanger ? 'danger' : 'warn'
+})
+
+async function refreshReviewQueue() {
+  try {
+    const raw = await readSharedFile('publishing_state.json')
+    if (!raw || !raw.trim() || raw.trim() === '{}') {
+      reviewQueue.value = []
+      return
+    }
+    const state = JSON.parse(raw)
+    reviewQueue.value = buildReviewQueue(Array.isArray(state.chapters) ? state.chapters : [])
+  } catch {
+    reviewQueue.value = []
+  }
+}
+
+onMounted(refreshReviewQueue)
+onActivated(refreshReviewQueue)
 
 // 成本最高的前 5 章 —— 帮用户识别需要精简/重写的花销大头
 const topChapterCosts = computed(() =>
@@ -224,6 +254,20 @@ async function openWorkspace() {
 .cost-top-meta { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
 .cost-top-value { font-family: var(--font-mono); color: var(--accent); font-weight: 500; }
 .cost-top-hint { margin-top: 8px; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+
+.review-btn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.review-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  border: 1px solid;
+  background: transparent;
+}
+.review-badge.warn { color: var(--warning); border-color: var(--warning); }
+.review-badge.danger { color: var(--danger); border-color: var(--danger); }
 
 @media (max-width: 960px) {
   .workflow-card { grid-column: span 1; }
