@@ -11,6 +11,9 @@ use super::{log_append, LogBuffer};
 
 pub type PendingMap = Arc<Mutex<HashMap<String, PendingResult>>>;
 
+/// 已完成调用的结果缓存。字段目前无处直接读取（前端走事件而非 poll），
+/// 但保留完整字段以支持后续可能加的 `query_pending` 命令。
+#[allow(dead_code)]
 pub struct PendingResult {
     pub success: bool,
     pub content: Option<String>,
@@ -18,6 +21,10 @@ pub struct PendingResult {
     pub done: bool,
 }
 
+// Tauri 会把前端传的 camelCase `agentWorkspace` 自动映射到 snake_case 参数，
+// 但历史上这两处参数用了 camelCase 命名。Tauri 依然工作（内部按名字反序列化），
+// 前端 invoke 契约不能改，加 allow 静音警告即可。
+#[allow(non_snake_case)]
 #[tauri::command]
 pub fn invoke_llm(
     app: tauri::AppHandle,
@@ -159,6 +166,8 @@ fn clean_minimax_content(raw: &str) -> String {
 
     result.trim().to_string()
 }
+
+#[allow(non_snake_case)]
 #[tauri::command]
 pub fn invoke_llm_stream(
     app: tauri::AppHandle,
