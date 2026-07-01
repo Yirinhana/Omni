@@ -465,38 +465,12 @@
       @confirm="confirmWritingSettings"
     />
 
-    <!-- ★ 人工介入对话框 -->
-    <div v-if="pendingIntervention" class="modal-overlay" @click.self="dismissIntervention">
-      <div class="intervention-modal">
-        <div class="modal-header">
-          <h3>⚠️ 审核卡住 — 人工介入</h3>
-          <button class="btn-close-modal" @click="dismissIntervention">✕</button>
-        </div>
-        <div class="modal-body">
-          <p class="intervention-reason">{{ pendingIntervention.reason }}</p>
-          <div class="intervention-scores">
-            <span class="score-badge" :class="pendingIntervention.editorScore >= 85 ? 'pass' : 'fail'">
-              编辑: {{ pendingIntervention.editorScore }}分
-            </span>
-            <span class="score-badge" :class="pendingIntervention.auditorScore >= 85 ? 'pass' : 'fail'">
-              监制: {{ pendingIntervention.auditorScore >= 85 ? '通过' : '不通过' }}
-            </span>
-          </div>
-          <p class="intervention-tip">请选择处理方式：</p>
-          <div class="intervention-actions">
-            <button class="btn-intervene force" @click="handleIntervention(pendingIntervention.chapterIndex, 'force')">
-              ✅ 强制通过
-            </button>
-            <button class="btn-intervene rewrite" @click="handleIntervention(pendingIntervention.chapterIndex, 'rewrite')">
-              🔄 重写
-            </button>
-            <button class="btn-intervene edit" @click="openEditModal(pendingIntervention.chapterIndex)">
-              ✏️ 修改后通过
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- ★ 人工介入对话框（组件在 components/InterventionModal.vue）-->
+    <InterventionModal
+      :intervention="pendingIntervention"
+      @close="dismissIntervention"
+      @action="onInterventionAction"
+    />
 
     <!-- ★ 修改后通过编辑器（组件在 components/EditChapterModal.vue）-->
     <EditChapterModal
@@ -548,6 +522,7 @@ import {
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 import WritingSettingsModal, { type WritingSettings } from '@/components/WritingSettingsModal.vue'
 import EditChapterModal from '@/components/EditChapterModal.vue'
+import InterventionModal, { type InterventionAction } from '@/components/InterventionModal.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
 
@@ -5251,6 +5226,16 @@ function confirmEditModal() {
 
 function dismissIntervention() {
   pendingIntervention.value = null
+}
+
+function onInterventionAction(action: InterventionAction) {
+  const target = pendingIntervention.value
+  if (!target) return
+  if (action === 'edit') {
+    openEditModal(target.chapterIndex)
+  } else {
+    handleIntervention(target.chapterIndex, action)
+  }
 }
 
 function confirmWritingSettings() {

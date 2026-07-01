@@ -1,0 +1,90 @@
+/* 共享的 modal 底盘样式，供 WritingSettingsModal / EditChapterModal /
+   InterventionModal / ChapterDiffModal 等复用。
+   引入方式：`import '@/components/modal.css'` 或在组件 style 里 @import。 */
+
+.omni-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 800;
+}
+
+.omni-modal-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-serif);
+  color: var(--text);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.omni-modal-header {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.omni-modal-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+}
+.omni-modal-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 6px;
+}
+.omni-modal-close:hover { color: var(--accent); }
+
+.omni-modal-body {
+  padding: 16px 20px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.omni-modal-footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.omni-btn-ghost,
+.omni-btn-primary,
+.omni-btn-warn {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  letter-spacing: 0.05em;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.omni-btn-ghost:hover { color: var(--warning); border-color: var(--warning); }
+.omni-btn-primary {
+  color: var(--paper, #f6f1e6);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.omni-btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.omni-btn-warn { color: var(--warning); border-color: var(--warning); }
+.omni-btn-warn:hover { background: color-mix(in srgb, var(--warning) 12%, transparent); }
