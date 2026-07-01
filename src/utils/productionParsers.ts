@@ -23,9 +23,10 @@ export function filterThinkingContent(content: string): string {
     .replace(/<\/reasoning>/g, '')
 
   // Step 2: 过滤 MiniMax 纯文本思考(不带标签的自然语言思考)
+  // 冒号统一接受全角「：」和半角「:」
   result = result
     // 模式1: 以【现在状态/当前状态/目前处境】开头
-    .replace(/[【]+\s*(?:现在|当前|目前)\s*(?:状态|情况|处境)[::]\s*[^】]+[】]+/g, '')
+    .replace(/[【]+\s*(?:现在|当前|目前)\s*(?:状态|情况|处境)[：:]\s*[^】]+[】]+/g, '')
     // 模式2: 包含演绎指导,如【要用什么样的语气】
     .replace(/[【]+[^】]*(?:要用什么样的|该怎么|如何|怎么去)[^】]*[】]+/g, '')
     // 模式3: 状态分析开头,如【现在他】【此刻她】
@@ -205,10 +206,11 @@ export function parseScenesFromDirectorOutput(text: string, log?: LogFn): Scene[
     const block = sceneBlocks[i].trim()
     if (!block) continue
 
-    const titleMatch = block.match(/标题[::]\s*(.+?)(?:\n|$)/)
-    const descMatch = block.match(/描述[::]\s*([\s\S]*?)(?=事件|需要角色|$)/)
-    const eventsMatch = block.match(/事件[::]\s*([\s\S]*?)(?=需要角色|$)/)
-    const charsMatch = block.match(/需要角色[::]\s*([\s\S]*?)(?===|$)/)
+    // 冒号统一接受全角「：」和半角「:」
+    const titleMatch = block.match(/标题[：:]\s*(.+?)(?:\n|$)/)
+    const descMatch = block.match(/描述[：:]\s*([\s\S]*?)(?=事件|需要角色|$)/)
+    const eventsMatch = block.match(/事件[：:]\s*([\s\S]*?)(?=需要角色|$)/)
+    const charsMatch = block.match(/需要角色[：:]\s*([\s\S]*?)(?===|$)/)
 
     const title = titleMatch ? titleMatch[1].trim() : `场景${i}`
     const description = descMatch ? descMatch[1].trim() : ''
@@ -239,7 +241,8 @@ export function parseScenesFromDirectorOutput(text: string, log?: LogFn): Scene[
 
   // Layer 2: 第N集/第N章 格式
   log?.('warn', 'parseScenes', 'Layer 1失败,尝试Layer 2第N集格式')
-  const episodeRegex = /(?:^|\n)\s*[【《]?(第[零一二三四五六七八九十百千万\d]+[集章场幕节])[》》]?[::、\s]+([^\n【】]+)/gm
+  // 冒号统一接受全角「：」和半角「:」
+  const episodeRegex = /(?:^|\n)\s*[【《]?(第[零一二三四五六七八九十百千万\d]+[集章场幕节])[》》]?[：:、\s]+([^\n【】]+)/gm
   let epMatch
   const epScenes: Scene[] = []
   let lastIdx = 0
@@ -299,8 +302,11 @@ export function parseCharactersFromDirectorOutput(
   const cleanText = filterThinkingContent(text)
 
   // 按分区解析(主路径)
-  const actorAMatch = cleanText.match(/===演员A===([\s\S]*?)(?===演员B===|$)/)
-  const actorBMatch = cleanText.match(/===演员B===([\s\S]*?)(?===龙套===|$)/)
+  // 原正则的 lookahead 少 1 个「=」（写成 `==演员B===` 应为 `===演员B===`），
+  // 会把 1 个 `=` 吞进 capture，更严重的是当中间段缺席时会把后续段一并吃掉。
+  // 修复：显式列出所有可能的下一段分隔符。
+  const actorAMatch = cleanText.match(/===演员A===([\s\S]*?)(?====(?:演员B|龙套)===|$)/)
+  const actorBMatch = cleanText.match(/===演员B===([\s\S]*?)(?====龙套===|$)/)
   const extraMatch = cleanText.match(/===龙套===([\s\S]*?)$/)
 
   if (actorAMatch) {

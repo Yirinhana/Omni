@@ -13,10 +13,17 @@ Use these commands before pushing project changes:
 ```powershell
 npm run check:frontend
 npm run check:tauri
+npm run test
 npm run build
 ```
 
-If the global Node/NPM installation is broken, run the same package scripts with a known-good Node runtime or call `node_modules/.bin/vue-tsc.cmd` and `node_modules/.bin/vite.cmd` directly.
+If the global Node/NPM installation is broken, run the same package scripts with a known-good Node runtime or call `node_modules/.bin/vue-tsc.cmd`, `node_modules/.bin/vite.cmd` and `node_modules/.bin/vitest.CMD run` directly.
+
+Either `npm` or `pnpm` may install the workspace. Both `package-lock.json` and `pnpm-lock.yaml` are kept in the repo for the two flows; do not delete one because you prefer the other.
+
+## Unit Tests
+
+Regex-heavy modules (`src/utils/productionParsers.ts`, later `useProduction.ts` scene runner) must have Vitest coverage. Add specs alongside the source (`*.spec.ts`) and run `npm run test` locally. The regex layer accepts both full-width `：` and half-width `:` colons — new patterns must follow the same rule or they will silently miss Chinese model output.
 
 ## State Files
 
