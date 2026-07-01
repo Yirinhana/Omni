@@ -146,29 +146,8 @@
         </div>
         <div class="sub-resize-handle" @mousedown="startSubDrag($event, $el.previousElementSibling, $el.nextElementSibling)"></div>
 
-        <!-- ★ 伏笔追踪（增强可视化） -->
-        <div class="sub-panel" style="flex:0 0 auto; max-height:200px" data-sub="foreshadow">
-          <div class="panel-header">
-            <h3>🔍 伏笔追踪</h3>
-            <span class="panel-count">{{ foreshadowings.length }} 条</span>
-          </div>
-          <div class="foreshadowing-list">
-            <div v-for="fs in foreshadowings" :key="fs.id" class="fs-item" :class="fs.status">
-              <div class="fs-header">
-                <span class="fs-id">{{ fs.id }}</span>
-                <span class="fs-status-tag" :class="fs.status">{{ fs.status === 'pending' ? '🌿 已埋' : '✅ 已收' }}</span>
-              </div>
-              <div class="fs-content">{{ fs.content }}</div>
-              <div class="fs-timeline">
-                <span class="fs-place">第{{ fs.placedChapter + 1 }}章埋</span>
-                <span class="fs-arrow">→</span>
-                <span v-if="fs.resolvedChapter != null" class="fs-resolve">第{{ fs.resolvedChapter + 1 }}章收</span>
-                <span v-else class="fs-plan">计划第{{ (fs.plannedResolveChapter || 0) + 1 }}章收</span>
-              </div>
-            </div>
-            <div v-if="foreshadowings.length === 0" class="empty-hint">暂无伏笔</div>
-          </div>
-        </div>
+        <!-- ★ 伏笔追踪（组件在 components/ForeshadowingPanel.vue）-->
+        <ForeshadowingPanel :items="foreshadowings" />
 
         <!-- ★ 全文细纲总览 -->
         <div class="sub-panel" style="flex:1 1 0; min-height:80px; overflow-y:auto">
@@ -523,6 +502,7 @@ import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 import WritingSettingsModal, { type WritingSettings } from '@/components/WritingSettingsModal.vue'
 import EditChapterModal from '@/components/EditChapterModal.vue'
 import InterventionModal, { type InterventionAction } from '@/components/InterventionModal.vue'
+import ForeshadowingPanel from '@/components/ForeshadowingPanel.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
 
@@ -5789,29 +5769,7 @@ onMounted(async () => {
   padding: 1px 4px; background: rgba(139,92,246,0.06); border-radius: 2px;
 }
 
-/* 伏笔列表 */
-.foreshadowing-list { flex: 1; overflow-y: auto; padding: 6px; }
-.fs-item {
-  padding: 6px 10px; border-radius: 4px; margin-bottom: 4px;
-  border-left: 3px solid #8b5cf6; background: var(--bg);
-}
-.fs-item.resolved { border-left-color: #10b981; opacity: 0.7; }
-.fs-header { display: flex; justify-content: space-between; margin-bottom: 2px; }
-.fs-id { font-size: 11px; font-weight: 600; color: #8b5cf6; }
-.fs-status-tag {
-  font-size: 10px; padding: 1px 4px; border-radius: 2px;
-}
-.fs-status-tag.pending { background: rgba(139,92,246,0.12); color: #8b5cf6; }
-.fs-status-tag.resolved { background: rgba(16,185,129,0.12); color: #10b981; }
-.fs-content { font-size: 12px; color: var(--text); }
-.fs-timeline {
-  font-size: 10px; color: var(--text-secondary); margin-top: 2px;
-  display: flex; align-items: center; gap: 4px;
-}
-.fs-place { color: #8b5cf6; }
-.fs-arrow { color: var(--text-muted); }
-.fs-plan { color: #f59e0b; }
-.fs-resolve { color: #10b981; }
+/* 伏笔列表样式已迁到 ForeshadowingPanel.vue */
 
 /* 史官初稿 */
 .draft-content { flex: 1; overflow-y: auto; padding: 16px 20px; }
