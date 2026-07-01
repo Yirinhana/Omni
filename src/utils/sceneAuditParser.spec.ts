@@ -5,7 +5,8 @@ import {
   normalizeAuditText,
   parseAuditVerdict,
   parseAuditTotal,
-  parseAuditDimension
+  parseAuditDimension,
+  extractJsonFromText
 } from './sceneAuditParser'
 
 describe('containsGarbagePattern', () => {
@@ -128,5 +129,32 @@ describe('parseAuditDimension', () => {
 
   it('strips markdown ** wrappers before matching', () => {
     expect(parseAuditDimension('**剧本忠实度**: 32/40', '剧本忠实度').score).toBe(32)
+  })
+})
+
+describe('extractJsonFromText', () => {
+  it('extracts a JSON object embedded in prose', () => {
+    const text = '导演决定：\n{"decision":"next_scene","actorOrder":["actor_a","actor_b"]}\n结束'
+    const obj = extractJsonFromText(text) as any
+    expect(obj?.decision).toBe('next_scene')
+    expect(obj?.actorOrder).toEqual(['actor_a', 'actor_b'])
+  })
+
+  it('handles JSON containing Chinese characters', () => {
+    const obj = extractJsonFromText('{"reasoning":"演绎质量不佳"}') as any
+    expect(obj.reasoning).toBe('演绎质量不佳')
+  })
+
+  it('returns null when no {} block exists', () => {
+    expect(extractJsonFromText('no braces here')).toBeNull()
+  })
+
+  it('returns null when JSON.parse throws', () => {
+    expect(extractJsonFromText('{ not valid json')).toBeNull()
+    expect(extractJsonFromText("{key: 'no quotes'}")).toBeNull()
+  })
+
+  it('is safe on empty input', () => {
+    expect(extractJsonFromText('')).toBeNull()
   })
 })

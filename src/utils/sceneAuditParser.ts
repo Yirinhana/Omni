@@ -112,3 +112,18 @@ export function parseAuditDimension(text: string, name: string): DimensionScore 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
+
+/**
+ * 从模型输出里抓第一个 JSON 对象。宽容处理：
+ * - 允许 JSON 前后有 markdown / 说明文字
+ * - 允许（且期待）JSON 内部包含中文
+ * - JSON.parse 失败返回 null
+ *
+ * 用于总导演/监制返回的结构化决策解析。
+ */
+export function extractJsonFromText(text: string): unknown {
+  if (!text) return null
+  const match = text.match(/\{[\s\S]*\}/)
+  if (!match) return null
+  try { return JSON.parse(match[0]) } catch { return null }
+}

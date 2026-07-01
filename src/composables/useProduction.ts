@@ -12,7 +12,8 @@ import {
   parseAuditVerdict,
   parseAuditTotal,
   parseAuditDimension,
-  normalizeAuditText
+  normalizeAuditText,
+  extractJsonFromText
 } from '@/utils/sceneAuditParser'
 import {
   filterThinkingContent,
@@ -1074,25 +1075,21 @@ export function useProduction() {
     if (!result.success) return { quality: 90, decision: 'continue' }
 
     const text = filterThinkingContent(result.content).trim()
-    try {
-      const jsonMatch = text.match(/\{[\s\S]*\}/)
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0])
-        return {
-          quality: Number(parsed.quality) || 90,
-          decision: parsed.decision?.toLowerCase() || 'continue',
-          target: parsed.target || 'actor_a',
-          reason: parsed.reason || '',
-          dimensions: {
-            characterConsistency: Number(parsed.d1) || 20,
-            plotLogic: Number(parsed.d2) || 20,
-            literaryQuality: Number(parsed.d3) || 20,
-            sceneCompleteness: Number(parsed.d4) || 20
-          }
+    const parsed = extractJsonFromText(text) as any
+    if (parsed) {
+      return {
+        quality: Number(parsed.quality) || 90,
+        decision: parsed.decision?.toLowerCase() || 'continue',
+        target: parsed.target || 'actor_a',
+        reason: parsed.reason || '',
+        dimensions: {
+          characterConsistency: Number(parsed.d1) || 20,
+          plotLogic: Number(parsed.d2) || 20,
+          literaryQuality: Number(parsed.d3) || 20,
+          sceneCompleteness: Number(parsed.d4) || 20
         }
       }
-    } catch (e) { /* ignore */ }
-
+    }
     return { quality: 90, decision: 'continue' }
   }
 
@@ -1127,49 +1124,46 @@ export function useProduction() {
     const text = filterThinkingContent(result.content).trim()
     writeDebugLog('DIRECTOR', `判定完成,内容长度${text.length}字`)
 
-    try {
-      const jsonMatch = text.match(/\{[\s\S]*\}/)
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0])
-        const decision = parsed.decision?.trim().toLowerCase()
-        const score = parsed.assessment?.总分 || 0
-        const actorOrder = parsed.actorOrder || ['actor_a', 'actor_b']
+    const parsed = extractJsonFromText(text) as any
+    if (parsed) {
+      const decision = parsed.decision?.trim().toLowerCase()
+      const score = parsed.assessment?.总分 || 0
+      const actorOrder = parsed.actorOrder || ['actor_a', 'actor_b']
 
+      dialogueLog.value.push({
+        id: crypto.randomUUID(),
+        type: 'system',
+        role: 'director',
+        speaker: '总导演',
+        content: `📊 质量评估:合理性${parsed.assessment?.合理性 || '?'} 角色塑造${parsed.assessment?.角色塑造 || '?'} 文学性${parsed.assessment?.文学性 || '?'} 完整性${parsed.assessment?.完整性 || '?'} 总分${score} | ${parsed.reasoning || ''}`,
+        timestamp: getTimestamp()
+      })
+
+      if (decision === 'next_scene') {
+        sceneRetryCount.value = 0
+        return { action: 'next_scene' }
+      }
+      if (decision === 'next_event') return { action: 'next_event' }
+      if (decision === 'add_char') return { action: 'add_char' }
+      if (decision === 'redo_scene') {
+        sceneRetryCount.value++
+        return { action: 'redo_scene' }
+      }
+      if (decision === 'redo_actor') {
+        const redoTarget = parsed.redoTarget || 'actor_a'
+        const redoReason = parsed.redoReason || '演绎质量不佳'
         dialogueLog.value.push({
           id: crypto.randomUUID(),
           type: 'system',
           role: 'director',
           speaker: '总导演',
-          content: `📊 质量评估:合理性${parsed.assessment?.合理性 || '?'} 角色塑造${parsed.assessment?.角色塑造 || '?'} 文学性${parsed.assessment?.文学性 || '?'} 完整性${parsed.assessment?.完整性 || '?'} 总分${score} | ${parsed.reasoning || ''}`,
+          content: `🔄 导演要求 ${redoTarget === 'actor_a' ? '演员A' : '演员B'} 重来:${redoReason}`,
           timestamp: getTimestamp()
         })
-
-        if (decision === 'next_scene') {
-          sceneRetryCount.value = 0
-          return { action: 'next_scene' }
-        }
-        if (decision === 'next_event') return { action: 'next_event' }
-        if (decision === 'add_char') return { action: 'add_char' }
-        if (decision === 'redo_scene') {
-          sceneRetryCount.value++
-          return { action: 'redo_scene' }
-        }
-        if (decision === 'redo_actor') {
-          const redoTarget = parsed.redoTarget || 'actor_a'
-          const redoReason = parsed.redoReason || '演绎质量不佳'
-          dialogueLog.value.push({
-            id: crypto.randomUUID(),
-            type: 'system',
-            role: 'director',
-            speaker: '总导演',
-            content: `🔄 导演要求 ${redoTarget === 'actor_a' ? '演员A' : '演员B'} 重来:${redoReason}`,
-            timestamp: getTimestamp()
-          })
-          return { action: 'redo_actor', redoTarget, redoReason, actorOrder }
-        }
-        return { action: 'continue', actorOrder }
+        return { action: 'redo_actor', redoTarget, redoReason, actorOrder }
       }
-    } catch (e) { /* JSON解析失败 */ }
+      return { action: 'continue', actorOrder }
+    }
 
     if (text.includes('next_scene')) return { action: 'next_scene' }
     if (text.includes('next_event')) return { action: 'next_event' }
@@ -1273,18 +1267,14 @@ export function useProduction() {
     }
 
     const text = filterThinkingContent(result.content).trim()
-    try {
-      const jsonMatch = text.match(/\{[\s\S]*\}/)
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0])
-        return {
-          verdict: parsed.verdict === 'disagree' ? 'disagree' : 'agree',
-          override: parsed.override,
-          reason: parsed.reason || ''
-        }
+    const parsed = extractJsonFromText(text) as any
+    if (parsed) {
+      return {
+        verdict: parsed.verdict === 'disagree' ? 'disagree' : 'agree',
+        override: parsed.override,
+        reason: parsed.reason || ''
       }
-    } catch (e) { /* JSON parse failed */ }
-
+    }
     return { verdict: 'agree', reason: '解析失败,默认同意' }
   }
 
