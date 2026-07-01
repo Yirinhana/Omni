@@ -104,7 +104,7 @@ const allWarnings = computed(() => {
 .monitor-status {
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-muted);
 }

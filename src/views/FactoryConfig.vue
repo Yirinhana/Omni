@@ -420,7 +420,7 @@ h2 {
   font-size: 11px;
   padding: 2px 8px;
   border: 1px solid;
-  border-radius: 10px;
+  border-radius: var(--radius);
   font-weight: 500;
 }
 

@@ -490,7 +490,7 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
 .audit-score-circle.audit-score-mid .audit-score-big { color: var(--warning, #f59e0b); }
 .audit-score-circle.audit-score-low .audit-score-big { color: var(--danger, #f44336); }
 .audit-score-unit { font-size: 11px; color: var(--text-secondary, #888); line-height: 1; }
-.audit-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; letter-spacing: 0.5px; }
+.audit-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: var(--radius); letter-spacing: 0.5px; }
 .badge-pass { background: var(--success, #4caf50); color: #fff; }
 .badge-fail { background: var(--danger, #f44336); color: #fff; }
 .audit-dim-list { display: flex; flex-direction: column; gap: 8px; }
@@ -498,15 +498,15 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
 .audit-dim-item:last-child { border-bottom: none; }
 .audit-dim-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .audit-dim-name { font-size: 13px; color: var(--text-primary); font-weight: 500; }
-.audit-dim-score-badge { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 8px; }
+.audit-dim-score-badge { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: var(--radius); }
 .audit-dim-score-badge.audit-score-high { background: rgba(76,175,80,0.12); color: var(--success, #4caf50); }
 .audit-dim-score-badge.audit-score-mid { background: rgba(251,191,36,0.12); color: var(--warning, #f59e0b); }
 .audit-dim-score-badge.audit-score-low { background: rgba(244,67,54,0.12); color: var(--danger, #f44336); }
 .audit-dim-bar-wrap { height: 4px; background: var(--border, #e0e0e0); border-radius: 2px; overflow: hidden; margin-bottom: 3px; }
 .audit-dim-bar { height: 100%; border-radius: 2px; transition: width 0.5s ease; }
-.audit-dim-bar.audit-score-high { background: linear-gradient(90deg, var(--success, #4caf50), #4ade80); }
-.audit-dim-bar.audit-score-mid { background: linear-gradient(90deg, var(--warning, #fbbf24), #f59e0b); }
-.audit-dim-bar.audit-score-low { background: linear-gradient(90deg, var(--danger, #f44336), #f87171); }
+.audit-dim-bar.audit-score-high { background: var(--success); }
+.audit-dim-bar.audit-score-mid { background: var(--warning); }
+.audit-dim-bar.audit-score-low { background: var(--danger); }
 .audit-dim-reason { font-size: 11px; color: var(--text-secondary, #888); line-height: 1.4; }
 .audit-reason-line { margin-top: 8px; font-size: 13px; }
 .audit-missing-line { margin-top: 4px; font-size: 13px; color: var(--warning, #ff9800); }
@@ -596,7 +596,7 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
   max-width: 800px;
   max-height: 80%;
   background: var(--bg, #1e1e2e);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -670,7 +670,7 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
   color: var(--text-secondary);
   background: var(--bg-tertiary);
   padding: 4px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   white-space: pre-wrap;
   max-width: 100%;
   text-align: center;
@@ -734,7 +734,7 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
 .ct-bubble {
   position: relative;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-primary);
@@ -753,14 +753,14 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
 .ct-actor_a .ct-bubble {
   background: rgba(59,130,246,0.12);
   border-color: rgba(59,130,246,0.3);
-  border-radius: 10px 10px 10px 2px;
+  border-radius: 4px 4px 4px 1px;
 }
 
 /* 演员B气泡 */
 .ct-actor_b .ct-bubble {
   background: rgba(236,72,153,0.12);
   border-color: rgba(236,72,153,0.3);
-  border-radius: 10px 10px 2px 10px;
+  border-radius: 4px 4px 1px 4px;
 }
 
 /* 旁白/叙述气泡 */
@@ -812,7 +812,7 @@ const { sizes: sizesR, onMouseDown: onMouseDownR } = useResizableV([35, 30, 35],
 }
 .onstage-chip {
   padding: 2px 6px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: rgba(99,102,241,0.15);
   border: 1px solid rgba(99,102,241,0.3);
   font-size: 11px;

@@ -382,7 +382,7 @@ onUnmounted(() => {
 .char-count { display: block; text-align: right; font-size: 12px; color: var(--text-muted); margin-top: 4px; }
 
 .genre-tags { display: flex; flex-wrap: wrap; gap: 8px; }
-.genre-tag { padding: 6px 14px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 20px; font-size: 13px; color: var(--text-secondary); cursor: pointer; transition: all 0.15s; }
+.genre-tag { padding: 6px 14px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; color: var(--text-secondary); cursor: pointer; transition: border-color 0.15s, color 0.15s; font-family: var(--font-serif); letter-spacing: 0.05em; }
 .genre-tag:hover { border-color: var(--accent); }
 .genre-tag.active { background: var(--accent); border-color: var(--accent); color: white; }
 
@@ -394,11 +394,11 @@ onUnmounted(() => {
 .tone-text { font-size: 13px; color: var(--text-secondary); }
 
 .theme-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.theme-tag { display: flex; align-items: center; gap: 4px; padding: 4px 10px; background: var(--accent); border-radius: 20px; font-size: 12px; color: white; }
-.theme-tag button { background: none; border: none; color: white; cursor: pointer; font-size: 14px; padding: 0; }
+.theme-tag { display: flex; align-items: center; gap: 4px; padding: 4px 10px; background: var(--accent); border-radius: var(--radius); font-size: 12px; color: var(--paper, #f6f1e6); }
+.theme-tag button { background: none; border: none; color: inherit; cursor: pointer; font-size: 14px; padding: 0; }
 
-.btn-generate { width: 100%; padding: 14px; background: linear-gradient(135deg, var(--architect), #d97706); border: none; border-radius: var(--radius); color: white; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.15s; display: flex; align-items: center; justify-content: center; gap: 8px; }
-.btn-generate:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(245, 158, 11, 0.3); }
+.btn-generate { width: 100%; padding: 14px; background: var(--accent); border: none; border-radius: var(--radius); color: var(--paper, #f6f1e6); font-size: 15px; font-weight: 500; cursor: pointer; transition: background 0.15s; display: flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--font-serif); letter-spacing: 0.1em; }
+.btn-generate:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-generate:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.3); border-top-color: white; border-radius: 50%; animation: spin 1s linear infinite; }

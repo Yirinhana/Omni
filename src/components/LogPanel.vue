@@ -86,10 +86,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   padding: 8px 16px;
-  background: linear-gradient(90deg, #16213e, #1a2744);
+  background: var(--bg-tertiary);
   cursor: pointer;
   user-select: none;
-  border-bottom: 1px solid #3b82f6;
+  border-bottom: 1px solid var(--border);
 }
 
 .log-header:hover {

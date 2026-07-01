@@ -592,7 +592,7 @@ ${storyboard}`
 .stage-panel h2 { font-size: 15px; margin-bottom: 8px; }
 .stage-panel p { color: var(--text-secondary); font-size: 13px; min-height: 44px; }
 .role-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-.role-chip { border: 1px solid var(--border); background: var(--bg-tertiary); color: var(--text); border-radius: 14px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+.role-chip { border: 1px solid var(--border); background: var(--bg-tertiary); color: var(--text); border-radius: var(--radius); padding: 4px 9px; font-size: 12px; cursor: pointer; font-family: var(--font-serif); letter-spacing: 0.05em; }
 .output-line { color: var(--accent-hover); font-size: 12px; margin-bottom: 10px; }
 .stage-panel footer { color: var(--text-muted); font-size: 12px; }
 

@@ -5415,8 +5415,8 @@ onMounted(async () => {
 .expand-act-count { color: var(--text-secondary); font-size: 10px; }
 .expand-total { font-size: 11px; font-weight: 600; color: var(--text-primary); margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(99,102,241,0.15); }
 .plan-stream-preview {
-  margin: 4px 8px 8px; border-radius: 8px;
-  background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.15);
+  margin: 4px 8px 8px; border-radius: var(--radius-lg);
+  background: var(--bg-tertiary); border: 1px solid var(--border);
   overflow: visible;
 }
 .plan-stream-header {
@@ -5723,9 +5723,9 @@ onMounted(async () => {
   display: flex; align-items: center; justify-content: center;
 }
 .intervention-modal, .edit-modal, .writing-settings-modal {
-  background: var(--panel-bg); border: 1px solid var(--border);
-  border-radius: 8px; width: 480px; max-width: 90vw;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+  background: var(--panel-bg); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg); width: 480px; max-width: 90vw;
+  box-shadow: 0 1px 0 var(--border);
 }
 .writing-settings-modal { width: 400px; }
 .edit-modal { width: 700px; max-height: 90vh; display: flex; flex-direction: column; }

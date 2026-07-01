@@ -434,11 +434,12 @@ onMounted(() => {
 }
 
 .work-card {
-  background: white;
-  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   overflow: hidden;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.15s;
   box-shadow: 0 2px 8px rgba(0,0,0,0.1);
 }
 
@@ -449,7 +450,8 @@ onMounted(() => {
 
 .work-cover {
   aspect-ratio: 3/4;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: var(--paper-sunk, var(--bg-tertiary));
+  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
