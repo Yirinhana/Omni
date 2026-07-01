@@ -1,6 +1,13 @@
 import { ref, computed, watch, onMounted, onActivated, onUnmounted, nextTick } from 'vue'
 import { useAgentStream } from './useAgentStream'
 import {
+  getAgentDisplayName,
+  auditScoreClass,
+  auditDimScoreClass,
+  getTimestamp,
+  dialogueIcon
+} from '@/utils/productionFormatters'
+import {
   filterThinkingContent,
   parseScriptActs,
   parseScenesFromDirectorOutput,
@@ -207,29 +214,8 @@ export function useProduction() {
   }
 
   // ===== 自愈系统:全局暂停与恢复 =====
-  const getAgentDisplayName = (agent: string): string => {
-    const map: Record<string, string> = {
-      'Master_Director': '总导演',
-      'Actor_A': '演员A',
-      'Actor_B': '演员B',
-      'Auditor_Prime': '监制'
-    }
-    return map[agent] || agent
-  }
-
-  const auditScoreClass = (score: number): string => {
-    if (score === -1) return 'audit-score-low'
-    if (score >= 70) return 'audit-score-high'
-    if (score >= 40) return 'audit-score-mid'
-    return 'audit-score-low'
-  }
-
-  const auditDimScoreClass = (score: number, maxScore: number): string => {
-    const ratio = maxScore > 0 ? score / maxScore : 0
-    if (ratio >= 0.7) return 'audit-score-high'
-    if (ratio >= 0.4) return 'audit-score-mid'
-    return 'audit-score-low'
-  }
+  // getAgentDisplayName / auditScoreClass / auditDimScoreClass 已抽到
+  // `@/utils/productionFormatters`，此处保留 use 以便模板继续引用
 
   const waitForConcurrentAgentsToFinish = async () => {
     while (productionState.value.concurrentAgents.length > 0) {
@@ -431,12 +417,6 @@ export function useProduction() {
     console.log(`[DEBUG ${category}]`, message)
   }
 
-  const getTimestamp = () => {
-    const h = new Date().getHours().toString().padStart(2, '0')
-    const m = new Date().getMinutes().toString().padStart(2, '0')
-    return `${h}:${m}`
-  }
-
   const scrollToBottom = async () => {
     await nextTick()
     if (messagesRef.value) {
@@ -444,18 +424,7 @@ export function useProduction() {
     }
   }
 
-  const dialogueIcon = (role: string): string => {
-    const icons: Record<string, string> = {
-      system: '🎬',
-      actor_a: '🎭',
-      actor_b: '🎪',
-      extra: '👤',
-      director: '🎬',
-      narrator: '📖',
-      character: '👤'
-    }
-    return icons[role] || '💬'
-  }
+  // dialogueIcon 已抽到 @/utils/productionFormatters
 
   const isMsgStreaming = (msg: DialogueMessage): boolean => {
     if (!streamingStatus.value.active) return false
