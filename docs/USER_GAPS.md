@@ -28,6 +28,6 @@ This file tracks the highest-value product gaps from a normal author's point of 
 
 1. Keep the project health page visible from the dashboard and top navigation.
 2. Add consistency repair actions for duplicated summaries and duplicated titles.
-3. Change forced approval into a manual intervention state.
+3. ~~Change forced approval into a manual intervention state.~~ *Done: chapters marked via `forceApprove`, intervention `force`, `acceptAudit`, or `auditLoop` timeout now carry a `forcedApproval: { at, reason }` marker. Project health separates them from clean approvals ("章节进度 2/3, 另有 1 章强制通过待复核") and raises a danger finding. Chapter list shows a "待复核" tag on those rows.*
 4. Move length and style constraints into a project settings model.
 5. ~~Add version comparison before accepting regenerated or refined text.~~ *Done for the publishing factory: every AI/manual rewrite of a chapter snapshots the previous content into `previousContent`; a "对比" button on the chapter list opens a diff modal with rollback + keep-new actions. Still todo: extend the same pattern to the refinery factory.*

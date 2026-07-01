@@ -62,6 +62,13 @@ function chapterContentLength(chapter: unknown): number {
   return asString(asRecord(chapter).content).length
 }
 
+function chapterForcedApproval(chapter: unknown): { at?: string; reason?: string } | null {
+  const rec = asRecord(chapter).forcedApproval
+  if (!rec || typeof rec !== 'object') return null
+  const r = rec as JsonRecord
+  return { at: asString(r.at) || undefined, reason: asString(r.reason) || undefined }
+}
+
 function normalizeTitle(title: string): string {
   return title
     .replace(/^第[一二三四五六七八九十百千万\d]+章[:：\s-]*/, '')
@@ -96,6 +103,8 @@ export function analyzeProjectHealth(input: FactoryHealthInput): HealthReport {
 
   const chapters = asArray(publishing.chapters)
   const approvedChapters = chapters.filter(ch => chapterStatus(ch) === 'approved')
+  const forcedApprovedChapters = approvedChapters.filter(ch => chapterForcedApproval(ch) !== null)
+  const cleanlyApprovedChapters = approvedChapters.filter(ch => chapterForcedApproval(ch) === null)
   const reviewNeeded = chapters.filter(ch => ['needs_review', 'under_review', 'error'].includes(chapterStatus(ch)))
   const emptyApproved = approvedChapters.filter(ch => chapterContentLength(ch) === 0)
   const chapterSummaries = asArray(publishing.chapterSummaries)
@@ -204,14 +213,31 @@ export function analyzeProjectHealth(input: FactoryHealthInput): HealthReport {
     })
   }
 
-  if (forcedApprovalEntries.length > 0) {
+  // 强制通过：优先看章节字段（forcedApproval），日志痕迹作为兜底
+  if (forcedApprovedChapters.length > 0) {
+    const reasonCounts = forcedApprovedChapters.reduce<Record<string, number>>((acc, ch) => {
+      const r = chapterForcedApproval(ch)?.reason || 'unknown'
+      acc[r] = (acc[r] || 0) + 1
+      return acc
+    }, {})
+    const reasonSummary = Object.entries(reasonCounts).map(([k, v]) => `${k}×${v}`).join('、')
     addFinding(findings, {
       id: 'forced-approval',
       area: '审核状态',
       severity: 'danger',
-      title: '检测到强制通过痕迹',
-      detail: `日志中有 ${forcedApprovalEntries.length} 条强制通过或递归保护记录，批准数不能直接代表质量。`,
-      action: '把强制通过改为“需要人工处理”，不要计入自动合格章节。'
+      title: `${forcedApprovedChapters.length} 章处于强制通过态`,
+      detail: `这些章节的 status='approved' 只是绕过了审核（原因：${reasonSummary}），并不代表真正合格，不能与正常通过章节混算。`,
+      action: '在章节列表里逐章复核：接受则清除 forcedApproval 标记，不接受则改回 needs_review 或触发重写。'
+    })
+  } else if (forcedApprovalEntries.length > 0) {
+    // 老项目：字段还没写入但日志有痕迹
+    addFinding(findings, {
+      id: 'forced-approval-legacy',
+      area: '审核状态',
+      severity: 'warn',
+      title: '日志中存在强制通过痕迹',
+      detail: `日志出现 ${forcedApprovalEntries.length} 条强制通过或递归保护记录，但章节本身未标记 forcedApproval —— 可能是旧数据。`,
+      action: '打开对应章节手动确认或重跑一次强制通过操作，让新版把 forcedApproval 字段写入。'
     })
   }
 
@@ -277,9 +303,16 @@ export function analyzeProjectHealth(input: FactoryHealthInput): HealthReport {
     },
     {
       label: '章节进度',
-      value: chapters.length > 0 ? `${approvedChapters.length}/${chapters.length}` : '0/0',
-      hint: targetChapters > 0 ? `规划 ${targetChapters} 章` : '未见规划章数',
-      severity: emptyApproved.length > 0 ? 'danger' : reviewNeeded.length > 0 ? 'warn' : 'ok'
+      value: chapters.length > 0 ? `${cleanlyApprovedChapters.length}/${chapters.length}` : '0/0',
+      hint: (() => {
+        const parts: string[] = []
+        if (targetChapters > 0) parts.push(`规划 ${targetChapters} 章`)
+        if (forcedApprovedChapters.length > 0) parts.push(`另有 ${forcedApprovedChapters.length} 章强制通过待复核`)
+        return parts.join(' · ') || '未见规划章数'
+      })(),
+      severity: emptyApproved.length > 0 ? 'danger'
+        : forcedApprovedChapters.length > 0 ? 'warn'
+        : reviewNeeded.length > 0 ? 'warn' : 'ok'
     },
     {
       label: '摘要一致性',

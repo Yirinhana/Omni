@@ -103,10 +103,11 @@
             <span class="panel-count">{{ chapters.length }} 章<span v-if="validChapterPlans.length > 0"> · 细纲{{ validChapterPlans.length }}章</span></span>
           </div>
           <div class="chapter-list">
-            <div v-for="ch in chapters" :key="ch.index" class="chapter-item" :class="{ active: selectedChapter?.index === ch.index, approved: ch.status === 'approved', under_review: ch.status === 'under_review' }" @click="selectChapter(ch)">
+            <div v-for="ch in chapters" :key="ch.index" class="chapter-item" :class="{ active: selectedChapter?.index === ch.index, approved: ch.status === 'approved', under_review: ch.status === 'under_review', forced: !!ch.forcedApproval }" @click="selectChapter(ch)">
               <div class="ch-header">
                 <span class="ch-num">第{{ ch.index + 1 }}章</span>
-                <span class="ch-status" :class="ch.status">{{ ch.status === 'approved' ? '✅' : ch.status === 'under_review' ? '🔍' : ch.status === 'needs_review' ? '⚠️' : '⏳' }}</span>
+                <span class="ch-status" :class="ch.status">{{ ch.status === 'approved' ? (ch.forcedApproval ? '✋' : '✅') : ch.status === 'under_review' ? '🔍' : ch.status === 'needs_review' ? '⚠️' : '⏳' }}</span>
+                <span v-if="ch.forcedApproval" class="ch-forced-tag" :title="'强制通过（' + ch.forcedApproval.reason + '）— 请人工复核'">待复核</span>
               </div>
               <div class="ch-title">{{ ch.title || '未命名' }}</div>
               <div class="ch-meta">
@@ -759,6 +760,9 @@ interface Chapter {
   previousContent?: string
   previousSavedAt?: string
   previousReason?: string     // 保留是哪次操作触发的（rewrite/subdivide/edit/manual/...）
+  // ★ 强制通过标记：`status === 'approved'` 不代表"审核合格"，可能是绕过审核的
+  // 兜底态。健康度、Dashboard 要单独计数并提示用户处理。
+  forcedApproval?: { at: string; reason: 'manual' | 'auditor-timeout' | 'accept-audit' | 'intervention' }
   reviewHistory: Array<{
     round: number
     editorVerdict: string
@@ -3766,10 +3770,11 @@ ${chapterDigests}
 async function auditLoop(chapterIndex: number, _depth: number = 0) {
   // ★ 递归深度保护（拆分会递归调用auditLoop审核新章节）
   if (_depth > 3) {
-    logAdversarial('⚠️', '系统', `第${chapterIndex + 1}章`, null, 'auditLoop递归深度超限(>3)，强制通过')
+    logAdversarial('⚠️', '系统', `第${chapterIndex + 1}章`, null, 'auditLoop递归深度超限(>3)，强制通过（bypass 审核）')
     const ch = chapters.value[chapterIndex]
     if (ch && ch.status !== 'approved') {
       ch.status = 'approved'
+      ch.forcedApproval = { at: new Date().toISOString(), reason: 'auditor-timeout' }
       await saveState()
     }
     return
@@ -4758,8 +4763,9 @@ async function forceApprove(ch: Chapter) {
     await extractAndUpdateState(ch.index, ch.content)
   }
   ch.status = 'approved'
+  ch.forcedApproval = { at: new Date().toISOString(), reason: 'manual' }
   ch.summary = ch.summary || '[人工确认通过]'
-  logAdversarial('✅', '系统', `第${ch.index + 1}章`, null, '人工标记通过')
+  logAdversarial('✅', '系统', `第${ch.index + 1}章`, null, '人工标记通过（强制）')
   callContinuityGuard(ch.index) // ★ 序监检查（不await，不阻塞手动操作）
   saveState()
 }
@@ -5111,7 +5117,8 @@ function handleIntervention(chapterIndex: number, action: 'force' | 'rewrite' | 
   pendingIntervention.value = null
   if (action === 'force') {
     ch.status = 'approved'
-    logAdversarial('✅', '人工介入', `第${chapterIndex + 1}章`, null, '人工强制通过')
+    ch.forcedApproval = { at: new Date().toISOString(), reason: 'intervention' }
+    logAdversarial('✅', '人工介入', `第${chapterIndex + 1}章`, null, '人工强制通过（bypass 审核）')
     saveState()
   } else if (action === 'rewrite') {
     ch.status = 'pending'
@@ -5142,7 +5149,8 @@ function acceptAudit(entry: AdversarialEntry) {
   if (!ch) return
   // 强制通过
   ch.status = 'approved'
-  logAdversarial('✅', '人工介入', entry.chapterLabel, null, '人工接受审核结果，强制通过')
+  ch.forcedApproval = { at: new Date().toISOString(), reason: 'accept-audit' }
+  logAdversarial('✅', '人工介入', entry.chapterLabel, null, '人工接受审核结果，强制通过（bypass 审核）')
   saveState()
 }
 
@@ -5658,8 +5666,10 @@ onMounted(async () => {
 }
 .chapter-item:hover { background: var(--bg-hover); }
 .chapter-item.active { background: var(--bg); border-left-color: var(--accent); }
-.chapter-item.approved { border-left-color: #10b981; }
-.chapter-item.under_review { border-left-color: #f59e0b; }
+.chapter-item.approved { border-left-color: var(--success); }
+.chapter-item.under_review { border-left-color: var(--warning); }
+.chapter-item.forced { border-left-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
+.ch-forced-tag { font-size: 10px; padding: 0 6px; border: 1px solid var(--warning); color: var(--warning); border-radius: var(--radius); font-family: var(--font-serif); margin-left: 4px; }
 .ch-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
 .ch-num { font-size: 12px; font-weight: 600; color: var(--text); }
 .ch-status { font-size: 12px; }
