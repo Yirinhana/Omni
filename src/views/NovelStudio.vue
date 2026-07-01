@@ -69,6 +69,8 @@
       </div>
     </section>
 
+    <StudioBibleEditor />
+
     <section class="studio-band">
       <div class="stage-grid">
         <article v-for="(stage, index) in stages" :key="stage.key" class="stage-panel">
@@ -185,6 +187,7 @@ import {
 import { PROVIDER_PRESETS, useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
 import { useAgentStream } from '@/composables/useAgentStream'
 import { createDefaultStudioProjectProfile, STUDIO_ARTIFACTS, STUDIO_STAGES, type StudioArtifact, type StudioProjectProfile } from '@/utils/novelStudioArchitecture'
+import StudioBibleEditor from '@/components/StudioBibleEditor.vue'
 
 interface ArtifactState extends StudioArtifact {
   loaded: boolean

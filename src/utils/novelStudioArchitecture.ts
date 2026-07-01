@@ -17,6 +17,101 @@ export interface StudioArtifact {
   description: string
 }
 
+// ===== 设定圣经（Studio Bible） =====
+//
+// 六类结构化设定：世界规则 / 人物 / 派系 / 关键物品 / 连续性约束 / 时间线关键事件。
+// 持久化到 shared_workspace/studio_bible.json，供所有工厂在需要时读取注入 prompt。
+//
+// 与已有的 `settingFiles`（剧本工厂内 free-form 文本片段）的关系：
+// - settingFiles 继续保留，供 seed/剧本迭代快速塞入零散资料
+// - studio_bible 是长期稳定的核心设定，跨工厂共享，用户会在 /studio 页反复修改
+
+export type StudioBibleSection = 'worldRules' | 'characters' | 'factions' | 'objects' | 'continuity' | 'timeline'
+
+export interface StudioBibleEntry {
+  id: string
+  name: string           // 条目名（人物名 / 规则一句话摘要）
+  tags?: string[]        // 自由标签，便于筛选
+  content: string        // 详细描述（markdown/纯文本）
+  updatedAt?: string
+}
+
+export interface StudioBible {
+  version: 1
+  worldRules: StudioBibleEntry[]
+  characters: StudioBibleEntry[]
+  factions: StudioBibleEntry[]
+  objects: StudioBibleEntry[]
+  continuity: StudioBibleEntry[]
+  timeline: StudioBibleEntry[]
+  updatedAt?: string
+}
+
+export const STUDIO_BIBLE_SECTIONS: Array<{ key: StudioBibleSection; label: string; hint: string }> = [
+  { key: 'worldRules', label: '世界规则', hint: '力量体系、宇宙观、社会秩序等不可违背的规则。' },
+  { key: 'characters', label: '人物卡', hint: '主角、配角、反派、龙套的姓名、性格、动机、说话方式。' },
+  { key: 'factions', label: '派系势力', hint: '门派、组织、家族的立场、目标、彼此关系。' },
+  { key: 'objects', label: '关键物品', hint: '宝物、道具、遗物的来历、能力和拥有者。' },
+  { key: 'continuity', label: '连续性约束', hint: '禁止在后续章节推翻的既定事实，例：某人已死、某地已毁。' },
+  { key: 'timeline', label: '时间线事件', hint: '关键节点的时间、地点、主要人物、影响。' }
+]
+
+export function createDefaultStudioBible(): StudioBible {
+  return {
+    version: 1,
+    worldRules: [],
+    characters: [],
+    factions: [],
+    objects: [],
+    continuity: [],
+    timeline: []
+  }
+}
+
+export function normalizeStudioBible(raw?: Partial<StudioBible> | null): StudioBible {
+  const base = createDefaultStudioBible()
+  if (!raw) return base
+  return {
+    version: 1,
+    worldRules: Array.isArray(raw.worldRules) ? raw.worldRules : base.worldRules,
+    characters: Array.isArray(raw.characters) ? raw.characters : base.characters,
+    factions: Array.isArray(raw.factions) ? raw.factions : base.factions,
+    objects: Array.isArray(raw.objects) ? raw.objects : base.objects,
+    continuity: Array.isArray(raw.continuity) ? raw.continuity : base.continuity,
+    timeline: Array.isArray(raw.timeline) ? raw.timeline : base.timeline,
+    updatedAt: raw.updatedAt
+  }
+}
+
+/**
+ * 汇总 bible 为一段可注入 prompt 的文本。空条目会被跳过。
+ * 供剧本/演绎/精修工厂在需要时调用。
+ */
+export function formatStudioBibleForPrompt(bible?: Partial<StudioBible> | null): string {
+  const normalized = normalizeStudioBible(bible)
+  const chunks: string[] = []
+  for (const section of STUDIO_BIBLE_SECTIONS) {
+    const entries = normalized[section.key] ?? []
+    // 只保留有实际内容的条目；如果全空则跳过整段标题
+    const nonEmpty = entries.filter(e => e.content?.trim())
+    if (nonEmpty.length === 0) continue
+    chunks.push(`【${section.label}】`)
+    for (const entry of nonEmpty) {
+      chunks.push(`· ${entry.name || '未命名'}：${entry.content.trim()}`)
+    }
+    chunks.push('')
+  }
+  return chunks.length > 0 ? chunks.join('\n').trim() : ''
+}
+
+/**
+ * bible 条目数量的快捷汇总，供 UI 显示 badge。
+ */
+export function countStudioBibleEntries(bible?: Partial<StudioBible> | null): number {
+  const normalized = normalizeStudioBible(bible)
+  return STUDIO_BIBLE_SECTIONS.reduce((sum, s) => sum + normalized[s.key].length, 0)
+}
+
 export interface StudioProjectProfile {
   title: string
   platform: string
