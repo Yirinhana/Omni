@@ -498,22 +498,14 @@
       </div>
     </div>
 
-    <!-- ★ 修改后通过编辑器 -->
-    <div v-if="showEditModal" class="modal-overlay" @click.self="showEditModal = false">
-      <div class="edit-modal">
-        <div class="modal-header">
-          <h3>✏️ 修改章节内容</h3>
-          <button class="btn-close-modal" @click="showEditModal = false">✕</button>
-        </div>
-        <div class="modal-body">
-          <textarea v-model="editModalContent" class="edit-textarea" rows="20" placeholder="请输入修改后的章节内容..."></textarea>
-        </div>
-        <div class="modal-footer">
-          <button class="btn-modal-cancel" @click="showEditModal = false">取消</button>
-          <button class="btn-modal-confirm" @click="confirmEditModal">确认通过</button>
-        </div>
-      </div>
-    </div>
+    <!-- ★ 修改后通过编辑器（组件在 components/EditChapterModal.vue）-->
+    <EditChapterModal
+      :open="showEditModal"
+      :chapter-index="editModalChapterIndex"
+      v-model="editModalContent"
+      @close="showEditModal = false"
+      @confirm="confirmEditModal"
+    />
 
     <!-- ★ 版本对比 -->
     <ChapterDiffModal
@@ -555,6 +547,7 @@ import {
 } from '@/utils/novelStudioArchitecture'
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
 import WritingSettingsModal, { type WritingSettings } from '@/components/WritingSettingsModal.vue'
+import EditChapterModal from '@/components/EditChapterModal.vue'
 
 defineOptions({ name: 'ChapterRenderer' })
 
