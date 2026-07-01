@@ -2,15 +2,19 @@
   <div class="app-root">
     <header class="app-header">
       <div class="header-left">
-        <div class="logo">
-          <span class="logo-icon">🏭</span>
-          <span class="logo-text">Omni-Factory</span>
-        </div>
+        <router-link to="/" class="logo">
+          <span class="logo-seal" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="24" height="24">
+              <rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2.5" />
+              <text x="16" y="22" text-anchor="middle" font-family="'Noto Serif SC', serif" font-size="18" font-weight="700" fill="currentColor">演</text>
+            </svg>
+          </span>
+          <span class="logo-text">演绎工厂 · 创作台</span>
+        </router-link>
         <nav class="main-nav">
           <router-link v-for="route in mainRoutes" :key="route.path" :to="route.path" class="nav-link" :class="{ active: $route.path === route.path, locked: route.locked }">
-            <span class="nav-icon">{{ route.meta?.icon }}</span>
             <span class="nav-text">{{ route.meta?.title }}</span>
-            <span v-if="route.locked" class="lock-icon">🔒</span>
+            <span v-if="route.locked" class="lock-icon">封</span>
           </router-link>
         </nav>
       </div>
@@ -22,16 +26,16 @@
         <button class="theme-toggle" @click="toggleTheme" :title="theme === 'dark' ? '切换日间' : '切换夜读'">
           <span class="theme-glyph">{{ theme === 'dark' ? '日' : '月' }}</span>
         </button>
-        <router-link to="/settings" class="settings-btn">⚙️</router-link>
+        <router-link to="/settings" class="settings-btn" title="设置">※</router-link>
       </div>
     </header>
 
-    <!-- ★ 全局 API 成本统计条 -->
+    <!-- 全局 API 成本统计条 -->
     <div class="cost-bar" :class="{ alert: projectStore.budgetUsageRatio >= 1, warn: projectStore.budgetUsageRatio >= projectStore.budgetAlertRatio && projectStore.budgetUsageRatio < 1 }">
       <div class="cost-info">
-        <span class="cost-item">💰 累计成本 <strong>¥{{ projectStore.apiUsage.estimatedCost.toFixed(4) }}</strong></span>
-        <span class="cost-item">🪙 Token {{ projectStore.apiUsage.totalTokens.toLocaleString() }} / {{ projectStore.apiUsage.budget.toLocaleString() }}</span>
-        <span class="cost-item">📊 已用 {{ (projectStore.budgetUsageRatio * 100).toFixed(1) }}%</span>
+        <span class="cost-item"><span class="cost-label">银</span> <strong>¥{{ projectStore.apiUsage.estimatedCost.toFixed(4) }}</strong></span>
+        <span class="cost-item"><span class="cost-label">字</span> {{ projectStore.apiUsage.totalTokens.toLocaleString() }} / {{ projectStore.apiUsage.budget.toLocaleString() }}</span>
+        <span class="cost-item"><span class="cost-label">用</span> {{ (projectStore.budgetUsageRatio * 100).toFixed(1) }}%</span>
       </div>
       <div class="cost-track">
         <div class="cost-fill" :style="{ width: Math.min(100, projectStore.budgetUsageRatio * 100) + '%' }"></div>
@@ -85,15 +89,15 @@ let pollInterval: ReturnType<typeof setInterval> | null = null
 
 const mainRoutes = computed(() => {
   const routes = [
-    { path: '/', meta: { title: '仪表盘', icon: '🏠' }, locked: false },
-    { path: '/studio', meta: { title: '创作中台', icon: '🧩' }, locked: false },
-    { path: '/script', meta: { title: '剧本工厂', icon: '📜' }, locked: !projectStore.phaseUnlocked.script },
-    { path: '/production', meta: { title: '演绎工厂', icon: '🎬' }, locked: !projectStore.phaseUnlocked.production },
-    { path: '/publishing', meta: { title: '出版工厂', icon: '📖' }, locked: !projectStore.phaseUnlocked.publishing },
-    { path: '/refinery', meta: { title: '精修工厂', icon: '🔧' }, locked: false },
-    { path: '/reader', meta: { title: '阅读器', icon: '📚' }, locked: false },
-    { path: '/health', meta: { title: '健康度', icon: '🧭' }, locked: false },
-    { path: '/config', meta: { title: '工厂配置', icon: '🎛️' }, locked: false }
+    { path: '/', meta: { title: '案头' }, locked: false },
+    { path: '/studio', meta: { title: '一 · 立意' }, locked: false },
+    { path: '/script', meta: { title: '二 · 剧本' }, locked: !projectStore.phaseUnlocked.script },
+    { path: '/production', meta: { title: '三 · 演绎' }, locked: !projectStore.phaseUnlocked.production },
+    { path: '/publishing', meta: { title: '四 · 成书' }, locked: !projectStore.phaseUnlocked.publishing },
+    { path: '/refinery', meta: { title: '五 · 精修' }, locked: false },
+    { path: '/reader', meta: { title: '藏本' }, locked: false },
+    { path: '/health', meta: { title: '校勘' }, locked: false },
+    { path: '/config', meta: { title: '设色' }, locked: false }
   ]
   return routes
 })
@@ -104,10 +108,10 @@ const isHorizontalLayout = computed(() => {
 })
 
 const workflowSteps = computed(() => [
-  { phase: 'script', name: '剧本工厂', locked: !projectStore.phaseUnlocked.script },
-  { phase: 'production', name: '演绎工厂(可选)', locked: false },
-  { phase: 'publishing', name: '出版工厂', locked: !projectStore.phaseUnlocked.publishing },
-  { phase: 'refinery', name: '精修工厂', locked: false }
+  { phase: 'script', name: '剧本', locked: !projectStore.phaseUnlocked.script },
+  { phase: 'production', name: '演绎', locked: false },
+  { phase: 'publishing', name: '成书', locked: !projectStore.phaseUnlocked.publishing },
+  { phase: 'refinery', name: '精修', locked: false }
 ])
 
 function navigateToPhase(phase: string) {
@@ -205,14 +209,27 @@ code, pre, .mono { font-family: var(--font-mono); }
   z-index: 100;
 }
 .header-left { display: flex; align-items: center; gap: 28px; }
-.logo { display: flex; align-items: center; gap: 10px; }
-.logo-icon { font-size: 22px; color: var(--accent); font-family: var(--font-serif); }
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+}
+.logo-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  transition: transform 0.2s;
+}
+.logo:hover .logo-seal { transform: translateY(-1px); }
 .logo-text {
   font-family: var(--font-serif);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
   color: var(--text);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
 }
 .main-nav { display: flex; gap: 2px; }
 .nav-link {
@@ -296,8 +313,21 @@ code, pre, .mono { font-family: var(--font-mono); }
 }
 .cost-bar.warn { background: color-mix(in srgb, var(--warning) 12%, var(--bg-secondary)); }
 .cost-bar.alert { background: color-mix(in srgb, var(--danger) 15%, var(--bg-secondary)); }
-.cost-info { display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; font-family: var(--font-mono); }
+.cost-info { display: flex; align-items: center; gap: 18px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; font-family: var(--font-mono); }
 .cost-info strong { color: var(--text); font-weight: 500; }
+.cost-label {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  color: var(--paper, #f6f1e6);
+  background: var(--accent);
+  margin-right: 4px;
+  vertical-align: -2px;
+}
 .cost-track { flex: 1; height: 2px; background: var(--bg-tertiary); overflow: hidden; max-width: 240px; }
 .cost-fill { height: 100%; background: var(--success); transition: width 0.3s; }
 .cost-bar.warn .cost-fill { background: var(--warning); }

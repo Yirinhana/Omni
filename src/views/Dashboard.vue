@@ -1,41 +1,40 @@
 <template>
   <div class="dashboard">
     <div class="dashboard-header">
-      <h1>🏭 Omni-Factory</h1>
-      <p class="subtitle">从灵感、设定、长纲、章节正文到 AI 漫剧提示词的桌面生产台</p>
+      <h1>案头</h1>
+      <p class="subtitle">从灵感、设定、长纲、章节正文到漫剧提示词的桌面生产台</p>
     </div>
 
     <div class="dashboard-grid">
       <!-- 开始创作卡片 -->
       <div class="card start-card">
-        <h3>🚀 当前工作台</h3>
+        <h3>当前工作台</h3>
         <p>先定作品画像，再进入灵感、大纲、试写批次、精修和漫剧提示词。</p>
         <div class="primary-actions">
-          <button class="btn-primary" @click="$router.push('/studio')">🧩 进入创作中台</button>
-          <button class="btn-secondary" @click="$router.push('/config')">🎛️ 模型配置</button>
+          <button class="btn-primary" @click="$router.push('/studio')">进入创作中台</button>
+          <button class="btn-secondary" @click="$router.push('/config')">模型配置</button>
         </div>
       </div>
 
       <!-- 8个Agent实时状态 -->
       <div class="card agent-card">
-        <h3>🤖 角色路由监控 <span class="poll-indicator active"></span></h3>
+        <h3>角色路由监控 <span class="poll-indicator active"></span></h3>
         <div class="agent-grid">
           <div
             v-for="agent in agentStore.agents"
             :key="agent.id"
             class="agent-chip"
-            :style="{ borderColor: agent.online ? agent.color : 'var(--border)', background: agent.online ? agent.color + '18' : 'var(--bg-tertiary)' }"
+            :class="{ 'is-online': agent.online, 'is-offline': !agent.online }"
           >
-            <span class="chip-icon">{{ agent.icon }}</span>
             <span class="chip-name">{{ agent.displayName }}</span>
-            <span class="chip-status" :style="{ color: agent.online ? 'var(--success)' : 'var(--danger)' }">{{ agent.online ? '在线' : '离线' }}</span>
+            <span class="chip-status">{{ agent.online ? '在线' : '离线' }}</span>
           </div>
         </div>
       </div>
 
       <!-- 工作流进度 -->
       <div class="card workflow-card">
-        <h3>📊 网文生产路径</h3>
+        <h3>网文生产路径</h3>
         <div class="workflow-steps">
           <button
             v-for="step in productionSteps"
@@ -55,7 +54,7 @@
 
       <!-- API 成本统计 -->
       <div class="card">
-        <h3>💰 API 成本</h3>
+        <h3>API 成本</h3>
         <div class="conn-list">
           <div class="conn-row">
             <span>累计成本</span>
@@ -70,17 +69,17 @@
             <span :class="projectStore.budgetUsageRatio >= 1 ? 'err' : projectStore.budgetUsageRatio >= projectStore.budgetAlertRatio ? 'warn' : 'ok'">{{ (projectStore.budgetUsageRatio * 100).toFixed(1) }}%</span>
           </div>
         </div>
-        <button class="btn-secondary" @click="$router.push('/settings')">⚙️ 调整预算</button>
+        <button class="btn-secondary" @click="$router.push('/settings')">调整预算</button>
       </div>
 
       <!-- 产物入口 -->
       <div class="card artifact-card">
-        <h3>📁 产物与阅读</h3>
+        <h3>产物与阅读</h3>
         <div class="artifact-actions">
-          <button class="btn-secondary" @click="$router.push('/studio')">🧩 查看生成文件</button>
-          <button class="btn-secondary" @click="openWorkspace">📂 打开工作区</button>
-          <button class="btn-secondary" @click="$router.push('/reader')">📚 阅读正文</button>
-          <button class="btn-secondary" @click="$router.push('/health')">🧭 健康度</button>
+          <button class="btn-secondary" @click="$router.push('/studio')">查看生成文件</button>
+          <button class="btn-secondary" @click="openWorkspace">打开工作区</button>
+          <button class="btn-secondary" @click="$router.push('/reader')">阅读正文</button>
+          <button class="btn-secondary" @click="$router.push('/health')">校勘</button>
         </div>
         <p v-if="workspaceStatus" class="workspace-status">{{ workspaceStatus }}</p>
       </div>
@@ -143,10 +142,12 @@ async function openWorkspace() {
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
 
 .agent-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.agent-chip { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: var(--radius); border: 1px solid; }
-.chip-icon { font-size: 18px; }
-.chip-name { font-size: 12px; font-weight: 500; text-align: center; }
-.chip-status { font-size: 10px; }
+.agent-chip { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-tertiary); }
+.agent-chip.is-online { border-color: var(--accent); color: var(--text); }
+.agent-chip.is-offline { opacity: 0.55; }
+.chip-name { font-size: 12px; font-weight: 500; text-align: center; font-family: var(--font-serif); letter-spacing: 0.05em; }
+.chip-status { font-size: 10px; color: var(--text-muted); }
+.agent-chip.is-online .chip-status { color: var(--accent); }
 
 .workflow-card { grid-column: span 2; }
 .workflow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
