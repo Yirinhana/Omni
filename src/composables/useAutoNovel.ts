@@ -312,6 +312,7 @@ async function buildBibleFromSeed(seed: AutoNovelSeed): Promise<string> {
       return await buildBibleOnce(seed)
     } catch (e: any) {
       lastErr = e?.message || String(e)
+      if (cancelRequested) throw e
       // 余额/认证类错误重试没意义，直接抛给主管线分流
       if (classifyErrorKind(lastErr) !== 'other') throw e
       pushLog(`世界构建师第 ${attempt}/2 次失败：${lastErr}`)
@@ -843,11 +844,21 @@ async function runPipeline() {
                 break
               } catch (e: any) {
                 expandErr = e?.message || String(e)
+                if (cancelRequested) break
                 if (classifyErrorKind(expandErr) !== 'other') throw e
                 pushLog(`第 ${loc.volumeIndex + 1} 卷展开第 ${attempt}/2 次失败：${expandErr}`)
               }
             }
-            if (!expanded) throw new Error(`卷 ${loc.volumeIndex + 1} 两次展开均失败：${expandErr}`)
+            if (!expanded) {
+              if (cancelRequested) {
+                pushLog('已取消')
+                state.value.phase = 'idle'
+                await persistState()
+                running = false
+                return
+              }
+              throw new Error(`卷 ${loc.volumeIndex + 1} 两次展开均失败：${expandErr}`)
+            }
             if (expanded.length !== currentVolume.chapters_target) {
               // 80%-100% 的少交可以接受，但必须把 chapters_target 对齐到实际值，
               // 后续卷定位和总章数才不会漂移
@@ -934,6 +945,8 @@ async function runPipeline() {
         } catch (e: any) {
           lastErr = e?.message || String(e)
           lastErrKind = classifyErrorKind(lastErr)
+          // 用户取消：这次失败是我们主动掐断的，别再重试烧钱
+          if (cancelRequested) break
           pushLog(`第${i + 1}章第 ${attempt}/${maxRetries} 次尝试失败：${lastErr}`)
           // 余额不足 / auth 错重试没用，立刻跳出
           if (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth') break
@@ -1000,6 +1013,7 @@ async function runPipeline() {
               archErr = '档案师输出为空或无法解析为 JSON'
             } catch (e: any) {
               archErr = e?.message || String(e)
+              if (cancelRequested) break
               // 余额/认证类直接抛给主管线分流（进 insufficient-balance 暂停）
               if (classifyErrorKind(archErr) !== 'other') throw e
             }
@@ -1142,13 +1156,21 @@ export function useAutoNovel() {
   function cancel() {
     cancelRequested = true
     pauseRequested = false
+    // 立刻掐断在途的流式调用，别等它把这一章跑完才响应取消
+    streamClient.reset()
   }
 
   async function reset() {
     cancelRequested = true
     pauseRequested = false
-    // 等当前循环走出
-    await new Promise(r => setTimeout(r, 600))
+    // 立刻掐断在途的流式调用（否则 running 要等这一章流完才放下，
+    // "开始生成"按钮会一直灰着）
+    streamClient.reset()
+    // 等主循环真正退出再动状态，最多 5s
+    const deadline = Date.now() + 5000
+    while (running && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 100))
+    }
     // 有已写章节先备份一份：误点回滚不至于让烧掉的钱直接蒸发
     if (state.value.chapters.length > 0) {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
