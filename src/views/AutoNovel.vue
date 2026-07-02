@@ -112,6 +112,7 @@
           <button v-if="isRunning" class="btn-ghost" @click="onPause">暂停</button>
           <button v-if="isPaused" class="btn-primary" @click="onResume">继续</button>
           <button class="btn-danger" @click="onStop">停止</button>
+          <button class="btn-ghost" @click="onReset">回滚重开</button>
         </div>
       </div>
 
@@ -339,7 +340,7 @@ async function onStop() {
 }
 
 async function onReset() {
-  if (!confirm('清空自动模式的所有状态，包括已生成的章节。确认？')) return
+  if (!confirm('回滚到起手表单？已生成的章节会先备份到 shared_workspace 再清空，种子和参数保留。确认？')) return
   await auto.reset()
 }
 </script>
