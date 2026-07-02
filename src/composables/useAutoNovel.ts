@@ -139,6 +139,59 @@ async function persistState() {
   }
 }
 
+/**
+ * 把自动模式产出的章节镜像进 publishing_state.json，
+ * 让阅读器 / 精修工厂 / 出版工厂 都能直接拿到这些章节。
+ * 已有 publishing_state 时会覆盖，因为自动模式代表"新一部作品"。
+ */
+async function mirrorToPublishingState() {
+  if (!state.value.outline) return
+  const chapters = state.value.chapters.map(c => ({
+    index: c.index,
+    title: c.title,
+    content: c.content,
+    summary: c.summary || '',
+    status: c.wordCount > 0 ? 'approved' : 'error',
+    foreshadowing: [],
+    plan: null,
+    reviewHistory: []
+  }))
+  const publishingState = {
+    chapters,
+    foreshadowings: [],
+    characterStates: {},
+    plotArcs: [],
+    chapterSummaries: chapters.map(c => c.summary).filter(Boolean),
+    adversarialLog: [],
+    outlineCoverage: 1,
+    lastSavedAt: new Date().toISOString(),
+    outlineDataSnapshot: {
+      title: state.value.outline.title,
+      premise: state.value.outline.premise,
+      acts: state.value.outline.acts,
+      rawContent: ''
+    }
+  }
+  try {
+    await writeSharedFile('publishing_state.json', JSON.stringify(publishingState, null, 2))
+    // 同时刷 outline_for_production.json 让出版工厂能读取大纲
+    await writeSharedFile('outline_for_production.json', JSON.stringify({
+      title: state.value.outline.title,
+      genre: state.value.outline.genre || '',
+      tone: state.value.outline.tone || '',
+      themes: state.value.outline.themes || [],
+      premise: state.value.outline.premise,
+      power_system: state.value.outline.power_system || '',
+      target_chapters: state.value.totalChapters,
+      acts: state.value.outline.acts,
+      architectRawContent: '',
+      appliedAt: new Date().toISOString()
+    }, null, 2))
+  } catch (e) {
+    console.error('[useAutoNovel] mirror to publishing failed', e)
+  }
+}
+
 function pushLog(line: string) {
   const stamped = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${line}`
   state.value.lastLogLines = [...state.value.lastLogLines.slice(-30), stamped]
@@ -395,6 +448,8 @@ async function runPipeline() {
     state.value.progress = 1
     pushLog(`全书完成，共 ${state.value.chapters.length} 章`)
     await persistState()
+    await mirrorToPublishingState()
+    pushLog('已写入出版工厂状态，可去阅读器 / 精修工厂 继续处理')
   } catch (e: any) {
     const msg = e?.message || String(e)
     state.value.phase = 'error'
