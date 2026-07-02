@@ -12,6 +12,15 @@ import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
 import { buildWorldbuilderSystemPrompt, buildWorldbuilderUserPrompt } from '@/prompts/agents/worldbuilder'
+import {
+  buildVolumeArchitectSystemPrompt,
+  buildVolumeArchitectUserPrompt,
+  buildVolumeChapterExpansionSystemPrompt,
+  buildVolumeChapterExpansionUserPrompt,
+  buildArchivistSystemPrompt,
+  buildArchivistUserPrompt,
+  formatWorldStateForPrompt
+} from '@/prompts/agents/longform'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import {
@@ -39,12 +48,30 @@ export interface AutoNovelSeed {
 
 export type AutoPhase =
   | 'idle'
-  | 'building-world'      // ★ 新：无 bible 时先跑世界构建师
-  | 'planning-outline'
+  | 'building-world'      // ★ 无 bible 时先跑世界构建师
+  | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
+  | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
   | 'writing-chapters'
   | 'completed'
   | 'error'
   | 'paused'
+
+// 长篇路径：卷 → 章
+export interface LongVolume {
+  number: number
+  title: string
+  chapters_target: number
+  opening: string
+  midpoint: string
+  climax: string
+  hook_to_next: string
+  key_characters: string[]
+  key_conflicts: string[]
+  chapters?: AutoOutlineChapter[]   // 未展开时为 undefined
+}
+
+/** 超过此章数走长篇路径（两级大纲 + 世界状态 + 渐进式上下文） */
+export const LONG_FORM_THRESHOLD = 30
 
 export interface AutoNovelChapter {
   index: number
@@ -88,18 +115,20 @@ export interface AutoNovelState {
   startedAt: string
   completedAt?: string
   seed: AutoNovelSeed | null
-  outline: AutoOutline | null
+  outline: AutoOutline | null   // 短篇 / flat 视图；长篇也会 flatten 到这里给 UI
   chapters: AutoNovelChapter[]
   errors: string[]
   lastLogLines: string[]
   costEstimate: number
   lastError?: string
-  // ★ ETA：记录最近 N 章的耗时用来算平均，避免早期抖动
   chapterDurationsMs: number[]
-  // ★ Bible 自动生成开关（默认 true —— 一键模式的核心承诺）
   autoBuildBible: boolean
-  // ★ 单章重试计数（chronicler 失败自动重试次数上限）
   retriesPerChapter: number
+  // ★ 长篇专用字段
+  mode: 'short' | 'long'
+  volumes: LongVolume[]
+  currentVolumeIndex: number
+  worldState: unknown | null   // 档案师维护，JSON 对象
 }
 
 function createInitialState(): AutoNovelState {
@@ -117,7 +146,11 @@ function createInitialState(): AutoNovelState {
     costEstimate: 0,
     chapterDurationsMs: [],
     autoBuildBible: true,
-    retriesPerChapter: 3
+    retriesPerChapter: 3,
+    mode: 'short',
+    volumes: [],
+    currentVolumeIndex: 0,
+    worldState: null
   }
 }
 
@@ -376,30 +409,170 @@ function buildChronicerUserPrompt(
   act: AutoOutlineAct,
   actIndex: number,
   outline: AutoOutline,
-  previousChapters: AutoNovelChapter[]
+  previousChapters: AutoNovelChapter[],
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string }
 ): string {
-  const previous = previousChapters.slice(-2).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
+  const previous = previousChapters.slice(-3).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
   const themes = outline.themes?.join('、') || ''
+
+  const volumeBlock = extras?.volumeContext
+    ? `【当前卷（严格贴合）】\n${extras.volumeContext}\n`
+    : `【所在卷】\n${act.title}（第${actIndex + 1}卷）：${act.summary}\n`
+
+  const worldBlock = extras?.worldStateText
+    ? `【世界状态摘要（严格遵守，不得推翻）】\n${extras.worldStateText}\n`
+    : ''
+
+  const positionBlock = extras?.chapterInVolume
+    ? `【本章在卷中的位置】${extras.chapterInVolume}\n`
+    : ''
+
   return `【本章细纲】
 第${chapter.number}章 ${chapter.title}
 本章核心：${chapter.summary}
 钩子（章末必须落到此处）：${chapter.hook}
 爽点：${chapter.cool_point}
-
-【所在卷】
-${act.title}（第${actIndex + 1}卷）：${act.summary}
-
+${positionBlock}
+${volumeBlock}
 【作品设定】
 标题：${outline.title}
 题材：${outline.genre || ''} · 基调：${outline.tone || ''} · 主题：${themes}
 核心创意：${outline.premise}
 ${outline.power_system ? `力量体系：${outline.power_system}` : ''}
-
-【近两章摘要（用于衔接）】
+${worldBlock}
+【近三章摘要（用于衔接）】
 ${previous || '(本章是开篇，无前置章节)'}
 
 请开始写第${chapter.number}章 《${chapter.title}》，按上面细纲严格执行。`
 }
+
+// ─── 长篇：卷纲 ────────────────────────────────────────────
+
+async function callVolumeArchitect(
+  seed: AutoNovelSeed,
+  profileText: string,
+  bibleText: string
+): Promise<{ title: string; premise: string; power_system?: string; volumes: LongVolume[] }> {
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Architect', {
+    system: buildVolumeArchitectSystemPrompt(),
+    messages: [{
+      role: 'user',
+      content: buildVolumeArchitectUserPrompt({
+        seedSentence: seed.seedSentence,
+        genre: seed.genre,
+        tone: seed.tone,
+        themes: seed.themes.join('、') || '无',
+        targetChapters: seed.targetChapters,
+        projectProfile: profileText,
+        bible: bibleText
+      })
+    }],
+    temperature: 0.75,
+    maxTokens: 16384
+  }, 600_000, 'auto-volume-architect')
+  if (!result.success) throw new Error(`卷纲编剧失败：${result.error || '未知错误'}`)
+  const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
+  if (!parsed || !Array.isArray(parsed.volumes) || parsed.volumes.length === 0) {
+    throw new Error('卷纲输出缺少 volumes 结构')
+  }
+  const volumes: LongVolume[] = parsed.volumes.map((v: any, i: number) => ({
+    number: Number(v.number) || i + 1,
+    title: String(v.title || `第${i + 1}卷`),
+    chapters_target: Math.max(1, Number(v.chapters_target) || 0),
+    opening: String(v.opening || ''),
+    midpoint: String(v.midpoint || ''),
+    climax: String(v.climax || ''),
+    hook_to_next: String(v.hook_to_next || ''),
+    key_characters: Array.isArray(v.key_characters) ? v.key_characters.map(String) : [],
+    key_conflicts: Array.isArray(v.key_conflicts) ? v.key_conflicts.map(String) : []
+  }))
+  return {
+    title: String(parsed.title || seed.title || '未命名'),
+    premise: String(parsed.premise || seed.seedSentence),
+    power_system: parsed.power_system ? String(parsed.power_system) : undefined,
+    volumes
+  }
+}
+
+// ─── 长篇：展开一卷的章纲 ──────────────────────────────────
+
+async function callVolumeExpansion(
+  volumes: LongVolume[],
+  volumeIndex: number,
+  bookTitle: string,
+  bibleText: string,
+  previousVolumeEnding: string
+): Promise<AutoOutlineChapter[]> {
+  const target = volumes[volumeIndex]
+  const allSummary = volumes.map((v, i) => `${i === volumeIndex ? '→ ' : '  '}第${i + 1}卷《${v.title}》(${v.chapters_target}章)：${v.opening} → ${v.climax} → ${v.hook_to_next}`).join('\n')
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Chronicler', {
+    system: buildVolumeChapterExpansionSystemPrompt(),
+    messages: [{
+      role: 'user',
+      content: buildVolumeChapterExpansionUserPrompt({
+        bookTitle,
+        volumeAllOutlines: allSummary,
+        volumeIndex,
+        volumeChaptersTarget: target.chapters_target,
+        volumeOpening: target.opening,
+        volumeMidpoint: target.midpoint,
+        volumeClimax: target.climax,
+        volumeHookToNext: target.hook_to_next,
+        keyCharacters: target.key_characters.join('、') || '(自由发挥)',
+        keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
+        previousVolumeEnding,
+        bible: bibleText
+      })
+    }],
+    temperature: 0.7,
+    maxTokens: 32768
+  }, 600_000, 'auto-volume-expansion')
+  if (!result.success) throw new Error(`卷 ${volumeIndex + 1} 展开失败：${result.error || '未知错误'}`)
+  const raw = filterThinkingContent(result.content)
+  // 章纲是 JSON 数组，用相同的宽容抽取
+  const arrMatch = raw.match(/\[[\s\S]*\]/)
+  if (!arrMatch) throw new Error('卷章纲输出未找到 JSON 数组')
+  let parsed: any
+  try { parsed = JSON.parse(arrMatch[0]) } catch (e: any) {
+    throw new Error(`卷章纲 JSON 解析失败：${e?.message || e}`)
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('卷章纲数组为空')
+  return parsed.slice(0, target.chapters_target).map((c: any, j: number) => ({
+    number: Number(c.number) || j + 1,
+    title: String(c.title || `第${j + 1}章`),
+    summary: String(c.summary || ''),
+    hook: String(c.hook || ''),
+    cool_point: String(c.cool_point || '')
+  }))
+}
+
+// ─── 长篇：档案师更新世界状态 ──────────────────────────────
+
+async function callArchivist(
+  chapterNumber: number,
+  chapterTitle: string,
+  chapterContent: string,
+  previousWorldState: string
+): Promise<unknown> {
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Auditor_Prime', {
+    system: buildArchivistSystemPrompt(),
+    messages: [{
+      role: 'user',
+      content: buildArchivistUserPrompt({
+        chapterNumber, chapterTitle, chapterContent, previousWorldState
+      })
+    }],
+    temperature: 0.3,
+    maxTokens: 4096
+  }, 120_000, 'auto-archivist')
+  if (!result.success) return null
+  return extractJsonFromText(filterThinkingContent(result.content))
+}
+
+// ─── 短篇：原有 chronicler ─────────────────────────────────
 
 async function callChronicler(
   chapter: AutoOutlineChapter,
@@ -407,12 +580,13 @@ async function callChronicler(
   actIndex: number,
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
-  targetWords: number
+  targetWords: number,
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string }
 ): Promise<{ body: string; summary: string }> {
   const min = Math.max(800, Math.round(targetWords * 0.8))
   const max = Math.max(min + 200, Math.round(targetWords * 1.2))
   const systemMsg = buildChroniclerSystemMsg(targetWords, min, max)
-  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters)
+  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras)
   streamClient.reset()
   const result = await streamClient.invokeStream('Chronicler', {
     system: systemMsg,
@@ -429,6 +603,32 @@ async function callChronicler(
     throw new Error(`史官输出过短（${body.length}字），疑似失败`)
   }
   return { body, summary }
+}
+
+/**
+ * 把长篇的 volumes 结构 flatten 成一个 AutoOutline（把每个 volume 当作一个 act）。
+ * UI（阅读器 / 出版工厂）能沿用短篇的数据结构。
+ */
+function flattenLongOutline(
+  bookMeta: { title: string; premise: string; power_system?: string; genre?: string; tone?: string; themes?: string[] },
+  volumes: LongVolume[]
+): AutoOutline {
+  const acts: AutoOutlineAct[] = volumes.map(v => ({
+    title: v.title,
+    summary: `${v.opening} → ${v.climax} → ${v.hook_to_next}`,
+    chapters: v.chapters ?? []
+  }))
+  const totalChapters = volumes.reduce((s, v) => s + (v.chapters?.length || 0), 0)
+  return {
+    title: bookMeta.title,
+    genre: bookMeta.genre,
+    tone: bookMeta.tone,
+    themes: bookMeta.themes,
+    premise: bookMeta.premise,
+    power_system: bookMeta.power_system,
+    target_chapters: totalChapters,
+    acts
+  }
 }
 
 async function runPipeline() {
@@ -457,8 +657,31 @@ async function runPipeline() {
       await persistState()
     }
 
-    // Phase 1: 大纲
-    if (!state.value.outline) {
+    // Phase 1: 大纲（模式分叉）
+    if (state.value.mode === 'long') {
+      // 长篇：先出卷纲
+      if (state.value.volumes.length === 0) {
+        state.value.phase = 'planning-outline'
+        state.value.progress = 0
+        await persistState()
+        pushLog('长篇模式：卷纲编剧起手…')
+        const volResult = await callVolumeArchitect(seed, profileText, bibleText)
+        state.value.volumes = volResult.volumes
+        state.value.outline = flattenLongOutline({
+          title: volResult.title,
+          premise: volResult.premise,
+          power_system: volResult.power_system,
+          genre: seed.genre,
+          tone: seed.tone,
+          themes: seed.themes
+        }, state.value.volumes)
+        const totalPlanned = state.value.volumes.reduce((s, v) => s + v.chapters_target, 0)
+        state.value.totalChapters = totalPlanned
+        pushLog(`卷纲完成：${state.value.volumes.length} 卷、目标 ${totalPlanned} 章`)
+        await persistState()
+      }
+    } else if (!state.value.outline) {
+      // 短篇：一次性 flat outline
       state.value.phase = 'planning-outline'
       state.value.progress = 0
       await persistState()
@@ -468,14 +691,47 @@ async function runPipeline() {
       await persistState()
     }
 
-    // Phase 2: 逐章
+    // Phase 2: 逐章（长篇按卷 lazy 展开）
     state.value.phase = 'writing-chapters'
-    const outline = state.value.outline!
-    const flat = flattenChapters(outline)
-    state.value.totalChapters = flat.length
+    const isLong = state.value.mode === 'long'
+
+    if (isLong) {
+      // 长篇：outline 是 flatten 视图，实际数据来自 volumes；确保当前卷已展开
+      state.value.outline = flattenLongOutline({
+        title: state.value.outline!.title,
+        premise: state.value.outline!.premise,
+        power_system: state.value.outline!.power_system,
+        genre: seed.genre,
+        tone: seed.tone,
+        themes: seed.themes
+      }, state.value.volumes)
+    }
+
+    let outline = state.value.outline!
+    let flat = flattenChapters(outline)
+
+    // 长篇：先统计已展开的章数；未展开时 totalChapters 用目标数
+    if (isLong) {
+      const plannedTotal = state.value.volumes.reduce((s, v) => s + v.chapters_target, 0)
+      state.value.totalChapters = plannedTotal
+    } else {
+      state.value.totalChapters = flat.length
+    }
+
+    /** 长篇模式下：找到 i 章所在的卷（0-based）+ 卷内相对位置 */
+    function locateVolume(chapterIndex: number): { volumeIndex: number; positionInVolume: number } {
+      let acc = 0
+      for (let v = 0; v < state.value.volumes.length; v++) {
+        const target = state.value.volumes[v].chapters_target
+        if (chapterIndex < acc + target) return { volumeIndex: v, positionInVolume: chapterIndex - acc }
+        acc += target
+      }
+      return { volumeIndex: state.value.volumes.length - 1, positionInVolume: 0 }
+    }
+
     // resume：跳过已写过的章
     const startIndex = state.value.chapters.length
-    for (let i = startIndex; i < flat.length; i++) {
+    for (let i = startIndex; i < state.value.totalChapters; i++) {
       if (cancelRequested) {
         pushLog('已取消')
         state.value.phase = 'idle'
@@ -490,6 +746,64 @@ async function runPipeline() {
       }
       state.value.phase = 'writing-chapters'
       state.value.currentChapter = i + 1
+
+      // 长篇：lazy 展开当前卷（如果还没展开）
+      let chronicerExtras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined
+      if (isLong) {
+        const loc = locateVolume(i)
+        state.value.currentVolumeIndex = loc.volumeIndex
+        const currentVolume = state.value.volumes[loc.volumeIndex]
+        if (!currentVolume.chapters || currentVolume.chapters.length === 0) {
+          state.value.phase = 'expanding-volume'
+          await persistState()
+          pushLog(`长篇：展开第 ${loc.volumeIndex + 1} 卷《${currentVolume.title}》的章纲（${currentVolume.chapters_target} 章）…`)
+          try {
+            const prevEnding = state.value.chapters.length > 0
+              ? state.value.chapters[state.value.chapters.length - 1].summary
+              : ''
+            const expanded = await callVolumeExpansion(
+              state.value.volumes, loc.volumeIndex,
+              state.value.outline!.title, bibleText, prevEnding
+            )
+            currentVolume.chapters = expanded
+            state.value.volumes = [...state.value.volumes]
+            state.value.outline = flattenLongOutline({
+              title: state.value.outline!.title,
+              premise: state.value.outline!.premise,
+              power_system: state.value.outline!.power_system,
+              genre: seed.genre,
+              tone: seed.tone,
+              themes: seed.themes
+            }, state.value.volumes)
+            outline = state.value.outline
+            flat = flattenChapters(outline)
+            await persistState()
+            pushLog(`第 ${loc.volumeIndex + 1} 卷章纲展开完成：${expanded.length} 章`)
+          } catch (e: any) {
+            const msg = e?.message || String(e)
+            pushLog(`第 ${loc.volumeIndex + 1} 卷展开失败：${msg}（终止管线）`)
+            state.value.phase = 'error'
+            state.value.lastError = msg
+            await persistState()
+            running = false
+            return
+          }
+          state.value.phase = 'writing-chapters'
+        }
+
+        // 组装长篇专用 extras
+        const worldStateText = state.value.worldState ? formatWorldStateForPrompt(state.value.worldState) : ''
+        const volumeContext = `第 ${loc.volumeIndex + 1} 卷《${currentVolume.title}》
+开篇：${currentVolume.opening}
+中转：${currentVolume.midpoint}
+高潮：${currentVolume.climax}
+卷末钩子：${currentVolume.hook_to_next}
+关键角色：${currentVolume.key_characters.join('、')}
+核心冲突：${currentVolume.key_conflicts.join('、')}`
+        const chapterInVolume = `第 ${loc.positionInVolume + 1} / ${currentVolume.chapters_target} 章（本卷中间位置：${Math.round((loc.positionInVolume + 1) / currentVolume.chapters_target * 100)}%）`
+        chronicerExtras = { worldStateText, volumeContext, chapterInVolume }
+      }
+
       const chapter = flat[i]
       // 找到 chapter 所在的 act
       let actIndex = 0
@@ -500,7 +814,7 @@ async function runPipeline() {
       }
       const act = outline.acts[actIndex]
 
-      pushLog(`第${i + 1}/${flat.length}章《${chapter.title}》开写…`)
+      pushLog(`第${i + 1}/${state.value.totalChapters}章《${chapter.title}》开写…`)
       const startMs = Date.now()
       const maxRetries = Math.max(1, state.value.retriesPerChapter)
       let written: { body: string; summary: string } | null = null
@@ -508,7 +822,7 @@ async function runPipeline() {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           written = await callChronicler(
-            chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter
+            chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras
           )
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break
@@ -537,9 +851,27 @@ async function runPipeline() {
           writtenAt: new Date().toISOString()
         }
         state.value.chapters = [...state.value.chapters, finished]
-        state.value.progress = (i + 1) / flat.length
+        state.value.progress = (i + 1) / state.value.totalChapters
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
+
+        // 长篇：每章后跑档案师更新世界状态
+        if (isLong) {
+          try {
+            const prevWorldText = state.value.worldState
+              ? JSON.stringify(state.value.worldState, null, 2)
+              : ''
+            const nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText)
+            if (nextWorldState) {
+              state.value.worldState = nextWorldState
+              await writeSharedFile('world_state.json', JSON.stringify(nextWorldState, null, 2))
+              await persistState()
+              pushLog('世界状态已更新')
+            }
+          } catch (e: any) {
+            pushLog(`档案师失败（不影响主管线）：${e?.message || e}`)
+          }
+        }
       } else {
         pushLog(`第${i + 1}章 ${maxRetries} 次尝试全部失败，标记 error 后跳过`)
         state.value.errors = [...state.value.errors, `第${i + 1}章：${lastErr}`]

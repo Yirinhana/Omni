@@ -60,6 +60,20 @@
         </label>
       </div>
 
+      <div v-if="isLongForm" class="long-form-banner">
+        <strong>长篇模式将自动启用</strong>
+        <div class="long-form-notes">
+          目标 {{ targetChapters }} 章 · 约 {{ totalTargetWan }} 万字。管线会：
+          <ol>
+            <li>只出【卷纲】（5-15 卷）而不是一次性 400 章</li>
+            <li>写到哪一卷就展开哪一卷的章纲（按需 lazy）</li>
+            <li>每章 prompt 只带当前卷 + 最近 3 章摘要 + 世界状态摘要</li>
+            <li>每章后跑一次档案师更新 world_state.json（人物位置、伏笔、势力状态）</li>
+          </ol>
+          <div class="long-form-warn">预计时间 {{ estimatedHours }} 小时 · 建议留足单章硬预算，不然中间可能被 abort</div>
+        </div>
+      </div>
+
       <div class="setup-footer">
         <div class="setup-cost-hint">
           预估成本：<strong>¥{{ estimatedCost.toFixed(2) }}</strong>
@@ -90,6 +104,7 @@
           <p class="progress-sub">
             <span v-if="state.outline">《{{ state.outline.title }}》</span>
             <span v-if="state.totalChapters > 0"> · 第 {{ state.currentChapter }} / {{ state.totalChapters }} 章</span>
+            <span v-if="currentVolumeLabel" class="volume-hint">{{ currentVolumeLabel }}</span>
             <span v-if="etaLabel" class="eta-hint"> {{ etaLabel }}</span>
           </p>
         </div>
@@ -156,7 +171,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useAutoNovel, type AutoNovelSeed } from '@/composables/useAutoNovel'
+import { useAutoNovel, type AutoNovelSeed, LONG_FORM_THRESHOLD } from '@/composables/useAutoNovel'
 import { useProjectStore } from '@/stores/project'
 
 const GENRES = ['玄幻', '仙侠', '科幻', '都市', '历史', '悬疑', '言情', '无限流', '末日', '其他']
@@ -207,6 +222,18 @@ const etaLabel = computed(() => {
   return `· 剩余约 ${h} 小时${m > 0 ? ` ${m} 分钟` : ''}`
 })
 
+const isLongForm = computed(() => targetChapters.value > LONG_FORM_THRESHOLD)
+const totalTargetWords = computed(() => targetChapters.value * targetWordsPerChapter.value)
+const totalTargetWan = computed(() => (totalTargetWords.value / 10000).toFixed(1))
+
+const currentVolumeLabel = computed(() => {
+  if (state.value.mode !== 'long' || state.value.volumes.length === 0) return ''
+  const idx = state.value.currentVolumeIndex
+  const cur = state.value.volumes[idx]
+  if (!cur) return ''
+  return `· 第 ${idx + 1}/${state.value.volumes.length} 卷《${cur.title}》`
+})
+
 const formValid = computed(() =>
   seedSentence.value.trim().length >= 10 &&
   targetChapters.value >= 3 &&
@@ -237,6 +264,14 @@ const latestChapters = computed(() =>
 const totalWordCount = computed(() =>
   state.value.chapters.reduce((sum, c) => sum + c.wordCount, 0)
 )
+
+const estimatedHours = computed(() => {
+  // 长篇：每章 ~90s（chronicler+archivist）+ 展开卷偶尔 ~30s
+  // 短篇：每章 ~60s
+  const perChapterSec = isLongForm.value ? 90 : 60
+  const totalSec = targetChapters.value * perChapterSec + (isLongForm.value ? 60 * 6 : 30)
+  return (totalSec / 3600).toFixed(1)
+})
 
 onMounted(async () => {
   await auto.loadPersistedState()
@@ -349,6 +384,20 @@ async function onReset() {
 .opt-check em { color: var(--text-muted); font-size: 12px; font-style: normal; line-height: 1.6; }
 
 .eta-hint { color: var(--accent); font-family: var(--font-mono); }
+.volume-hint { color: var(--warning); font-family: var(--font-serif); }
+
+.long-form-banner {
+  margin-bottom: 20px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+}
+.long-form-banner strong { display: block; color: var(--warning); font-family: var(--font-serif); font-size: 13px; margin-bottom: 6px; letter-spacing: 0.05em; }
+.long-form-notes { font-size: 12px; color: var(--text-secondary); line-height: 1.7; }
+.long-form-notes ol { margin: 4px 0; padding-left: 20px; }
+.long-form-notes li { margin-bottom: 2px; }
+.long-form-warn { margin-top: 8px; color: var(--warning); font-family: var(--font-mono); font-size: 11px; }
 
 .setup-footer {
   display: flex;
