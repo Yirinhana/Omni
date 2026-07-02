@@ -186,7 +186,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useAutoNovel, type AutoNovelSeed, LONG_FORM_THRESHOLD } from '@/composables/useAutoNovel'
 import { useProjectStore } from '@/stores/project'
 
@@ -291,8 +291,25 @@ const estimatedHours = computed(() => {
   return (totalSec / 3600).toFixed(1)
 })
 
+// 回到起手表单时（重开 / 重启应用）用上次的种子回填，不逼用户重打
+function fillFormFromSeed(seed: typeof state.value.seed) {
+  if (!seed) return
+  seedSentence.value = seed.seedSentence
+  title.value = seed.title || ''
+  genre.value = seed.genre
+  tone.value = seed.tone
+  themesRaw.value = seed.themes.join('、')
+  targetChapters.value = seed.targetChapters
+  targetWordsPerChapter.value = seed.targetWordsPerChapter
+}
+
+watch(phase, p => {
+  if (p === 'idle') fillFormFromSeed(state.value.seed)
+})
+
 onMounted(async () => {
   await auto.loadPersistedState()
+  if (phase.value === 'idle') fillFormFromSeed(state.value.seed)
 })
 
 async function onStart() {

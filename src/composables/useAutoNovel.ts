@@ -1084,7 +1084,8 @@ export function useAutoNovel() {
     pauseRequested = false
     // 等当前循环走出
     await new Promise(r => setTimeout(r, 600))
-    state.value = createInitialState()
+    // 保留 seed：重开通常是想调参数重跑，不该逼用户重打一遍种子
+    state.value = { ...createInitialState(), seed: state.value.seed }
     await persistState()
   }
 
