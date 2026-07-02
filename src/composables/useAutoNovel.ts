@@ -604,7 +604,10 @@ async function callArchivist(
     temperature: 0.3,
     maxTokens: 4096
   }, 120_000, 'auto-archivist')
-  if (!result.success) return null
+  // throw 而不是 return null：余额/auth 类错误必须能被上层 classifyErrorKind 分流
+  if (!result.success) {
+    throw new Error(`档案师调用失败：${result.error || '未知错误'}`)
+  }
   return extractJsonFromText(filterThinkingContent(result.content))
 }
 
@@ -752,6 +755,7 @@ async function runPipeline() {
 
     let outline = state.value.outline!
     let flat = flattenChapters(outline)
+    let consecutiveArchivistFailures = 0
 
     // 长篇：先统计已展开的章数；未展开时 totalChapters 用目标数
     if (isLong) {
@@ -924,19 +928,41 @@ async function runPipeline() {
 
         // 长篇：每章后跑档案师更新世界状态
         if (isLong) {
-          try {
-            const prevWorldText = state.value.worldState
-              ? JSON.stringify(state.value.worldState, null, 2)
-              : ''
-            const nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText)
-            if (nextWorldState) {
-              state.value.worldState = nextWorldState
-              await writeSharedFile('world_state.json', JSON.stringify(nextWorldState, null, 2))
-              await persistState()
-              pushLog('世界状态已更新')
+          const prevWorldText = state.value.worldState
+            ? JSON.stringify(state.value.worldState, null, 2)
+            : ''
+          let nextWorldState: Awaited<ReturnType<typeof callArchivist>> = null
+          let archErr = ''
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText)
+              if (nextWorldState) break
+              archErr = '档案师输出为空或无法解析为 JSON'
+            } catch (e: any) {
+              archErr = e?.message || String(e)
+              // 余额/认证类直接抛给主管线分流（进 insufficient-balance 暂停）
+              if (classifyErrorKind(archErr) !== 'other') throw e
             }
-          } catch (e: any) {
-            pushLog(`档案师失败（不影响主管线）：${e?.message || e}`)
+            pushLog(`档案师第 ${attempt}/2 次失败：${archErr}`)
+          }
+          if (nextWorldState) {
+            state.value.worldState = nextWorldState
+            // 写盘失败必须传染到主管线：世界状态丢了，后面每一章都在陈旧状态上漂
+            await writeSharedFile('world_state.json', JSON.stringify(nextWorldState, null, 2))
+            await persistState()
+            consecutiveArchivistFailures = 0
+            pushLog('世界状态已更新')
+          } else {
+            consecutiveArchivistFailures++
+            state.value.errors = [...state.value.errors, `第${i + 1}章档案师失败：${archErr}`]
+            if (consecutiveArchivistFailures >= 3) {
+              throw new Error(
+                `档案师连续 ${consecutiveArchivistFailures} 章失败，世界状态已陈旧，` +
+                `继续写会漂——暂停管线。最后错误：${archErr}`
+              )
+            }
+            pushLog(`档案师失败（连续 ${consecutiveArchivistFailures} 次，满 3 次熔断）：${archErr}`)
+            await persistState()
           }
         }
       } else {
