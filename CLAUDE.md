@@ -442,33 +442,20 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 - 档案师自身的 retry（现在失败会静默降级）
 - 卷纲编剧输出不完整时的 fallback / JSON 修复
 
-### 7.4 已发现待修 bug（v0.5.1 开发中）
+### 7.4 已发现待修 bug（v0.5.1 开发中）—— **P0 三条已全部修复（2026-07-03）**
 
-**优先级 P0 — 让长篇能真跑起来**：
+1. ~~**`start()` 从不设 `mode: 'long'`**~~ **已修**：`start()` 用
+   `resolveNovelMode(seed.targetChapters, LONG_FORM_THRESHOLD)`（`utils/autoNovelGuards.ts`，带 vitest）。
 
-1. **`start()` 从不设 `mode: 'long'`**（`useAutoNovel.ts:989-1003`）
-   - 当前 `state.value = { ...createInitialState(), seed, ... }`，`createInitialState()` 里
-     `mode: 'short'`，start() 从不基于 `seed.targetChapters > LONG_FORM_THRESHOLD` 覆盖
-   - 结果：用户选 800 章，UI 说"长篇模式将自动启用"，但代码走短篇路径（一次性 flat outline、
-     没档案师、没世界状态摘要、没卷纲两级）
-   - **修法**：`start()` 里加 `mode: seed.targetChapters > LONG_FORM_THRESHOLD ? 'long' : 'short'`
+2. ~~**短篇编剧静默截断章数**~~ **已修**：短篇大纲和长篇卷纲完成后都过
+   `assertOutlineCoverage(flatCount, target)` —— 展平章数 < 目标 80% 直接 throw 进 error 分支。
 
-2. **短篇编剧静默截断章数**
-   - 场景：用户选 800 章走短篇路径，架构师被告知 target 800 但只吐 9 卷 × ~4 章 = 36 章
-   - 结果：`totalChapters = flattenChapters(outline).length = 36`，前端啥都不知道，跑 36 章就
-     报完成
-   - **修法**：`callArchitect` 后加校验 —— `outline chapters < seed.targetChapters * 0.8`
-     直接 throw，让 phase 转 error 给用户重试而不是静默按 36 章跑完
+3. ~~**世界构建师 JSON 解析失败率高**~~ **已修（且原诊断过时）**：解析**早就是**
+   `extractJsonFromText` 宽容抽取 + prompt 已禁 markdown 包裹，真实问题是失败后静默降级
+   为无 bible 继续跑。现在 `buildBibleFromSeed` 内部重试一次（余额/auth 类错误直接上抛），
+   仍失败时：长篇 throw 停管线（bible 是连贯性关键依赖，不允许带病开写），短篇保留降级。
 
-3. **世界构建师 JSON 解析失败率高**
-   - `useAutoNovel.ts::buildBibleFromSeed` 有时报 "输出无法解析为 JSON（降级：不注入 bible 继续跑）"
-   - 触发点应该是 MiniMax 又漏思考内容或者用 markdown 代码块包裹了 JSON
-   - **修法**：先看 `prompts/agents/worldbuilder.ts` 的 system prompt 有没有明确说 "no markdown block"，
-     然后 parser 用 `extractJsonFromText` 之类的宽容抽取（`sceneAuditParser.ts` 里有现成的）而不是
-     直接 `JSON.parse`
-
-**这三个连在一起会翻车**：mode 错 → 短篇 architect 硬处理 800 → 截 36 → bible 又失败 → chronicler
-啥连贯性保障都没有 → 用户烧了钱得到一本会漂的 36 章小说。**下一次会话第一件事就是修 P0 这三个。**
+修复记录：见 `docs/superpowers/plans/2026-07-02-longform-p0-fixes.md` 与对应 commit。
 
 ---
 

@@ -296,6 +296,21 @@ async function loadStudioContext(): Promise<{ profileText: string; bibleText: st
  * 失败会抛异常让上层进入 error 分支（bible 是后续 chronicler 的关键依赖）。
  */
 async function buildBibleFromSeed(seed: AutoNovelSeed): Promise<string> {
+  let lastErr = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await buildBibleOnce(seed)
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      // 余额/认证类错误重试没意义，直接抛给主管线分流
+      if (classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`世界构建师第 ${attempt}/2 次失败：${lastErr}`)
+    }
+  }
+  throw new Error(`世界构建师两次尝试均失败：${lastErr}`)
+}
+
+async function buildBibleOnce(seed: AutoNovelSeed): Promise<string> {
   const systemPrompt = buildWorldbuilderSystemPrompt()
   const userPrompt = buildWorldbuilderUserPrompt({
     seedSentence: seed.seedSentence,
@@ -672,7 +687,11 @@ async function runPipeline() {
         bibleText = await buildBibleFromSeed(seed)
         pushLog(`设定圣经已生成（${bibleText.length} 字）并写入 studio_bible.json`)
       } catch (e: any) {
-        pushLog(`世界构建师失败：${e?.message || e}（降级：不注入 bible 继续跑）`)
+        if (state.value.mode === 'long') {
+          // 长篇 bible 是 chronicler 连贯性的关键依赖，静默降级会漂书
+          throw new Error(`世界构建师失败（长篇不允许无 bible 继续）：${e?.message || e}`)
+        }
+        pushLog(`世界构建师失败：${e?.message || e}（短篇降级：不注入 bible 继续跑）`)
         bibleText = ''
       }
       await persistState()
