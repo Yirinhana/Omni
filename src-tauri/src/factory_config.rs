@@ -4,7 +4,9 @@
 use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
-pub const MINIMAX_BASE_URL: &str = "https://api.minimax.chat/v1";
+// MiniMax International (Token Plan) endpoint. The domestic minimax.chat
+// endpoint uses a different account/key namespace — pick one at build time.
+pub const MINIMAX_BASE_URL: &str = "https://api.minimaxi.com/v1";
 pub const MINIMAX_MODEL: &str = "MiniMax-M2.7";
 pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 pub const DEEPSEEK_PRO_MODEL: &str = "deepseek-v4-pro";

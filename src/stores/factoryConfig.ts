@@ -2,7 +2,15 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { loadFactoryConfig, saveFactoryConfig } from '@/api/ipc'
 
-export type ProviderType = 'minimax' | 'deepseek' | 'siliconflow' | 'openai' | 'qwen' | 'glm' | 'custom'
+export type ProviderType =
+  | 'minimax'
+  | 'deepseek'
+  | 'siliconflow'
+  | 'openai'
+  | 'qwen'
+  | 'glm'
+  | 'openrouter'
+  | 'custom'
 
 export interface RoleConfig {
   provider: ProviderType
@@ -149,15 +157,79 @@ const DEFAULT_STYLE_TEMPLATE = `# 主人写作风格分析
 7. **每章要有事件推进**，不要流水账
 8. **大战章可以加长字数**，但日常章保持2000-2500字`
 
-/** 预设厂商信息 */
+/**
+ * 预设厂商信息
+ *
+ * URL 来源：
+ * - MiniMax 国内: platform.minimax.chat（面向国内账户）
+ * - MiniMax 国际: platform.minimaxi.com（Token Plan 订阅制）
+ * - DeepSeek: api-docs.deepseek.com（v4 系列于 2026-07-24 后为主推名，v4-flash/pro 为当前名）
+ * - 硅基流动: docs.siliconflow.cn（OpenAI 兼容，Token 包/按量混合）
+ * - 通义千问: help.aliyun.com/zh/dashscope（compatible-mode 依然可用）
+ * - 智谱 GLM: docs.bigmodel.cn（paas v4 openai 兼容）
+ * - OpenRouter: openrouter.ai/docs（credit/token 计价聚合器）
+ */
 export const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; models: string[]; color: string }> = {
-  minimax:     { label: 'MiniMax',   baseUrl: 'https://api.minimax.chat/v1',                       models: ['MiniMax-M2.7'], color: '#3b82f6' },
-  deepseek:    { label: 'DeepSeek',  baseUrl: 'https://api.deepseek.com/v1',                       models: ['deepseek-v4-pro', 'deepseek-v4-flash'], color: '#8b5cf6' },
-  siliconflow: { label: '硅基流动',   baseUrl: 'https://api.siliconflow.cn/v1',                     models: ['Qwen/Qwen2.5-72B-Instruct', 'deepseek-ai/DeepSeek-V3', 'Qwen/Qwen2.5-VL-72B-Instruct'], color: '#10b981' },
-  openai:      { label: 'OpenAI',    baseUrl: 'https://api.openai.com/v1',                         models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'], color: '#f59e0b' },
-  qwen:        { label: '通义千问',   baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen-long'], color: '#ef4444' },
-  glm:         { label: '智谱GLM',   baseUrl: 'https://open.bigmodel.cn/api/paas/v4',             models: ['glm-4-plus', 'glm-4-flash', 'glm-4-long'], color: '#06b6d4' },
-  custom:      { label: '自定义',     baseUrl: '',                                                 models: [], color: '#6b7280' }
+  minimax: {
+    label: 'MiniMax（Token Plan）',
+    baseUrl: 'https://api.minimaxi.com/v1',
+    models: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.5'],
+    color: '#3b82f6'
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-v4-pro', 'deepseek-v4-flash'],
+    color: '#8b5cf6'
+  },
+  siliconflow: {
+    label: '硅基流动',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    models: [
+      'Pro/deepseek-ai/DeepSeek-V3',
+      'Pro/deepseek-ai/DeepSeek-R1',
+      'Qwen/Qwen2.5-72B-Instruct',
+      'Qwen/Qwen2.5-VL-72B-Instruct',
+      'THUDM/glm-4-9b-chat'
+    ],
+    color: '#10b981'
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'],
+    color: '#f59e0b'
+  },
+  qwen: {
+    label: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen3-max', 'qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen-long'],
+    color: '#ef4444'
+  },
+  glm: {
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    models: ['glm-4.5', 'glm-4-plus', 'glm-4-air', 'glm-4-flash', 'glm-4-long'],
+    color: '#06b6d4'
+  },
+  openrouter: {
+    label: 'OpenRouter（Token 聚合）',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: [
+      'deepseek/deepseek-chat',
+      'deepseek/deepseek-r1',
+      'qwen/qwen-2.5-72b-instruct',
+      'anthropic/claude-3.5-sonnet',
+      'openai/gpt-4o'
+    ],
+    color: '#f97316'
+  },
+  custom: {
+    label: '自定义',
+    baseUrl: '',
+    models: [],
+    color: '#6b7280'
+  }
 }
 
 /** 默认配置 */
