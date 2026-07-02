@@ -54,7 +54,27 @@ export type AutoPhase =
   | 'writing-chapters'
   | 'completed'
   | 'error'
+  | 'insufficient-balance' // ★ 余额/额度耗尽：可断点续跑
   | 'paused'
+
+/**
+ * 把 LLM 报错分类。
+ * 'insufficient-balance' 是特殊的可恢复错误：不重试、不 mark chapter error、
+ * 直接暂停整条管线让用户去充钱，回来点"继续"就能续跑。
+ */
+export function classifyErrorKind(msg: string): 'insufficient-balance' | 'auth' | 'other' {
+  const s = (msg || '').toLowerCase()
+  // DeepSeek / OpenAI / MiniMax 常见余额相关关键词
+  if (s.includes('insufficient_balance') || s.includes('insufficient balance')) return 'insufficient-balance'
+  if (s.includes('quota_exceeded') || s.includes('quota exceeded')) return 'insufficient-balance'
+  if (s.includes('exceeded your current quota') || s.includes('billing')) return 'insufficient-balance'
+  if (s.includes('402')) return 'insufficient-balance'
+  if (s.includes('账户余额') || s.includes('余额不足') || s.includes('额度不足')) return 'insufficient-balance'
+  if (s.includes('subscription') && (s.includes('expired') || s.includes('过期'))) return 'insufficient-balance'
+  // 认证问题（key 不对）—— 不是余额，也不该继续重试
+  if (s.includes('401') || s.includes('unauthorized') || s.includes('invalid_api_key') || s.includes('invalid api key')) return 'auth'
+  return 'other'
+}
 
 // 长篇路径：卷 → 章
 export interface LongVolume {
@@ -781,8 +801,14 @@ async function runPipeline() {
             pushLog(`第 ${loc.volumeIndex + 1} 卷章纲展开完成：${expanded.length} 章`)
           } catch (e: any) {
             const msg = e?.message || String(e)
-            pushLog(`第 ${loc.volumeIndex + 1} 卷展开失败：${msg}（终止管线）`)
-            state.value.phase = 'error'
+            const kind = classifyErrorKind(msg)
+            if (kind === 'insufficient-balance') {
+              pushLog(`余额/额度不足，卷 ${loc.volumeIndex + 1} 无法展开。已保存到当前进度，充值完成后点"继续"续跑。`)
+              state.value.phase = 'insufficient-balance'
+            } else {
+              pushLog(`第 ${loc.volumeIndex + 1} 卷展开失败：${msg}（终止管线）`)
+              state.value.phase = 'error'
+            }
             state.value.lastError = msg
             await persistState()
             running = false
@@ -819,6 +845,7 @@ async function runPipeline() {
       const maxRetries = Math.max(1, state.value.retriesPerChapter)
       let written: { body: string; summary: string } | null = null
       let lastErr = ''
+      let lastErrKind: ReturnType<typeof classifyErrorKind> = 'other'
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           written = await callChronicler(
@@ -828,12 +855,29 @@ async function runPipeline() {
           break
         } catch (e: any) {
           lastErr = e?.message || String(e)
+          lastErrKind = classifyErrorKind(lastErr)
           pushLog(`第${i + 1}章第 ${attempt}/${maxRetries} 次尝试失败：${lastErr}`)
+          // 余额不足 / auth 错重试没用，立刻跳出
+          if (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth') break
           if (attempt < maxRetries) {
             // 指数退避 2s / 4s
             await new Promise(r => setTimeout(r, 2000 * attempt))
           }
         }
+      }
+
+      // 余额/auth 类不可恢复错误：不 mark chapter error，直接暂停整条管线让用户处理
+      if (!written && (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth')) {
+        state.value.phase = lastErrKind === 'insufficient-balance' ? 'insufficient-balance' : 'error'
+        state.value.lastError = lastErr
+        if (lastErrKind === 'insufficient-balance') {
+          pushLog(`余额/额度不足，第 ${i + 1} 章未写入。已保存到第 ${state.value.chapters.length} 章，充值完成后点"继续"续跑。`)
+        } else {
+          pushLog(`API 认证失败：${lastErr}（去设色页面检查 key）`)
+        }
+        await persistState()
+        running = false
+        return
       }
 
       if (written) {
@@ -897,10 +941,17 @@ async function runPipeline() {
     pushLog('已写入出版工厂状态，可去阅读器 / 精修工厂 继续处理')
   } catch (e: any) {
     const msg = e?.message || String(e)
-    state.value.phase = 'error'
-    state.value.lastError = msg
-    state.value.errors = [...state.value.errors, msg]
-    pushLog(`管线失败：${msg}`)
+    const kind = classifyErrorKind(msg)
+    if (kind === 'insufficient-balance') {
+      state.value.phase = 'insufficient-balance'
+      state.value.lastError = msg
+      pushLog(`余额/额度不足：${msg}。已保存进度，充值后点"继续"。`)
+    } else {
+      state.value.phase = 'error'
+      state.value.lastError = msg
+      state.value.errors = [...state.value.errors, msg]
+      pushLog(`管线失败：${msg}`)
+    }
     await persistState()
   } finally {
     running = false
@@ -915,7 +966,11 @@ export function useAutoNovel() {
   )
   const isPaused = computed(() => state.value.phase === 'paused')
   const canStart = computed(() => !running && !isRunning.value)
-  const canResume = computed(() => !running && (isPaused.value || (state.value.phase === 'error' && (!!state.value.outline || state.value.chapters.length > 0))))
+  const canResume = computed(() => !running && (
+    isPaused.value ||
+    ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
+      && (!!state.value.outline || state.value.chapters.length > 0))
+  ))
 
   /**
    * ETA 秒数：基于 chapterDurationsMs 平均值 × 剩余章数。

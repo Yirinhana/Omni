@@ -38,7 +38,7 @@
         </div>
         <div class="setup-field">
           <label>章数目标</label>
-          <input v-model.number="targetChapters" type="number" min="3" max="200" step="1" />
+          <input v-model.number="targetChapters" type="number" min="3" max="1000" step="1" />
         </div>
         <div class="setup-field">
           <label>单章字数目标</label>
@@ -154,6 +154,22 @@
       </div>
     </section>
 
+    <!-- 余额/额度不足：可断点续跑 -->
+    <section v-else-if="phase === 'insufficient-balance'" class="balance-card">
+      <h2>余额 / 额度不足 · 已暂停</h2>
+      <p class="balance-msg">{{ state.lastError || 'API 余额耗尽' }}</p>
+      <p class="balance-note">
+        已保存到第 <strong>{{ state.chapters.length }}</strong> 章（共 {{ state.totalChapters }} 章目标）。
+        <br />
+        <strong>下一步</strong>：去对应产商充值 / 续订，回来点"继续"从下一章接着写。
+        进度不会丢，中途关掉应用也可以，重开自动检测到会亮起"继续"按钮。
+      </p>
+      <div class="balance-actions">
+        <button class="btn-primary" @click="onResume">充完了，继续写</button>
+        <button class="btn-ghost" @click="onReset">放弃这次，重开</button>
+      </div>
+    </section>
+
     <!-- 出错 -->
     <section v-else-if="phase === 'error'" class="error-card">
       <h2>管线出错停在中间</h2>
@@ -202,9 +218,11 @@ const phaseLabel = computed(() => {
   const p = phase.value
   if (p === 'building-world') return '世界构建师起稿设定圣经…'
   if (p === 'planning-outline') return '编剧起稿大纲…'
+  if (p === 'expanding-volume') return '编剧展开当前卷章纲…'
   if (p === 'writing-chapters') return '史官逐章撰写中'
   if (p === 'paused') return '已暂停'
   if (p === 'error') return '出错停在中间'
+  if (p === 'insufficient-balance') return '余额不足 · 已暂停等你充值'
   if (p === 'completed') return '已完成'
   return '待启动'
 })
@@ -237,7 +255,7 @@ const currentVolumeLabel = computed(() => {
 const formValid = computed(() =>
   seedSentence.value.trim().length >= 10 &&
   targetChapters.value >= 3 &&
-  targetChapters.value <= 200 &&
+  targetChapters.value <= 1000 &&
   targetWordsPerChapter.value >= 1000
 )
 
@@ -322,7 +340,7 @@ async function onReset() {
 .auto-hero h1 { margin: 0 0 8px; font-family: var(--font-serif); font-size: 32px; letter-spacing: 0.08em; color: var(--text); }
 .hero-sub { color: var(--text-secondary); font-size: 14px; line-height: 1.7; max-width: 640px; }
 
-.setup-card, .progress-card, .done-card, .error-card {
+.setup-card, .progress-card, .done-card, .error-card, .balance-card {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -494,6 +512,12 @@ async function onReset() {
 .error-card h2 { color: var(--danger); font-family: var(--font-serif); margin: 0 0 8px; }
 .err-msg { color: var(--danger); font-family: var(--font-mono); font-size: 13px; padding: 8px 12px; border: 1px solid var(--danger); border-radius: var(--radius); margin: 0 0 12px; }
 .err-note { color: var(--text-secondary); font-size: 12px; margin: 0 0 14px; }
+
+.balance-card h2 { color: var(--warning); font-family: var(--font-serif); margin: 0 0 8px; }
+.balance-msg { color: var(--warning); font-family: var(--font-mono); font-size: 13px; padding: 8px 12px; border: 1px solid var(--warning); border-radius: var(--radius); margin: 0 0 12px; word-break: break-all; }
+.balance-note { color: var(--text-secondary); font-size: 13px; line-height: 1.7; margin: 0 0 16px; }
+.balance-note strong { color: var(--ink); }
+.balance-actions { display: flex; gap: 10px; }
 
 @media (max-width: 720px) {
   .setup-grid { grid-template-columns: 1fr 1fr; }
