@@ -23,6 +23,7 @@ import {
 } from '@/prompts/agents/longform'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
+import { resolveNovelMode, assertOutlineCoverage } from '@/utils/autoNovelGuards'
 import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
@@ -696,6 +697,7 @@ async function runPipeline() {
           themes: seed.themes
         }, state.value.volumes)
         const totalPlanned = state.value.volumes.reduce((s, v) => s + v.chapters_target, 0)
+        assertOutlineCoverage(totalPlanned, seed.targetChapters)
         state.value.totalChapters = totalPlanned
         pushLog(`卷纲完成：${state.value.volumes.length} 卷、目标 ${totalPlanned} 章`)
         await persistState()
@@ -706,8 +708,10 @@ async function runPipeline() {
       state.value.progress = 0
       await persistState()
       state.value.outline = await callArchitect(seed, profileText, bibleText)
-      pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flattenChapters(state.value.outline).length} 章`)
-      state.value.totalChapters = flattenChapters(state.value.outline).length
+      const flatCount = flattenChapters(state.value.outline).length
+      assertOutlineCoverage(flatCount, seed.targetChapters)
+      pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flatCount} 章`)
+      state.value.totalChapters = flatCount
       await persistState()
     }
 
@@ -991,13 +995,14 @@ export function useAutoNovel() {
     state.value = {
       ...createInitialState(),
       seed,
+      mode: resolveNovelMode(seed.targetChapters, LONG_FORM_THRESHOLD),
       autoBuildBible: options?.autoBuildBible ?? true,
       retriesPerChapter: options?.retriesPerChapter ?? 3,
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
       startedAt: new Date().toISOString()
     }
-    pushLog(`启动自动模式：${seed.seedSentence.slice(0, 40)}`)
+    pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
     await persistState()
     void runPipeline()
   }
