@@ -11,13 +11,18 @@ import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
+import { buildWorldbuilderSystemPrompt, buildWorldbuilderUserPrompt } from '@/prompts/agents/worldbuilder'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
   formatStudioProjectProfile,
-  normalizeStudioProjectProfile
+  normalizeStudioProjectProfile,
+  createDefaultStudioBible,
+  countStudioBibleEntries,
+  type StudioBible,
+  type StudioBibleEntry
 } from '@/utils/novelStudioArchitecture'
 
 export const AUTO_STATE_FILE = 'auto_novel_state.json'
@@ -34,6 +39,7 @@ export interface AutoNovelSeed {
 
 export type AutoPhase =
   | 'idle'
+  | 'building-world'      // ★ 新：无 bible 时先跑世界构建师
   | 'planning-outline'
   | 'writing-chapters'
   | 'completed'
@@ -88,6 +94,12 @@ export interface AutoNovelState {
   lastLogLines: string[]
   costEstimate: number
   lastError?: string
+  // ★ ETA：记录最近 N 章的耗时用来算平均，避免早期抖动
+  chapterDurationsMs: number[]
+  // ★ Bible 自动生成开关（默认 true —— 一键模式的核心承诺）
+  autoBuildBible: boolean
+  // ★ 单章重试计数（chronicler 失败自动重试次数上限）
+  retriesPerChapter: number
 }
 
 function createInitialState(): AutoNovelState {
@@ -102,7 +114,10 @@ function createInitialState(): AutoNovelState {
     chapters: [],
     errors: [],
     lastLogLines: [],
-    costEstimate: 0
+    costEstimate: 0,
+    chapterDurationsMs: [],
+    autoBuildBible: true,
+    retriesPerChapter: 3
   }
 }
 
@@ -120,9 +135,9 @@ async function loadPersistedState() {
     const raw = await readSharedFile(AUTO_STATE_FILE)
     if (!raw || !raw.trim() || raw.trim() === '{}') return
     const parsed = JSON.parse(raw)
-    // 上次跑到一半应用被关：phase 会停在 planning-outline / writing-chapters；
+    // 上次跑到一半应用被关：phase 会停在 building-world / planning-outline / writing-chapters；
     // 我们把它降级为 paused，让 UI 可以显示"继续"按钮
-    if (parsed.phase === 'planning-outline' || parsed.phase === 'writing-chapters') {
+    if (parsed.phase === 'building-world' || parsed.phase === 'planning-outline' || parsed.phase === 'writing-chapters') {
       parsed.phase = 'paused'
     }
     state.value = { ...createInitialState(), ...parsed }
@@ -197,9 +212,10 @@ function pushLog(line: string) {
   state.value.lastLogLines = [...state.value.lastLogLines.slice(-30), stamped]
 }
 
-async function loadStudioContext(): Promise<{ profileText: string; bibleText: string }> {
+async function loadStudioContext(): Promise<{ profileText: string; bibleText: string; hasBible: boolean }> {
   let profileText = ''
   let bibleText = ''
+  let hasBible = false
   try {
     const raw = await readSharedFile('studio_project_profile.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
@@ -209,10 +225,70 @@ async function loadStudioContext(): Promise<{ profileText: string; bibleText: st
   try {
     const raw = await readSharedFile('studio_bible.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
-      bibleText = formatStudioBibleForPrompt(normalizeStudioBible(JSON.parse(raw)))
+      const bible = normalizeStudioBible(JSON.parse(raw))
+      const count = countStudioBibleEntries(bible)
+      if (count > 0) {
+        bibleText = formatStudioBibleForPrompt(bible)
+        hasBible = true
+      }
     }
   } catch { /* 无 bible 不影响 */ }
-  return { profileText, bibleText }
+  return { profileText, bibleText, hasBible }
+}
+
+/**
+ * 从种子扩展出结构化设定圣经，写入 studio_bible.json。
+ * 一句话 → 世界规则 / 人物 / 派系 / 物品 / 连续性 / 时间线。
+ * 失败会抛异常让上层进入 error 分支（bible 是后续 chronicler 的关键依赖）。
+ */
+async function buildBibleFromSeed(seed: AutoNovelSeed): Promise<string> {
+  const systemPrompt = buildWorldbuilderSystemPrompt()
+  const userPrompt = buildWorldbuilderUserPrompt({
+    seedSentence: seed.seedSentence,
+    genre: seed.genre,
+    tone: seed.tone,
+    themes: seed.themes.join('、') || '无',
+    targetChapters: seed.targetChapters
+  })
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Architect', {
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userPrompt }],
+    temperature: 0.85,
+    maxTokens: 16384
+  }, 300_000, 'auto-worldbuilder')
+  if (!result.success) {
+    throw new Error(`世界构建师调用失败：${result.error || '未知错误'}`)
+  }
+  const cleaned = filterThinkingContent(result.content)
+  const parsed = extractJsonFromText(cleaned)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('世界构建师输出无法解析为 JSON')
+  }
+  const raw = parsed as any
+  const bible: StudioBible = createDefaultStudioBible()
+  const sections: Array<keyof StudioBible & string> = [
+    'worldRules', 'characters', 'factions', 'objects', 'continuity', 'timeline'
+  ]
+  for (const section of sections) {
+    if (!Array.isArray(raw[section])) continue
+    for (const entry of raw[section]) {
+      if (!entry || typeof entry !== 'object') continue
+      const name = String(entry.name || '').trim()
+      const content = String(entry.content || '').trim()
+      if (!content) continue
+      const bibleEntry: StudioBibleEntry = {
+        id: crypto.randomUUID(),
+        name: name || '未命名',
+        content,
+        updatedAt: new Date().toISOString()
+      }
+      ;(bible[section] as StudioBibleEntry[]).push(bibleEntry)
+    }
+  }
+  bible.updatedAt = new Date().toISOString()
+  await writeSharedFile('studio_bible.json', JSON.stringify(bible, null, 2))
+  return formatStudioBibleForPrompt(bible)
 }
 
 function coerceOutline(raw: unknown, seed: AutoNovelSeed): AutoOutline {
@@ -363,7 +439,23 @@ async function runPipeline() {
   if (!seed) { running = false; return }
 
   try {
-    const { profileText, bibleText } = await loadStudioContext()
+    let { profileText, bibleText, hasBible } = await loadStudioContext()
+
+    // Phase 0: 无 bible 且用户没关闭自动构建 → 世界构建师起手
+    if (!hasBible && state.value.autoBuildBible && !state.value.outline) {
+      state.value.phase = 'building-world'
+      state.value.progress = 0
+      await persistState()
+      pushLog('世界构建师起手：从种子扩展设定圣经…')
+      try {
+        bibleText = await buildBibleFromSeed(seed)
+        pushLog(`设定圣经已生成（${bibleText.length} 字）并写入 studio_bible.json`)
+      } catch (e: any) {
+        pushLog(`世界构建师失败：${e?.message || e}（降级：不注入 bible 继续跑）`)
+        bibleText = ''
+      }
+      await persistState()
+    }
 
     // Phase 1: 大纲
     if (!state.value.outline) {
@@ -409,28 +501,49 @@ async function runPipeline() {
       const act = outline.acts[actIndex]
 
       pushLog(`第${i + 1}/${flat.length}章《${chapter.title}》开写…`)
-      try {
-        const { body, summary } = await callChronicler(
-          chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter
-        )
+      const startMs = Date.now()
+      const maxRetries = Math.max(1, state.value.retriesPerChapter)
+      let written: { body: string; summary: string } | null = null
+      let lastErr = ''
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          written = await callChronicler(
+            chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter
+          )
+          if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
+          break
+        } catch (e: any) {
+          lastErr = e?.message || String(e)
+          pushLog(`第${i + 1}章第 ${attempt}/${maxRetries} 次尝试失败：${lastErr}`)
+          if (attempt < maxRetries) {
+            // 指数退避 2s / 4s
+            await new Promise(r => setTimeout(r, 2000 * attempt))
+          }
+        }
+      }
+
+      if (written) {
+        const durMs = Date.now() - startMs
+        state.value.chapterDurationsMs = [
+          ...state.value.chapterDurationsMs.slice(-9), // 保留最近 10 章
+          durMs
+        ]
         const finished: AutoNovelChapter = {
           index: i,
           title: chapter.title,
-          content: body,
-          summary,
-          wordCount: body.length,
+          content: written.body,
+          summary: written.summary,
+          wordCount: written.body.length,
           writtenAt: new Date().toISOString()
         }
         state.value.chapters = [...state.value.chapters, finished]
         state.value.progress = (i + 1) / flat.length
-        pushLog(`第${i + 1}章完成（${body.length}字）`)
+        pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
-      } catch (e: any) {
-        const msg = e?.message || String(e)
-        pushLog(`第${i + 1}章失败：${msg}`)
-        state.value.errors = [...state.value.errors, `第${i + 1}章：${msg}`]
-        state.value.lastError = msg
-        // 单章失败不中断整体，标记后跳过
+      } else {
+        pushLog(`第${i + 1}章 ${maxRetries} 次尝试全部失败，标记 error 后跳过`)
+        state.value.errors = [...state.value.errors, `第${i + 1}章：${lastErr}`]
+        state.value.lastError = lastErr
         state.value.chapters = [...state.value.chapters, {
           index: i,
           title: chapter.title,
@@ -464,24 +577,54 @@ async function runPipeline() {
 
 export function useAutoNovel() {
   const isRunning = computed(() =>
-    state.value.phase === 'planning-outline' || state.value.phase === 'writing-chapters'
+    state.value.phase === 'building-world'
+    || state.value.phase === 'planning-outline'
+    || state.value.phase === 'writing-chapters'
   )
   const isPaused = computed(() => state.value.phase === 'paused')
   const canStart = computed(() => !running && !isRunning.value)
-  const canResume = computed(() => !running && (isPaused.value || (state.value.phase === 'error' && !!state.value.outline)))
+  const canResume = computed(() => !running && (isPaused.value || (state.value.phase === 'error' && (!!state.value.outline || state.value.chapters.length > 0))))
 
-  async function start(seed: AutoNovelSeed) {
+  /**
+   * ETA 秒数：基于 chapterDurationsMs 平均值 × 剩余章数。
+   * 前 3 章之内不够统计意义，返回 null 让 UI 显示"预估中"。
+   */
+  const etaSeconds = computed(() => {
+    if (state.value.phase !== 'writing-chapters') return null
+    const durations = state.value.chapterDurationsMs
+    if (durations.length < 2) return null
+    const avg = durations.reduce((s, v) => s + v, 0) / durations.length
+    const remaining = Math.max(0, state.value.totalChapters - state.value.currentChapter)
+    if (remaining === 0) return 0
+    return Math.round((avg * remaining) / 1000)
+  })
+
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number }) {
     if (!canStart.value) return
-    state.value = { ...createInitialState(), seed, phase: 'planning-outline', startedAt: new Date().toISOString() }
+    state.value = {
+      ...createInitialState(),
+      seed,
+      autoBuildBible: options?.autoBuildBible ?? true,
+      retriesPerChapter: options?.retriesPerChapter ?? 3,
+      // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
+      phase: 'building-world',
+      startedAt: new Date().toISOString()
+    }
     pushLog(`启动自动模式：${seed.seedSentence.slice(0, 40)}`)
     await persistState()
-    // 后台跑，不 await —— 让 UI 立即响应
     void runPipeline()
   }
 
   async function resume() {
     if (!canResume.value || !state.value.seed) return
-    state.value.phase = state.value.chapters.length === 0 ? 'planning-outline' : 'writing-chapters'
+    // 优先级：有章节 → 继续写章节；有 outline 无章节 → 从章节写起；否则从规划大纲开始
+    if (state.value.chapters.length > 0) {
+      state.value.phase = 'writing-chapters'
+    } else if (state.value.outline) {
+      state.value.phase = 'writing-chapters'
+    } else {
+      state.value.phase = 'planning-outline'
+    }
     await persistState()
     void runPipeline()
   }
@@ -507,6 +650,7 @@ export function useAutoNovel() {
     isPaused,
     canStart,
     canResume,
+    etaSeconds,
     loadPersistedState,
     start,
     resume,

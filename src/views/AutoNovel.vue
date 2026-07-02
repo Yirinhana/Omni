@@ -50,10 +50,21 @@
         </div>
       </div>
 
+      <div class="setup-options">
+        <label class="opt-check">
+          <input type="checkbox" v-model="autoBuildBible" />
+          <span>
+            <strong>自动构建设定圣经</strong>
+            <em>没有 studio_bible.json 时，先跑世界构建师从种子扩出世界规则/人物/派系，再交给编剧。关闭则跳过（编剧凭一句话硬编，长篇容易世界观飘忽）。</em>
+          </span>
+        </label>
+      </div>
+
       <div class="setup-footer">
         <div class="setup-cost-hint">
           预估成本：<strong>¥{{ estimatedCost.toFixed(2) }}</strong>
           <span class="cost-detail">
+            <template v-if="autoBuildBible">· 圣经 ~1 次世界构建（{{ formatTokens(15_000) }} tok）</template>
             · 大纲 ~1 次编剧调用（{{ formatTokens(30_000) }} tok）
             · {{ targetChapters }} 章 × ~{{ formatTokens(targetWordsPerChapter * 2) }} tok
           </span>
@@ -79,6 +90,7 @@
           <p class="progress-sub">
             <span v-if="state.outline">《{{ state.outline.title }}》</span>
             <span v-if="state.totalChapters > 0"> · 第 {{ state.currentChapter }} / {{ state.totalChapters }} 章</span>
+            <span v-if="etaLabel" class="eta-hint"> {{ etaLabel }}</span>
           </p>
         </div>
         <div class="progress-controls">
@@ -161,21 +173,38 @@ const themesRaw = ref('')
 const auto = useAutoNovel()
 const projectStore = useProjectStore()
 
+const autoBuildBible = ref(true)
+
 const state = auto.state
 const isRunning = auto.isRunning
 const isPaused = auto.isPaused
 const canStart = auto.canStart
 const canResume = auto.canResume
+const etaSeconds = auto.etaSeconds
 
 const phase = computed(() => state.value.phase)
 const phaseLabel = computed(() => {
   const p = phase.value
+  if (p === 'building-world') return '世界构建师起稿设定圣经…'
   if (p === 'planning-outline') return '编剧起稿大纲…'
   if (p === 'writing-chapters') return '史官逐章撰写中'
   if (p === 'paused') return '已暂停'
   if (p === 'error') return '出错停在中间'
   if (p === 'completed') return '已完成'
   return '待启动'
+})
+
+const etaLabel = computed(() => {
+  if (state.value.phase !== 'writing-chapters') return ''
+  const s = etaSeconds.value
+  if (s === null) return '· 前 2 章后开始 ETA 估算'
+  if (s <= 0) return '· 即将完成'
+  const min = Math.round(s / 60)
+  if (min < 1) return `· 剩余约 ${s} 秒`
+  if (min < 60) return `· 剩余约 ${min} 分钟`
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  return `· 剩余约 ${h} 小时${m > 0 ? ` ${m} 分钟` : ''}`
 })
 
 const formValid = computed(() =>
@@ -223,7 +252,7 @@ async function onStart() {
     targetChapters: targetChapters.value,
     targetWordsPerChapter: targetWordsPerChapter.value
   }
-  await auto.start(seed)
+  await auto.start(seed, { autoBuildBible: autoBuildBible.value, retriesPerChapter: 3 })
 }
 
 async function onResume() {
@@ -300,6 +329,26 @@ async function onReset() {
   gap: 14px 20px;
   margin-bottom: 24px;
 }
+
+.setup-options {
+  margin-bottom: 20px;
+}
+.opt-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.opt-check input[type="checkbox"] { flex-shrink: 0; margin-top: 3px; }
+.opt-check span { display: flex; flex-direction: column; gap: 4px; }
+.opt-check strong { color: var(--text); font-family: var(--font-serif); font-size: 13px; letter-spacing: 0.05em; font-weight: 500; }
+.opt-check em { color: var(--text-muted); font-size: 12px; font-style: normal; line-height: 1.6; }
+
+.eta-hint { color: var(--accent); font-family: var(--font-mono); }
 
 .setup-footer {
   display: flex;
