@@ -5,6 +5,22 @@
       <p class="subtitle">从灵感、设定、长纲、章节正文到漫剧提示词的桌面生产台</p>
     </div>
 
+    <!-- ★ 一键入口：跳到 /auto，让新用户能立刻扔一句话看结果 -->
+    <div class="quick-start-card" @click="$router.push('/auto')">
+      <div class="quick-left">
+        <div class="quick-eyebrow">最快的开始方式</div>
+        <h2>写一句话 · 让它自己长成小说</h2>
+        <p>后台自动跑 编剧 → 大纲 → 逐章撰写，回来看结果。不需要理解各个工厂。</p>
+      </div>
+      <button class="quick-cta">开始 →</button>
+    </div>
+
+    <p class="mode-switch-hint">
+      需要每一章都亲自控制？走
+      <a @click.prevent="$router.push('/studio')">高级模式</a>
+      从创作中台走完 6 个工厂。
+    </p>
+
     <div class="dashboard-grid">
       <!-- 开始创作卡片 -->
       <div class="card start-card">
@@ -175,7 +191,72 @@ async function openWorkspace() {
 
 <style scoped>
 .dashboard { height: 100%; overflow-y: auto; padding: 24px; }
-.dashboard-header { margin-bottom: 24px; }
+.dashboard-header { margin-bottom: 20px; }
+
+/* 一键入口卡 —— 亮眼但克制，符合书斋气质 */
+.quick-start-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+  padding: 22px 26px;
+  margin-bottom: 12px;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+.quick-start-card:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary));
+  transform: translateY(-1px);
+}
+.quick-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.quick-start-card h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+.quick-start-card p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.quick-cta {
+  flex-shrink: 0;
+  padding: 10px 24px;
+  background: var(--accent);
+  color: var(--paper, #f6f1e6);
+  border: none;
+  border-radius: var(--radius);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+.quick-cta:hover { background: var(--accent-hover); }
+
+.mode-switch-hint {
+  margin: 0 0 24px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.mode-switch-hint a {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.mode-switch-hint a:hover { color: var(--accent-hover); }
 .dashboard-header h1 { font-size: 26px; font-weight: 700; margin-bottom: 4px; }
 .dashboard-header .subtitle { color: var(--text-secondary); font-size: 14px; }
 

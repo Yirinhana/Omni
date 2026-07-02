@@ -1,0 +1,462 @@
+// 自动模式（B 方案核心）：一句话 → 后台跑完整管线 → 完整小说。
+//
+// 与"精控"模式（走 剧本→演绎→出版→精修 四工厂）不同，自动模式跳过演绎
+// 工厂，走两级管线：Architect(大纲) → Chronicler(逐章)。演绎工厂保留给
+// 需要角色互演/剧情推演的高级场景。
+//
+// 状态存 `auto_novel_state.json`，任意时刻关闭应用/切页都能续跑。
+
+import { ref, computed, readonly } from 'vue'
+import { useAgentStream } from './useAgentStream'
+import { readSharedFile, writeSharedFile } from '@/api/ipc'
+import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
+import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
+import { filterThinkingContent } from '@/utils/productionParsers'
+import { extractJsonFromText } from '@/utils/sceneAuditParser'
+import {
+  formatStudioBibleForPrompt,
+  normalizeStudioBible,
+  formatStudioProjectProfile,
+  normalizeStudioProjectProfile
+} from '@/utils/novelStudioArchitecture'
+
+export const AUTO_STATE_FILE = 'auto_novel_state.json'
+
+export interface AutoNovelSeed {
+  seedSentence: string
+  title?: string
+  genre: string
+  tone: string
+  themes: string[]
+  targetChapters: number
+  targetWordsPerChapter: number
+}
+
+export type AutoPhase =
+  | 'idle'
+  | 'planning-outline'
+  | 'writing-chapters'
+  | 'completed'
+  | 'error'
+  | 'paused'
+
+export interface AutoNovelChapter {
+  index: number
+  title: string
+  content: string
+  summary: string
+  wordCount: number
+  writtenAt: string
+}
+
+export interface AutoOutlineChapter {
+  number: number
+  title: string
+  summary: string
+  hook: string
+  cool_point: string
+}
+
+export interface AutoOutlineAct {
+  title: string
+  summary: string
+  chapters: AutoOutlineChapter[]
+}
+
+export interface AutoOutline {
+  title: string
+  genre?: string
+  tone?: string
+  themes?: string[]
+  premise: string
+  power_system?: string
+  target_chapters?: number
+  acts: AutoOutlineAct[]
+}
+
+export interface AutoNovelState {
+  phase: AutoPhase
+  progress: number
+  currentChapter: number
+  totalChapters: number
+  startedAt: string
+  completedAt?: string
+  seed: AutoNovelSeed | null
+  outline: AutoOutline | null
+  chapters: AutoNovelChapter[]
+  errors: string[]
+  lastLogLines: string[]
+  costEstimate: number
+  lastError?: string
+}
+
+function createInitialState(): AutoNovelState {
+  return {
+    phase: 'idle',
+    progress: 0,
+    currentChapter: 0,
+    totalChapters: 0,
+    startedAt: '',
+    seed: null,
+    outline: null,
+    chapters: [],
+    errors: [],
+    lastLogLines: [],
+    costEstimate: 0
+  }
+}
+
+// 单例：整个应用只有一个自动小说管线在跑
+const state = ref<AutoNovelState>(createInitialState())
+let running = false
+let pauseRequested = false
+let cancelRequested = false
+
+// 单例 stream 客户端（收 SSE 事件），架构上等同 ChapterRenderer 里的用法
+const streamClient = useAgentStream()
+
+async function loadPersistedState() {
+  try {
+    const raw = await readSharedFile(AUTO_STATE_FILE)
+    if (!raw || !raw.trim() || raw.trim() === '{}') return
+    const parsed = JSON.parse(raw)
+    // 上次跑到一半应用被关：phase 会停在 planning-outline / writing-chapters；
+    // 我们把它降级为 paused，让 UI 可以显示"继续"按钮
+    if (parsed.phase === 'planning-outline' || parsed.phase === 'writing-chapters') {
+      parsed.phase = 'paused'
+    }
+    state.value = { ...createInitialState(), ...parsed }
+  } catch {
+    /* 首次使用没有文件是正常状态 */
+  }
+}
+
+async function persistState() {
+  try {
+    await writeSharedFile(AUTO_STATE_FILE, JSON.stringify(state.value, null, 2))
+  } catch (e) {
+    console.error('[useAutoNovel] persist failed', e)
+  }
+}
+
+function pushLog(line: string) {
+  const stamped = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${line}`
+  state.value.lastLogLines = [...state.value.lastLogLines.slice(-30), stamped]
+}
+
+async function loadStudioContext(): Promise<{ profileText: string; bibleText: string }> {
+  let profileText = ''
+  let bibleText = ''
+  try {
+    const raw = await readSharedFile('studio_project_profile.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      profileText = formatStudioProjectProfile(normalizeStudioProjectProfile(JSON.parse(raw)))
+    }
+  } catch { /* 无画像不影响 */ }
+  try {
+    const raw = await readSharedFile('studio_bible.json')
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      bibleText = formatStudioBibleForPrompt(normalizeStudioBible(JSON.parse(raw)))
+    }
+  } catch { /* 无 bible 不影响 */ }
+  return { profileText, bibleText }
+}
+
+function coerceOutline(raw: unknown, seed: AutoNovelSeed): AutoOutline {
+  const obj = (raw ?? {}) as any
+  const acts: AutoOutlineAct[] = Array.isArray(obj.acts)
+    ? obj.acts.map((a: any, i: number) => ({
+        title: String(a?.title || `第${i + 1}卷`),
+        summary: String(a?.summary || ''),
+        chapters: Array.isArray(a?.chapters)
+          ? a.chapters.map((c: any, j: number) => ({
+              number: Number(c?.number) || j + 1,
+              title: String(c?.title || `第${j + 1}章`),
+              summary: String(c?.summary || ''),
+              hook: String(c?.hook || ''),
+              cool_point: String(c?.cool_point || '')
+            }))
+          : []
+      }))
+    : []
+  return {
+    title: String(obj.title || seed.title || '未命名'),
+    genre: String(obj.genre || seed.genre),
+    tone: String(obj.tone || seed.tone),
+    themes: Array.isArray(obj.themes) ? obj.themes.map(String) : seed.themes,
+    premise: String(obj.premise || seed.seedSentence),
+    power_system: obj.power_system ? String(obj.power_system) : undefined,
+    target_chapters: Number(obj.target_chapters) || seed.targetChapters,
+    acts
+  }
+}
+
+function flattenChapters(outline: AutoOutline): AutoOutlineChapter[] {
+  const flat: AutoOutlineChapter[] = []
+  for (const act of outline.acts) {
+    for (const ch of act.chapters) flat.push(ch)
+  }
+  return flat
+}
+
+function extractChapterSummary(content: string): { body: string; summary: string } {
+  const summaryMatch = content.match(/【摘要】\s*([^\n]*)$/m)
+  if (!summaryMatch) return { body: content.trim(), summary: '' }
+  const summary = summaryMatch[1].trim()
+  const body = content.replace(/【摘要】[^\n]*$/m, '').trim()
+  return { body, summary }
+}
+
+async function callArchitect(seed: AutoNovelSeed, profileText: string, bibleText: string): Promise<AutoOutline> {
+  pushLog('编剧开始生成大纲…')
+  const systemPrompt = buildArchitectSystemPrompt()
+  const userPrompt = buildArchitectUserPrompt({
+    title: seed.title || '',
+    genre: seed.genre,
+    tone: seed.tone,
+    themes: seed.themes.join('、') || '无',
+    targetChapters: seed.targetChapters,
+    seedPrompt: seed.seedSentence,
+    projectProfile: profileText,
+    bible: bibleText
+  })
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Architect', {
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userPrompt }],
+    temperature: 0.75,
+    maxTokens: 32768
+  }, 600_000, 'auto-architect')
+  if (!result.success) {
+    throw new Error(`编剧调用失败：${result.error || '未知错误'}`)
+  }
+  const cleaned = filterThinkingContent(result.content)
+  const parsed = extractJsonFromText(cleaned)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('编剧输出无法解析为 JSON')
+  }
+  const outline = coerceOutline(parsed, seed)
+  if (outline.acts.length === 0) {
+    throw new Error('编剧输出缺少 acts 结构')
+  }
+  return outline
+}
+
+function buildChronicerUserPrompt(
+  chapter: AutoOutlineChapter,
+  act: AutoOutlineAct,
+  actIndex: number,
+  outline: AutoOutline,
+  previousChapters: AutoNovelChapter[]
+): string {
+  const previous = previousChapters.slice(-2).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
+  const themes = outline.themes?.join('、') || ''
+  return `【本章细纲】
+第${chapter.number}章 ${chapter.title}
+本章核心：${chapter.summary}
+钩子（章末必须落到此处）：${chapter.hook}
+爽点：${chapter.cool_point}
+
+【所在卷】
+${act.title}（第${actIndex + 1}卷）：${act.summary}
+
+【作品设定】
+标题：${outline.title}
+题材：${outline.genre || ''} · 基调：${outline.tone || ''} · 主题：${themes}
+核心创意：${outline.premise}
+${outline.power_system ? `力量体系：${outline.power_system}` : ''}
+
+【近两章摘要（用于衔接）】
+${previous || '(本章是开篇，无前置章节)'}
+
+请开始写第${chapter.number}章 《${chapter.title}》，按上面细纲严格执行。`
+}
+
+async function callChronicler(
+  chapter: AutoOutlineChapter,
+  act: AutoOutlineAct,
+  actIndex: number,
+  outline: AutoOutline,
+  previousChapters: AutoNovelChapter[],
+  targetWords: number
+): Promise<{ body: string; summary: string }> {
+  const min = Math.max(800, Math.round(targetWords * 0.8))
+  const max = Math.max(min + 200, Math.round(targetWords * 1.2))
+  const systemMsg = buildChroniclerSystemMsg(targetWords, min, max)
+  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters)
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Chronicler', {
+    system: systemMsg,
+    messages: [{ role: 'user', content: userMsg }],
+    temperature: 0.85,
+    maxTokens: 16384
+  }, 600_000, 'auto-chronicler')
+  if (!result.success) {
+    throw new Error(`史官调用失败：${result.error || '未知错误'}`)
+  }
+  const cleaned = filterThinkingContent(result.content)
+  const { body, summary } = extractChapterSummary(cleaned)
+  if (!body || body.length < 300) {
+    throw new Error(`史官输出过短（${body.length}字），疑似失败`)
+  }
+  return { body, summary }
+}
+
+async function runPipeline() {
+  running = true
+  pauseRequested = false
+  cancelRequested = false
+  const seed = state.value.seed
+  if (!seed) { running = false; return }
+
+  try {
+    const { profileText, bibleText } = await loadStudioContext()
+
+    // Phase 1: 大纲
+    if (!state.value.outline) {
+      state.value.phase = 'planning-outline'
+      state.value.progress = 0
+      await persistState()
+      state.value.outline = await callArchitect(seed, profileText, bibleText)
+      pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flattenChapters(state.value.outline).length} 章`)
+      state.value.totalChapters = flattenChapters(state.value.outline).length
+      await persistState()
+    }
+
+    // Phase 2: 逐章
+    state.value.phase = 'writing-chapters'
+    const outline = state.value.outline!
+    const flat = flattenChapters(outline)
+    state.value.totalChapters = flat.length
+    // resume：跳过已写过的章
+    const startIndex = state.value.chapters.length
+    for (let i = startIndex; i < flat.length; i++) {
+      if (cancelRequested) {
+        pushLog('已取消')
+        state.value.phase = 'idle'
+        await persistState()
+        running = false
+        return
+      }
+      while (pauseRequested) {
+        state.value.phase = 'paused'
+        await persistState()
+        await new Promise(r => setTimeout(r, 500))
+      }
+      state.value.phase = 'writing-chapters'
+      state.value.currentChapter = i + 1
+      const chapter = flat[i]
+      // 找到 chapter 所在的 act
+      let actIndex = 0
+      let cumulative = 0
+      for (let a = 0; a < outline.acts.length; a++) {
+        if (i < cumulative + outline.acts[a].chapters.length) { actIndex = a; break }
+        cumulative += outline.acts[a].chapters.length
+      }
+      const act = outline.acts[actIndex]
+
+      pushLog(`第${i + 1}/${flat.length}章《${chapter.title}》开写…`)
+      try {
+        const { body, summary } = await callChronicler(
+          chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter
+        )
+        const finished: AutoNovelChapter = {
+          index: i,
+          title: chapter.title,
+          content: body,
+          summary,
+          wordCount: body.length,
+          writtenAt: new Date().toISOString()
+        }
+        state.value.chapters = [...state.value.chapters, finished]
+        state.value.progress = (i + 1) / flat.length
+        pushLog(`第${i + 1}章完成（${body.length}字）`)
+        await persistState()
+      } catch (e: any) {
+        const msg = e?.message || String(e)
+        pushLog(`第${i + 1}章失败：${msg}`)
+        state.value.errors = [...state.value.errors, `第${i + 1}章：${msg}`]
+        state.value.lastError = msg
+        // 单章失败不中断整体，标记后跳过
+        state.value.chapters = [...state.value.chapters, {
+          index: i,
+          title: chapter.title,
+          content: '',
+          summary: '[生成失败]',
+          wordCount: 0,
+          writtenAt: new Date().toISOString()
+        }]
+        await persistState()
+      }
+    }
+
+    state.value.phase = 'completed'
+    state.value.completedAt = new Date().toISOString()
+    state.value.progress = 1
+    pushLog(`全书完成，共 ${state.value.chapters.length} 章`)
+    await persistState()
+  } catch (e: any) {
+    const msg = e?.message || String(e)
+    state.value.phase = 'error'
+    state.value.lastError = msg
+    state.value.errors = [...state.value.errors, msg]
+    pushLog(`管线失败：${msg}`)
+    await persistState()
+  } finally {
+    running = false
+  }
+}
+
+export function useAutoNovel() {
+  const isRunning = computed(() =>
+    state.value.phase === 'planning-outline' || state.value.phase === 'writing-chapters'
+  )
+  const isPaused = computed(() => state.value.phase === 'paused')
+  const canStart = computed(() => !running && !isRunning.value)
+  const canResume = computed(() => !running && (isPaused.value || (state.value.phase === 'error' && !!state.value.outline)))
+
+  async function start(seed: AutoNovelSeed) {
+    if (!canStart.value) return
+    state.value = { ...createInitialState(), seed, phase: 'planning-outline', startedAt: new Date().toISOString() }
+    pushLog(`启动自动模式：${seed.seedSentence.slice(0, 40)}`)
+    await persistState()
+    // 后台跑，不 await —— 让 UI 立即响应
+    void runPipeline()
+  }
+
+  async function resume() {
+    if (!canResume.value || !state.value.seed) return
+    state.value.phase = state.value.chapters.length === 0 ? 'planning-outline' : 'writing-chapters'
+    await persistState()
+    void runPipeline()
+  }
+
+  function pause() { pauseRequested = true }
+  function cancel() {
+    cancelRequested = true
+    pauseRequested = false
+  }
+
+  async function reset() {
+    cancelRequested = true
+    pauseRequested = false
+    // 等当前循环走出
+    await new Promise(r => setTimeout(r, 600))
+    state.value = createInitialState()
+    await persistState()
+  }
+
+  return {
+    state: readonly(state),
+    isRunning,
+    isPaused,
+    canStart,
+    canResume,
+    loadPersistedState,
+    start,
+    resume,
+    pause,
+    cancel,
+    reset
+  }
+}

@@ -90,6 +90,7 @@ let pollInterval: ReturnType<typeof setInterval> | null = null
 const mainRoutes = computed(() => {
   const routes = [
     { path: '/', meta: { title: '案头' }, locked: false },
+    { path: '/auto', meta: { title: '一键' }, locked: false },
     { path: '/studio', meta: { title: '一 · 立意' }, locked: false },
     { path: '/script', meta: { title: '二 · 剧本' }, locked: !projectStore.phaseUnlocked.script },
     { path: '/production', meta: { title: '三 · 演绎' }, locked: !projectStore.phaseUnlocked.production },
