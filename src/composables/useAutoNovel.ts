@@ -192,6 +192,9 @@ let cancelRequested = false
 const streamClient = useAgentStream()
 
 async function loadPersistedState() {
+  // 管线活着时内存态是唯一真相：路由切回 /auto 触发的重载不能用盘上旧档
+  // 盖掉它（否则 phase 被强降成 paused，UI 看起来像"一切换就暂停"）
+  if (running) return
   try {
     const raw = await readSharedFile(AUTO_STATE_FILE)
     if (!raw || !raw.trim() || raw.trim() === '{}') return
@@ -793,10 +796,20 @@ async function runPipeline() {
         running = false
         return
       }
-      while (pauseRequested) {
+      if (pauseRequested) {
         state.value.phase = 'paused'
         await persistState()
-        await new Promise(r => setTimeout(r, 500))
+        pushLog('已暂停，点"继续"恢复')
+        while (pauseRequested && !cancelRequested) {
+          await new Promise(r => setTimeout(r, 300))
+        }
+        if (cancelRequested) {
+          pushLog('已取消')
+          state.value.phase = 'idle'
+          await persistState()
+          running = false
+          return
+        }
       }
       state.value.phase = 'writing-chapters'
       state.value.currentChapter = i + 1
@@ -815,10 +828,32 @@ async function runPipeline() {
             const prevEnding = state.value.chapters.length > 0
               ? state.value.chapters[state.value.chapters.length - 1].summary
               : ''
-            const expanded = await callVolumeExpansion(
-              state.value.volumes, loc.volumeIndex,
-              state.value.outline!.title, bibleText, prevEnding
-            )
+            let expanded: AutoOutlineChapter[] | null = null
+            let expandErr = ''
+            for (let attempt = 1; attempt <= 2; attempt++) {
+              try {
+                const candidate = await callVolumeExpansion(
+                  state.value.volumes, loc.volumeIndex,
+                  state.value.outline!.title, bibleText, prevEnding
+                )
+                // 少交章超过 20% 直接重试：收下会让 locateVolume（按目标数）
+                // 和 flat（按实际数）从这卷起整体错位
+                assertOutlineCoverage(candidate.length, currentVolume.chapters_target)
+                expanded = candidate
+                break
+              } catch (e: any) {
+                expandErr = e?.message || String(e)
+                if (classifyErrorKind(expandErr) !== 'other') throw e
+                pushLog(`第 ${loc.volumeIndex + 1} 卷展开第 ${attempt}/2 次失败：${expandErr}`)
+              }
+            }
+            if (!expanded) throw new Error(`卷 ${loc.volumeIndex + 1} 两次展开均失败：${expandErr}`)
+            if (expanded.length !== currentVolume.chapters_target) {
+              // 80%-100% 的少交可以接受，但必须把 chapters_target 对齐到实际值，
+              // 后续卷定位和总章数才不会漂移
+              pushLog(`第 ${loc.volumeIndex + 1} 卷实际展开 ${expanded.length} 章（目标 ${currentVolume.chapters_target}），后续按实际数排布`)
+              currentVolume.chapters_target = expanded.length
+            }
             currentVolume.chapters = expanded
             state.value.volumes = [...state.value.volumes]
             state.value.outline = flattenLongOutline({
@@ -831,6 +866,9 @@ async function runPipeline() {
             }, state.value.volumes)
             outline = state.value.outline
             flat = flattenChapters(outline)
+            state.value.totalChapters = state.value.volumes.reduce(
+              (s, v) => s + (v.chapters?.length || v.chapters_target), 0
+            )
             await persistState()
             pushLog(`第 ${loc.volumeIndex + 1} 卷章纲展开完成：${expanded.length} 章`)
           } catch (e: any) {
@@ -849,6 +887,12 @@ async function runPipeline() {
             return
           }
           state.value.phase = 'writing-chapters'
+        } else if (currentVolume.chapters.length !== currentVolume.chapters_target) {
+          // 旧版本持久化下来的卷可能实际章数 ≠ 目标数，续跑前先对齐，防止错位
+          currentVolume.chapters_target = currentVolume.chapters.length
+          state.value.totalChapters = state.value.volumes.reduce(
+            (s, v) => s + (v.chapters?.length || v.chapters_target), 0
+          )
         }
 
         // 组装长篇专用 extras
@@ -898,6 +942,15 @@ async function runPipeline() {
             await new Promise(r => setTimeout(r, 2000 * attempt))
           }
         }
+      }
+
+      // 取消发生在本章调用期间：丢弃这章立刻退出（reset 可能已把状态换新，别往里塞旧章）
+      if (cancelRequested) {
+        pushLog('已取消')
+        state.value.phase = 'idle'
+        await persistState()
+        running = false
+        return
       }
 
       // 余额/auth 类不可恢复错误：不 mark chapter error，直接暂停整条管线让用户处理
@@ -1018,6 +1071,7 @@ export function useAutoNovel() {
   const isRunning = computed(() =>
     state.value.phase === 'building-world'
     || state.value.phase === 'planning-outline'
+    || state.value.phase === 'expanding-volume'
     || state.value.phase === 'writing-chapters'
   )
   const isPaused = computed(() => state.value.phase === 'paused')
@@ -1060,7 +1114,18 @@ export function useAutoNovel() {
   }
 
   async function resume() {
-    if (!canResume.value || !state.value.seed) return
+    if (!state.value.seed) return
+    // 会话内暂停：主循环还活着（running=true），清标志放行即可，
+    // 不能走下面的 runPipeline（会叠出第二条管线）
+    if (running) {
+      if (state.value.phase === 'paused') {
+        pauseRequested = false
+        state.value.phase = 'writing-chapters'
+        await persistState()
+      }
+      return
+    }
+    if (!canResume.value) return
     // 优先级：有章节 → 继续写章节；有 outline 无章节 → 从章节写起；否则从规划大纲开始
     if (state.value.chapters.length > 0) {
       state.value.phase = 'writing-chapters'
@@ -1084,6 +1149,13 @@ export function useAutoNovel() {
     pauseRequested = false
     // 等当前循环走出
     await new Promise(r => setTimeout(r, 600))
+    // 有已写章节先备份一份：误点回滚不至于让烧掉的钱直接蒸发
+    if (state.value.chapters.length > 0) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      try {
+        await writeSharedFile(`auto_novel_state.backup-${stamp}.json`, JSON.stringify(state.value, null, 2))
+      } catch { /* 备份失败不拦截重开 */ }
+    }
     // 保留 seed：重开通常是想调参数重跑，不该逼用户重打一遍种子
     state.value = { ...createInitialState(), seed: state.value.seed }
     await persistState()
