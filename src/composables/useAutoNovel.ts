@@ -92,7 +92,14 @@ export interface LongVolume {
 }
 
 /** 超过此章数走长篇路径（两级大纲 + 世界状态 + 渐进式上下文） */
-export const LONG_FORM_THRESHOLD = 30
+export const LONG_FORM_THRESHOLD = (() => {
+  // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路，release 构建恒为 30
+  if (import.meta.env.DEV) {
+    const override = Number(localStorage.getItem('omni.dev.longformThreshold'))
+    if (Number.isFinite(override) && override >= 3) return override
+  }
+  return 30
+})()
 
 export interface AutoNovelChapter {
   index: number
