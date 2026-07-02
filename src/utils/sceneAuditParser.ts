@@ -123,7 +123,32 @@ function escapeRegex(s: string): string {
  */
 export function extractJsonFromText(text: string): unknown {
   if (!text) return null
+  // 快路径：首 { 到末 } 贪婪匹配，大多数输出是纯 JSON
   const match = text.match(/\{[\s\S]*\}/)
-  if (!match) return null
-  try { return JSON.parse(match[0]) } catch { return null }
+  if (match) {
+    try { return JSON.parse(match[0]) } catch { /* 走平衡扫描 */ }
+  }
+  // 慢路径：从每个 { 起做括号平衡扫描（尊重字符串与转义），
+  // 处理"JSON 后面还有带花括号的说明文字"这类贪婪匹配必挂的输出
+  for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
+    let depth = 0
+    let inString = false
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i]
+      if (inString) {
+        if (ch === '\\') { i++; continue }
+        if (ch === '"') inString = false
+        continue
+      }
+      if (ch === '"') { inString = true; continue }
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth === 0) {
+          try { return JSON.parse(text.slice(start, i + 1)) } catch { break }
+        }
+      }
+    }
+  }
+  return null
 }

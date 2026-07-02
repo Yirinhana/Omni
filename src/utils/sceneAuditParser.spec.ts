@@ -157,4 +157,20 @@ describe('extractJsonFromText', () => {
   it('is safe on empty input', () => {
     expect(extractJsonFromText('')).toBeNull()
   })
+
+  it('JSON 后面跟带花括号的说明文字也能抽出（贪婪匹配会失败的场景）', () => {
+    expect(extractJsonFromText('{"a": 1}\n注：{这里还有一对花括号}')).toEqual({ a: 1 })
+  })
+
+  it('字符串值里的花括号不干扰平衡扫描', () => {
+    expect(extractJsonFromText('前言 {"a": "含}括号", "b": 2} 后记 {x}')).toEqual({ a: '含}括号', b: 2 })
+  })
+
+  it('前面有非法花括号块时跳过它找到后面的合法 JSON', () => {
+    expect(extractJsonFromText('{无效} {"ok": true}')).toEqual({ ok: true })
+  })
+
+  it('被截断的 JSON（无闭合括号）返回 null', () => {
+    expect(extractJsonFromText('{"a": 1, "b": "被截断了')).toBeNull()
+  })
 })

@@ -613,13 +613,21 @@ async function callArchivist(
       })
     }],
     temperature: 0.3,
-    maxTokens: 4096
+    // 世界状态会随章数膨胀，思考型模型的思考 token 也算在这里——4096 会被截断
+    maxTokens: 8192
   }, 120_000, 'auto-archivist')
   // throw 而不是 return null：余额/auth 类错误必须能被上层 classifyErrorKind 分流
   if (!result.success) {
     throw new Error(`档案师调用失败：${result.error || '未知错误'}`)
   }
-  return extractJsonFromText(filterThinkingContent(result.content))
+  const raw = filterThinkingContent(result.content)
+  const parsed = extractJsonFromText(raw)
+  if (!parsed || typeof parsed !== 'object') {
+    // 把原始输出头部带进错误消息，不然日志里只有"无法解析"没法定位
+    const head = raw.slice(0, 160).replace(/\s+/g, ' ')
+    throw new Error(`档案师输出无法解析为 JSON（${raw.length} 字）：${head || '(空输出)'}…`)
+  }
+  return parsed
 }
 
 // ─── 短篇：原有 chronicler ─────────────────────────────────
