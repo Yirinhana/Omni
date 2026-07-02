@@ -462,12 +462,19 @@ function buildChronicerUserPrompt(
   const previous = previousChapters.slice(-3).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
   const themes = outline.themes?.join('、') || ''
 
+  // 上一章结尾原文：衔接铁律的原料。只取紧邻的上一章（中间有失败章就不给，
+  // 拿更早章节的结尾来"无缝衔接"反而误导）
+  const prevChapter = previousChapters.length > 0 ? previousChapters[previousChapters.length - 1] : null
+  const endingBlock = prevChapter?.content
+    ? `【上一章结尾原文（无缝衔接用）】\n…${prevChapter.content.slice(-400)}\n（本章开头直接接着上面这段写：连续场景就继续动作/对话，切换场景就一句话锚定新时空。禁止重述这段内容。）\n`
+    : ''
+
   const volumeBlock = extras?.volumeContext
     ? `【当前卷（严格贴合）】\n${extras.volumeContext}\n`
     : `【所在卷】\n${act.title}（第${actIndex + 1}卷）：${act.summary}\n`
 
   const worldBlock = extras?.worldStateText
-    ? `【世界状态摘要（严格遵守，不得推翻）】\n${extras.worldStateText}\n`
+    ? `【世界状态摘要（严格遵守，不得推翻）】\n${extras.worldStateText}\n【开写前核对】本章细纲涉及的每个角色，先对照世界状态里它的位置/状态/存亡：细纲与世界状态冲突时以世界状态为准，用一两句正文自然圆掉（走路/赶路/时间推进），严禁角色瞬移、复活或凭空知道没获取过的信息。\n`
     : ''
 
   const positionBlock = extras?.chapterInVolume
@@ -487,7 +494,7 @@ ${volumeBlock}
 核心创意：${outline.premise}
 ${outline.power_system ? `力量体系：${outline.power_system}` : ''}
 ${worldBlock}
-【近三章摘要（用于衔接）】
+${endingBlock}【近三章摘要（用于衔接）】
 ${previous || '(本章是开篇，无前置章节)'}
 
 请开始写第${chapter.number}章 《${chapter.title}》，按上面细纲严格执行。`
