@@ -1220,8 +1220,10 @@ export function useAutoNovel() {
   const canStart = computed(() => !running.value && !isRunning.value)
   const canResume = computed(() => !running.value && (
     isPaused.value ||
+    // 有 seed 就能续：大纲阶段就失败时 outline/chapters 都是空的，
+    // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
-      && (!!state.value.outline || state.value.chapters.length > 0))
+      && !!state.value.seed)
   ))
 
   /**
