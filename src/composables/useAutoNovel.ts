@@ -24,7 +24,7 @@ import {
 } from '@/prompts/agents/longform'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
-import { resolveNovelMode, assertOutlineCoverage } from '@/utils/autoNovelGuards'
+import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from '@/utils/autoNovelGuards'
 import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
@@ -429,7 +429,12 @@ async function callArchitect(seed: AutoNovelSeed, profileText: string, bibleText
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const outline = await callArchitectOnce(seed, profileText, bibleText)
-      assertOutlineCoverage(flattenChapters(outline).length, seed.targetChapters)
+      const flatCount = flattenChapters(outline).length
+      assertOutlineCoverage(flatCount, seed.targetChapters)
+      if (flatCount > seed.targetChapters) {
+        pushLog(`编剧多规划了章节（${flatCount} > 目标 ${seed.targetChapters}），截取前 ${seed.targetChapters} 章`)
+        outline.acts = clampActsToTarget(outline.acts, seed.targetChapters)
+      }
       return outline
     } catch (e: any) {
       lastErr = e?.message || String(e)

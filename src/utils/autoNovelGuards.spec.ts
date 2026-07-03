@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveNovelMode, assertOutlineCoverage } from './autoNovelGuards'
+import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from './autoNovelGuards'
 
 describe('resolveNovelMode', () => {
   it('等于阈值及以下走短篇', () => {
@@ -21,5 +21,27 @@ describe('assertOutlineCoverage', () => {
   it('低于 80% 抛错，消息含实际章数和目标', () => {
     expect(() => assertOutlineCoverage(36, 800)).toThrow(/36[\s\S]*800/)
     expect(() => assertOutlineCoverage(23, 30)).toThrow()
+  })
+})
+
+describe('clampActsToTarget', () => {
+  const acts = [
+    { title: 'a', chapters: [1, 2, 3, 4, 5] },
+    { title: 'b', chapters: [6, 7, 8, 9, 10] },
+    { title: 'c', chapters: [11, 12, 13, 14, 15, 16] }
+  ]
+  it('多交章截取到目标数（黑盒实测要 3 章编剧给了 16 章照跑）', () => {
+    const clamped = clampActsToTarget(acts, 3)
+    expect(clamped).toHaveLength(1)
+    expect(clamped[0].chapters).toEqual([1, 2, 3])
+  })
+  it('跨卷截取', () => {
+    const clamped = clampActsToTarget(acts, 7)
+    expect(clamped).toHaveLength(2)
+    expect(clamped[1].chapters).toEqual([6, 7])
+  })
+  it('不超目标时原样返回', () => {
+    expect(clampActsToTarget(acts, 16)).toHaveLength(3)
+    expect(clampActsToTarget(acts, 99).flatMap(a => a.chapters)).toHaveLength(16)
   })
 })

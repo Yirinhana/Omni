@@ -7,6 +7,19 @@ export function resolveNovelMode(targetChapters: number, threshold: number): 'sh
   return targetChapters > threshold ? 'long' : 'short'
 }
 
+/** 编剧多交章截取到目标数：多交会按多出的章数烧钱（实测要 3 章给 16 章照跑） */
+export function clampActsToTarget<T extends { chapters: unknown[] }>(acts: T[], target: number): T[] {
+  let remaining = target
+  const out: T[] = []
+  for (const act of acts) {
+    if (remaining <= 0) break
+    const take = act.chapters.slice(0, remaining)
+    remaining -= take.length
+    out.push({ ...act, chapters: take })
+  }
+  return out
+}
+
 export function assertOutlineCoverage(flatCount: number, targetChapters: number): void {
   const minimum = Math.ceil(targetChapters * 0.8)
   if (flatCount < minimum) {
