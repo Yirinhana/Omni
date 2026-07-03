@@ -423,6 +423,24 @@ function extractChapterSummary(content: string): { body: string; summary: string
 }
 
 async function callArchitect(seed: AutoNovelSeed, profileText: string, bibleText: string): Promise<AutoOutline> {
+  // 编剧输出偶发解析失败/截断（黑盒实测撞上"缺少 acts 结构"直接死管线），
+  // 与世界构建师同款：重试一次，覆盖率不足也算失败一起重试
+  let lastErr = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const outline = await callArchitectOnce(seed, profileText, bibleText)
+      assertOutlineCoverage(flattenChapters(outline).length, seed.targetChapters)
+      return outline
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`编剧第 ${attempt}/2 次失败：${lastErr}`)
+    }
+  }
+  throw new Error(`编剧两次尝试均失败：${lastErr}`)
+}
+
+async function callArchitectOnce(seed: AutoNovelSeed, profileText: string, bibleText: string): Promise<AutoOutline> {
   pushLog('编剧开始生成大纲…')
   const systemPrompt = buildArchitectSystemPrompt()
   const userPrompt = buildArchitectUserPrompt({
@@ -448,11 +466,20 @@ async function callArchitect(seed: AutoNovelSeed, profileText: string, bibleText
   const cleaned = filterThinkingContent(result.content)
   const parsed = extractJsonFromText(cleaned)
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('编剧输出无法解析为 JSON')
+    throw new Error(`编剧输出无法解析为 JSON（${cleaned.length} 字）：${cleaned.slice(0, 160).replace(/\s+/g, ' ')}…`)
   }
-  const outline = coerceOutline(parsed, seed)
+  // 容错解包：模型有时把结构包一层（{"outline": {...}} / {"data": {...}}）
+  let candidate: any = parsed
+  if (!Array.isArray(candidate.acts)) {
+    for (const key of ['outline', 'data', 'result']) {
+      if (candidate[key] && Array.isArray(candidate[key].acts)) { candidate = candidate[key]; break }
+    }
+  }
+  const outline = coerceOutline(candidate, seed)
   if (outline.acts.length === 0) {
-    throw new Error('编剧输出缺少 acts 结构')
+    // 带原始输出头部：黑盒实测这条错误连续出现却完全无法定位
+    const head = cleaned.slice(0, 200).replace(/\s+/g, ' ')
+    throw new Error(`编剧输出缺少 acts 结构：${head}…`)
   }
   return outline
 }
@@ -515,6 +542,27 @@ ${previous || '(本章是开篇，无前置章节)'}
 // ─── 长篇：卷纲 ────────────────────────────────────────────
 
 async function callVolumeArchitect(
+  seed: AutoNovelSeed,
+  profileText: string,
+  bibleText: string
+): Promise<{ title: string; premise: string; power_system?: string; volumes: LongVolume[] }> {
+  let lastErr = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const result = await callVolumeArchitectOnce(seed, profileText, bibleText)
+      const planned = result.volumes.reduce((s, v) => s + v.chapters_target, 0)
+      assertOutlineCoverage(planned, seed.targetChapters)
+      return result
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`卷纲编剧第 ${attempt}/2 次失败：${lastErr}`)
+    }
+  }
+  throw new Error(`卷纲编剧两次尝试均失败：${lastErr}`)
+}
+
+async function callVolumeArchitectOnce(
   seed: AutoNovelSeed,
   profileText: string,
   bibleText: string
