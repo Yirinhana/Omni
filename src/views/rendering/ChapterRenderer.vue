@@ -862,6 +862,7 @@ const pendingIntervention = ref<PendingIntervention | null>(null)
 
 // ★ 撰写设置对话框（interface 定义已迁到组件）
 const showWritingSettings = ref(false)
+const WRITING_SETTINGS_KEY = 'omni.writingSettings'
 const writingSettings = ref<WritingSettings>({
   targetWords: 3500,
   writingStyle: 'standard',
@@ -870,6 +871,11 @@ const writingSettings = ref<WritingSettings>({
   generationScope: 'pilot',
   batchChapters: 10
 })
+// 恢复上次的撰写设置：此前是纯内存 ref，重启应用全部回默认值
+try {
+  const savedWriting = localStorage.getItem(WRITING_SETTINGS_KEY)
+  if (savedWriting) Object.assign(writingSettings.value, JSON.parse(savedWriting))
+} catch { /* 损坏的存档忽略，用默认值 */ }
 const studioProjectProfile = ref<StudioProjectProfile | null>(null)
 const studioProfileStatus = ref('未发现创作中台画像，使用当前撰写设置')
 const studioProfilePrompt = computed(() => studioProjectProfile.value ? formatStudioProjectProfile(studioProjectProfile.value) : '')
@@ -5220,6 +5226,7 @@ function onInterventionAction(action: InterventionAction) {
 
 function confirmWritingSettings() {
   showWritingSettings.value = false
+  try { localStorage.setItem(WRITING_SETTINGS_KEY, JSON.stringify(writingSettings.value)) } catch { /* 存不上不拦截撰写 */ }
   // ★ 将用户设置应用到所有未撰写的章节细纲
   const newTarget = writingSettings.value.targetWords
   for (const plan of allChapterPlans.value) {

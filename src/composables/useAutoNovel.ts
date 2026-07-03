@@ -10,7 +10,8 @@ import { ref, computed, readonly } from 'vue'
 import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
-import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
+import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
+import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { buildWorldbuilderSystemPrompt, buildWorldbuilderUserPrompt } from '@/prompts/agents/worldbuilder'
 import {
   buildVolumeArchitectSystemPrompt,
@@ -45,6 +46,7 @@ export interface AutoNovelSeed {
   themes: string[]
   targetChapters: number
   targetWordsPerChapter: number
+  marketStyle?: MarketStyle   // 番茄爆款 / 通用网文 / 自由发挥，默认番茄
 }
 
 export type AutoPhase =
@@ -457,7 +459,8 @@ function buildChronicerUserPrompt(
   actIndex: number,
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
-  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string }
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
+  seed?: AutoNovelSeed
 ): string {
   const previous = previousChapters.slice(-3).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
   const themes = outline.themes?.join('、') || ''
@@ -467,6 +470,11 @@ function buildChronicerUserPrompt(
   const prevChapter = previousChapters.length > 0 ? previousChapters[previousChapters.length - 1] : null
   const endingBlock = prevChapter?.content
     ? `【上一章结尾原文（无缝衔接用）】\n…${prevChapter.content.slice(-400)}\n（本章开头直接接着上面这段写：连续场景就继续动作/对话，切换场景就一句话锚定新时空。禁止重述这段内容。）\n`
+    : ''
+
+  // 创作契约：种子句里的硬性标签（无cp/独狼/大女主等）此前从没传到史官手上
+  const contractBlock = seed
+    ? `【创作契约（全书硬性约束，与细纲或世界状态冲突时以契约为准）】\n${seed.seedSentence}${seed.themes.length > 0 ? `\n硬性标签：${seed.themes.join('、')}` : ''}\n（契约声明的标签是红线：例如写明"无cp"就绝不能出现感情线或暧昧描写，题材元素不得偏移。）\n`
     : ''
 
   const volumeBlock = extras?.volumeContext
@@ -488,7 +496,7 @@ function buildChronicerUserPrompt(
 爽点：${chapter.cool_point}
 ${positionBlock}
 ${volumeBlock}
-【作品设定】
+${contractBlock}【作品设定】
 标题：${outline.title}
 题材：${outline.genre || ''} · 基调：${outline.tone || ''} · 主题：${themes}
 核心创意：${outline.premise}
@@ -646,12 +654,22 @@ async function callChronicler(
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
   targetWords: number,
-  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string }
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
+  seed?: AutoNovelSeed
 ): Promise<{ body: string; summary: string }> {
   const min = Math.max(800, Math.round(targetWords * 0.8))
   const max = Math.max(min + 200, Math.round(targetWords * 1.2))
-  const systemMsg = buildChroniclerSystemMsg(targetWords, min, max)
-  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras)
+  // 接通设色页的文风配置：之前自动模式从不读它，用户设了也不生效
+  const factoryConfig = useFactoryConfigStore()
+  if (!factoryConfig.loaded) {
+    try { await factoryConfig.loadConfig() } catch { /* 加载失败用默认文风 */ }
+  }
+  const systemMsg = buildChroniclerSystemMsg(
+    targetWords, min, max,
+    factoryConfig.getStyleSystemMsg() || undefined,
+    seed?.marketStyle || 'tomato'
+  )
+  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
   streamClient.reset()
   const result = await streamClient.invokeStream('Chronicler', {
     system: systemMsg,
@@ -953,7 +971,7 @@ async function runPipeline() {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           written = await callChronicler(
-            chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras
+            chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras, seed
           )
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break
@@ -1013,6 +1031,9 @@ async function runPipeline() {
         state.value.progress = (i + 1) / state.value.totalChapters
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
+
+        // 每章实时镜像到出版状态：阅读器（藏本）随时能翻看已写部分，不用等全书完成
+        try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截主管线 */ }
 
         // 长篇：每章后跑档案师更新世界状态
         if (isLong) {
@@ -1193,6 +1214,12 @@ export function useAutoNovel() {
         await writeSharedFile(`auto_novel_state.backup-${stamp}.json`, JSON.stringify(state.value, null, 2))
       } catch { /* 备份失败不拦截重开 */ }
     }
+    // 旧圣经/旧世界状态属于上一本书：留着会污染新种子（worldbuilder 检测到
+    // 已有 bible 会直接跳过，新书顶着旧世界观开写）
+    try {
+      await writeSharedFile('studio_bible.json', '{}')
+      await writeSharedFile('world_state.json', '{}')
+    } catch { /* 清理失败不拦截重开 */ }
     // 保留 seed：重开通常是想调参数重跑，不该逼用户重打一遍种子
     state.value = { ...createInitialState(), seed: state.value.seed }
     await persistState()

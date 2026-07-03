@@ -48,6 +48,14 @@
           <label>主题标签（逗号分隔）</label>
           <input v-model="themesRaw" type="text" placeholder="例：复仇、身世、江湖" />
         </div>
+        <div class="setup-field">
+          <label>市场风格</label>
+          <select v-model="marketStyle">
+            <option value="tomato">番茄爆款（快节奏 · 章章爽点钩子）</option>
+            <option value="general">通用网文（去掉平台强制要求）</option>
+            <option value="free">自由发挥（只保留字数与衔接）</option>
+          </select>
+        </div>
       </div>
 
       <div class="setup-options">
@@ -126,14 +134,19 @@
       </div>
 
       <div v-if="state.chapters.length > 0" class="chapter-preview">
-        <h3>已写章节 · 最新 {{ Math.min(5, state.chapters.length) }} 章</h3>
+        <div class="chapter-preview-head">
+          <h3>已写章节 · 最新 {{ Math.min(5, state.chapters.length) }} 章</h3>
+          <button class="btn-ghost btn-sm" @click="$router.push('/reader')">去藏本读全部 {{ state.chapters.length }} 章</button>
+        </div>
         <div v-for="ch in latestChapters" :key="ch.index" class="chapter-mini">
-          <div class="chapter-mini-head">
+          <div class="chapter-mini-head clickable" @click="toggleChapter(ch.index)">
             <span class="mini-num">第{{ ch.index + 1 }}章</span>
             <span class="mini-title">{{ ch.title }}</span>
             <span class="mini-words">{{ ch.wordCount }}字</span>
+            <span class="mini-toggle">{{ expandedChapter === ch.index ? '收起' : '阅读' }}</span>
           </div>
           <p class="mini-summary">{{ ch.summary || '(无摘要)' }}</p>
+          <div v-if="expandedChapter === ch.index" class="mini-content">{{ ch.content || '(本章生成失败，无正文)' }}</div>
         </div>
       </div>
     </section>
@@ -152,6 +165,21 @@
         <button class="btn-primary" @click="$router.push('/reader')">去阅读器读全书</button>
         <button class="btn-ghost" @click="$router.push('/refinery')">进精修工厂去 AI 味</button>
         <button class="btn-ghost" @click="onReset">再生成一部</button>
+      </div>
+      <div v-if="state.chapters.length > 0" class="chapter-preview">
+        <div class="chapter-preview-head">
+          <h3>快速翻看 · 最近 {{ doneChapters.length }} 章</h3>
+          <span class="mini-words">全部章节在藏本（阅读器）里</span>
+        </div>
+        <div v-for="ch in doneChapters" :key="ch.index" class="chapter-mini">
+          <div class="chapter-mini-head clickable" @click="toggleChapter(ch.index)">
+            <span class="mini-num">第{{ ch.index + 1 }}章</span>
+            <span class="mini-title">{{ ch.title }}</span>
+            <span class="mini-words">{{ ch.wordCount }}字</span>
+            <span class="mini-toggle">{{ expandedChapter === ch.index ? '收起' : '阅读' }}</span>
+          </div>
+          <div v-if="expandedChapter === ch.index" class="mini-content">{{ ch.content || '(本章生成失败，无正文)' }}</div>
+        </div>
       </div>
     </section>
 
@@ -189,6 +217,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useAutoNovel, type AutoNovelSeed, LONG_FORM_THRESHOLD } from '@/composables/useAutoNovel'
+import type { MarketStyle } from '@/prompts/agents/chronicler'
 import { useProjectStore } from '@/stores/project'
 
 const GENRES = ['玄幻', '仙侠', '科幻', '都市', '历史', '悬疑', '言情', '无限流', '末日', '其他']
@@ -201,6 +230,7 @@ const tone = ref('严肃正剧')
 const targetChapters = ref(30)
 const targetWordsPerChapter = ref(2500)
 const themesRaw = ref('')
+const marketStyle = ref<MarketStyle>('tomato')
 
 const auto = useAutoNovel()
 const projectStore = useProjectStore()
@@ -280,6 +310,16 @@ const latestChapters = computed(() =>
   [...state.value.chapters].slice(-5).reverse()
 )
 
+// 完成卡的快速翻看列表：只取最近 20 章，800 章全量 v-for 会卡（全量去阅读器）
+const doneChapters = computed(() =>
+  [...state.value.chapters].slice(-20).reverse()
+)
+
+const expandedChapter = ref<number | null>(null)
+function toggleChapter(index: number) {
+  expandedChapter.value = expandedChapter.value === index ? null : index
+}
+
 const totalWordCount = computed(() =>
   state.value.chapters.reduce((sum, c) => sum + c.wordCount, 0)
 )
@@ -302,6 +342,7 @@ function fillFormFromSeed(seed: typeof state.value.seed) {
   themesRaw.value = seed.themes.join('、')
   targetChapters.value = seed.targetChapters
   targetWordsPerChapter.value = seed.targetWordsPerChapter
+  marketStyle.value = seed.marketStyle || 'tomato'
 }
 
 watch(phase, p => {
@@ -321,7 +362,8 @@ async function onStart() {
     tone: tone.value,
     themes: themesRaw.value.split(/[，,、]/).map(t => t.trim()).filter(Boolean),
     targetChapters: targetChapters.value,
-    targetWordsPerChapter: targetWordsPerChapter.value
+    targetWordsPerChapter: targetWordsPerChapter.value,
+    marketStyle: marketStyle.value
   }
   await auto.start(seed, { autoBuildBible: autoBuildBible.value, retriesPerChapter: 3 })
 }
@@ -521,6 +563,25 @@ async function onReset() {
 .mini-title { font-family: var(--font-serif); color: var(--text); flex: 1; }
 .mini-words { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
 .mini-summary { font-size: 12px; color: var(--text-secondary); margin: 3px 0 0; line-height: 1.6; }
+.chapter-preview-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.chapter-preview-head h3 { margin: 0; }
+.btn-sm { font-size: 12px; padding: 4px 10px; }
+.chapter-mini-head.clickable { cursor: pointer; }
+.chapter-mini-head.clickable:hover .mini-title { color: var(--accent); }
+.mini-toggle { font-size: 11px; color: var(--accent); font-family: var(--font-mono); white-space: nowrap; }
+.mini-content {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.9;
+  white-space: pre-wrap;
+  max-height: 420px;
+  overflow-y: auto;
+}
 
 .done-card h2 { color: var(--success); font-family: var(--font-serif); margin: 0 0 6px; }
 .done-sub { color: var(--text-secondary); margin: 0 0 14px; }
