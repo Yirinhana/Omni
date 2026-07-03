@@ -186,7 +186,7 @@ function createInitialState(): AutoNovelState {
 
 // 单例：整个应用只有一个自动小说管线在跑
 const state = ref<AutoNovelState>(createInitialState())
-let running = false
+const running = ref(false)  // 必须响应式：canStart/canResume 依赖它，普通变量不触发重算（黑盒实测按钮灰死的真凶）
 let pauseRequested = false
 let cancelRequested = false
 // 管线世代号：黑盒实测发现"章节流式生成中回滚"会让旧管线卡死在某个 await 上，
@@ -200,7 +200,7 @@ const streamClient = useAgentStream()
 async function loadPersistedState() {
   // 管线活着时内存态是唯一真相：路由切回 /auto 触发的重载不能用盘上旧档
   // 盖掉它（否则 phase 被强降成 paused，UI 看起来像"一切换就暂停"）
-  if (running) return
+  if (running.value) return
   try {
     const raw = await readSharedFile(AUTO_STATE_FILE)
     if (!raw || !raw.trim() || raw.trim() === '{}') return
@@ -750,11 +750,11 @@ function flattenLongOutline(
 async function runPipeline() {
   const myRun = ++runSeq
   const stale = () => myRun !== runSeq
-  running = true
+  running.value = true
   pauseRequested = false
   cancelRequested = false
   const seed = state.value.seed
-  if (!seed) { running = false; return }
+  if (!seed) { running.value = false; return }
 
   try {
     let { profileText, bibleText, hasBible } = await loadStudioContext()
@@ -863,7 +863,7 @@ async function runPipeline() {
         pushLog('已取消')
         state.value.phase = 'idle'
         await persistState()
-        running = false
+        running.value = false
         return
       }
       if (pauseRequested) {
@@ -878,7 +878,7 @@ async function runPipeline() {
           pushLog('已取消')
           state.value.phase = 'idle'
           await persistState()
-          running = false
+          running.value = false
           return
         }
       }
@@ -925,7 +925,7 @@ async function runPipeline() {
                 pushLog('已取消')
                 state.value.phase = 'idle'
                 await persistState()
-                running = false
+                running.value = false
                 return
               }
               throw new Error(`卷 ${loc.volumeIndex + 1} 两次展开均失败：${expandErr}`)
@@ -966,7 +966,7 @@ async function runPipeline() {
             }
             state.value.lastError = msg
             await persistState()
-            running = false
+            running.value = false
             return
           }
           state.value.phase = 'writing-chapters'
@@ -1036,7 +1036,7 @@ async function runPipeline() {
         pushLog('已取消')
         state.value.phase = 'idle'
         await persistState()
-        running = false
+        running.value = false
         return
       }
 
@@ -1050,7 +1050,7 @@ async function runPipeline() {
           pushLog(`API 认证失败：${lastErr}（去设色页面检查 key）`)
         }
         await persistState()
-        running = false
+        running.value = false
         return
       }
 
@@ -1157,7 +1157,7 @@ async function runPipeline() {
     await persistState()
   } finally {
     // 只有当前世代才有资格释放 running：僵尸的 finally 不能把新管线的标志打掉
-    if (myRun === runSeq) running = false
+    if (myRun === runSeq) running.value = false
   }
 }
 
@@ -1169,8 +1169,8 @@ export function useAutoNovel() {
     || state.value.phase === 'writing-chapters'
   )
   const isPaused = computed(() => state.value.phase === 'paused')
-  const canStart = computed(() => !running && !isRunning.value)
-  const canResume = computed(() => !running && (
+  const canStart = computed(() => !running.value && !isRunning.value)
+  const canResume = computed(() => !running.value && (
     isPaused.value ||
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && (!!state.value.outline || state.value.chapters.length > 0))
@@ -1223,7 +1223,7 @@ export function useAutoNovel() {
     if (!state.value.seed) return
     // 会话内暂停：主循环还活着（running=true），清标志放行即可，
     // 不能走下面的 runPipeline（会叠出第二条管线）
-    if (running) {
+    if (running.value) {
       if (state.value.phase === 'paused') {
         pauseRequested = false
         state.value.phase = 'writing-chapters'
@@ -1264,14 +1264,14 @@ export function useAutoNovel() {
     streamClient.reset()
     // 等主循环真正退出再动状态，最多 5s
     const deadline = Date.now() + 5000
-    while (running && Date.now() < deadline) {
+    while (running.value && Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 100))
     }
-    if (running) {
+    if (running.value) {
       // 僵尸管线（卡在某个不归的 await 上）：作废它的世代号并强制释放。
       // 它醒来后所有写入点都会 stale 退出，碰不到新状态
       runSeq++
-      running = false
+      running.value = false
     }
     // 有已写章节先备份一份：误点回滚不至于让烧掉的钱直接蒸发
     if (state.value.chapters.length > 0) {
