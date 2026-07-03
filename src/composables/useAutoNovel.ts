@@ -189,6 +189,10 @@ const state = ref<AutoNovelState>(createInitialState())
 let running = false
 let pauseRequested = false
 let cancelRequested = false
+// 管线世代号：黑盒实测发现"章节流式生成中回滚"会让旧管线卡死在某个 await 上，
+// running 永不释放。世代号让 reset 能强制作废旧管线：僵尸醒来后所有写入点
+// 都会发现自己过期，静默退出，不会污染新一轮的状态。
+let runSeq = 0
 
 // 单例 stream 客户端（收 SSE 事件），架构上等同 ChapterRenderer 里的用法
 const streamClient = useAgentStream()
@@ -670,22 +674,51 @@ async function callChronicler(
     seed?.marketStyle || 'tomato'
   )
   const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
-  streamClient.reset()
-  const result = await streamClient.invokeStream('Chronicler', {
-    system: systemMsg,
-    messages: [{ role: 'user', content: userMsg }],
-    temperature: 0.85,
-    maxTokens: 16384
-  }, 600_000, 'auto-chronicler')
-  if (!result.success) {
-    throw new Error(`史官调用失败：${result.error || '未知错误'}`)
+
+  const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
+    streamClient.reset()
+    const result = await streamClient.invokeStream('Chronicler', {
+      system: systemMsg,
+      messages: [{ role: 'user', content: rework ? `${userMsg}\n\n${rework}` : userMsg }],
+      temperature: 0.85,
+      maxTokens: 16384
+    }, 600_000, 'auto-chronicler')
+    if (!result.success) {
+      throw new Error(`史官调用失败：${result.error || '未知错误'}`)
+    }
+    const cleaned = filterThinkingContent(result.content)
+    let { body, summary } = extractChapterSummary(cleaned)
+    // 模型偶尔在正文开头输出 markdown 标题行（"# 章名"），藏本会显示原始井号
+    body = body.replace(/^#{1,4}\s+[^\n]*\n+/, '').trim()
+    if (!body || body.length < 300) {
+      throw new Error(`史官输出过短（${body.length}字），疑似失败`)
+    }
+    return { body, summary }
   }
-  const cleaned = filterThinkingContent(result.content)
-  const { body, summary } = extractChapterSummary(cleaned)
-  if (!body || body.length < 300) {
-    throw new Error(`史官输出过短（${body.length}字），疑似失败`)
+
+  // 字数硬闸门：prompt 层约束已被黑盒实测证明无效（目标 1000 字写出 2720 字）。
+  // 越界超过 20% 就带具体反馈重写一次，取两稿中更接近区间的；仍越界按最近稿
+  // 收下并留日志——不让整章报废（正确性 > 成本，但可用性 > 完美）
+  const inRange = (n: number) => n >= min * 0.8 && n <= max * 1.2
+  const distance = (n: number) => (n < min ? min - n : n > max ? n - max : 0)
+  let out = await invokeOnce()
+  if (!inRange(out.body.length)) {
+    pushLog(`字数越界（${out.body.length} 字，硬性区间 ${min}-${max}），带反馈重写一次`)
+    try {
+      const second = await invokeOnce(
+        `【字数返工】你上一稿写了 ${out.body.length} 字，硬性区间是 ${min}-${max} 字，这是不合格的。` +
+        (out.body.length > max
+          ? `重写全章并大幅压缩到区间内：砍掉副线场景、合并对话、删除装饰性描写，只保留细纲要求的核心事件与钩子。`
+          : `重写全章并扩写到区间内：增加事件密度与对话，不要注水描写。`) +
+        `只输出正文和最后一行【摘要】。`
+      )
+      if (distance(second.body.length) < distance(out.body.length)) out = second
+    } catch { /* 返工失败就用第一稿 */ }
+    if (!inRange(out.body.length)) {
+      pushLog(`返工后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
+    }
   }
-  return { body, summary }
+  return out
 }
 
 /**
@@ -715,6 +748,8 @@ function flattenLongOutline(
 }
 
 async function runPipeline() {
+  const myRun = ++runSeq
+  const stale = () => myRun !== runSeq
   running = true
   pauseRequested = false
   cancelRequested = false
@@ -823,6 +858,7 @@ async function runPipeline() {
     // resume：跳过已写过的章
     const startIndex = state.value.chapters.length
     for (let i = startIndex; i < state.value.totalChapters; i++) {
+      if (stale()) return
       if (cancelRequested) {
         pushLog('已取消')
         state.value.phase = 'idle'
@@ -834,9 +870,10 @@ async function runPipeline() {
         state.value.phase = 'paused'
         await persistState()
         pushLog('已暂停，点"继续"恢复')
-        while (pauseRequested && !cancelRequested) {
+        while (pauseRequested && !cancelRequested && !stale()) {
           await new Promise(r => setTimeout(r, 300))
         }
+        if (stale()) return
         if (cancelRequested) {
           pushLog('已取消')
           state.value.phase = 'idle'
@@ -877,11 +914,12 @@ async function runPipeline() {
                 break
               } catch (e: any) {
                 expandErr = e?.message || String(e)
-                if (cancelRequested) break
+                if (cancelRequested || stale()) break
                 if (classifyErrorKind(expandErr) !== 'other') throw e
                 pushLog(`第 ${loc.volumeIndex + 1} 卷展开第 ${attempt}/2 次失败：${expandErr}`)
               }
             }
+            if (stale()) return
             if (!expanded) {
               if (cancelRequested) {
                 pushLog('已取消')
@@ -916,6 +954,7 @@ async function runPipeline() {
             await persistState()
             pushLog(`第 ${loc.volumeIndex + 1} 卷章纲展开完成：${expanded.length} 章`)
           } catch (e: any) {
+            if (stale()) return
             const msg = e?.message || String(e)
             const kind = classifyErrorKind(msg)
             if (kind === 'insufficient-balance') {
@@ -978,8 +1017,8 @@ async function runPipeline() {
         } catch (e: any) {
           lastErr = e?.message || String(e)
           lastErrKind = classifyErrorKind(lastErr)
-          // 用户取消：这次失败是我们主动掐断的，别再重试烧钱
-          if (cancelRequested) break
+          // 用户取消/管线过期：这次失败是我们主动掐断的，别再重试烧钱
+          if (cancelRequested || stale()) break
           pushLog(`第${i + 1}章第 ${attempt}/${maxRetries} 次尝试失败：${lastErr}`)
           // 余额不足 / auth 错重试没用，立刻跳出
           if (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth') break
@@ -990,6 +1029,8 @@ async function runPipeline() {
         }
       }
 
+      // 管线过期：reset 已强制作废本世代，什么都不许碰，直接退出
+      if (stale()) return
       // 取消发生在本章调用期间：丢弃这章立刻退出（reset 可能已把状态换新，别往里塞旧章）
       if (cancelRequested) {
         pushLog('已取消')
@@ -1049,7 +1090,7 @@ async function runPipeline() {
               archErr = '档案师输出为空或无法解析为 JSON'
             } catch (e: any) {
               archErr = e?.message || String(e)
-              if (cancelRequested) break
+              if (cancelRequested || stale()) break
               // 余额/认证类直接抛给主管线分流（进 insufficient-balance 暂停）
               if (classifyErrorKind(archErr) !== 'other') throw e
             }
@@ -1099,6 +1140,8 @@ async function runPipeline() {
     await mirrorToPublishingState()
     pushLog('已写入出版工厂状态，可去阅读器 / 精修工厂 继续处理')
   } catch (e: any) {
+    // 过期管线的报错不许污染新一轮的状态
+    if (stale()) return
     const msg = e?.message || String(e)
     const kind = classifyErrorKind(msg)
     if (kind === 'insufficient-balance') {
@@ -1113,7 +1156,8 @@ async function runPipeline() {
     }
     await persistState()
   } finally {
-    running = false
+    // 只有当前世代才有资格释放 running：僵尸的 finally 不能把新管线的标志打掉
+    if (myRun === runSeq) running = false
   }
 }
 
@@ -1148,6 +1192,17 @@ export function useAutoNovel() {
 
   async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number }) {
     if (!canStart.value) return
+    // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
+    // 老版本残留的工作区走这里兜底）
+    const prevSeedSentence = state.value.seed?.seedSentence
+    let clearedForNewSeed = false
+    if ((options?.autoBuildBible ?? true) && prevSeedSentence && prevSeedSentence !== seed.seedSentence) {
+      try {
+        await writeSharedFile('studio_bible.json', '{}')
+        await writeSharedFile('world_state.json', '{}')
+        clearedForNewSeed = true
+      } catch { /* 清不掉就靠 worldbuilder 重新覆盖 */ }
+    }
     state.value = {
       ...createInitialState(),
       seed,
@@ -1159,6 +1214,7 @@ export function useAutoNovel() {
       startedAt: new Date().toISOString()
     }
     pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
+    if (clearedForNewSeed) pushLog('检测到新种子：已清空旧设定圣经/世界状态，将重新构建')
     await persistState()
     void runPipeline()
   }
@@ -1188,7 +1244,11 @@ export function useAutoNovel() {
     void runPipeline()
   }
 
-  function pause() { pauseRequested = true }
+  function pause() {
+    pauseRequested = true
+    // 立即反馈：黑盒实测点了暂停 UI 毫无动静，观感像按钮坏了
+    pushLog('已请求暂停：当前章写完后停下（写一章约 1-2 分钟）')
+  }
   function cancel() {
     cancelRequested = true
     pauseRequested = false
@@ -1206,6 +1266,12 @@ export function useAutoNovel() {
     const deadline = Date.now() + 5000
     while (running && Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 100))
+    }
+    if (running) {
+      // 僵尸管线（卡在某个不归的 await 上）：作废它的世代号并强制释放。
+      // 它醒来后所有写入点都会 stale 退出，碰不到新状态
+      runSeq++
+      running = false
     }
     // 有已写章节先备份一份：误点回滚不至于让烧掉的钱直接蒸发
     if (state.value.chapters.length > 0) {
