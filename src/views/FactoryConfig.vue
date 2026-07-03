@@ -294,9 +294,16 @@ function onFileSelected(e: Event) {
   const file = input.files?.[0]
   if (!file) return
   const reader = new FileReader()
-  reader.onload = () => {
+  reader.onload = async () => {
     config.styleTemplate = reader.result as string
-    showToast('success', `已从 ${file.name} 加载文风模板`)
+    config.styleEnabled = true
+    // 上传即落盘：之前只进内存、toast 却说"已加载"，用户不点保存重启就丢
+    try {
+      await store.saveConfig()
+      showToast('success', `已从 ${file.name} 加载文风模板并保存`)
+    } catch {
+      showToast('error', `模板已加载，但保存失败——请手动点"保存配置"`)
+    }
   }
   reader.onerror = () => showToast('error', '文件读取失败')
   reader.readAsText(file)

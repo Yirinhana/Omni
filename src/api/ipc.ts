@@ -88,6 +88,11 @@ export async function revealSharedFile(filename: string): Promise<void> {
   await invoke('reveal_shared_file', { filename })
 }
 
+/** 导出文本到任意路径；相对路径落到桌面。返回最终写入的绝对路径 */
+export async function exportTextFile(path: string, content: string): Promise<string> {
+  return await invoke('export_text_file', { path, content })
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // 状态持久化（每个工厂各自的 JSON 状态文件）
 // 返回值统一为字符串（Rust 端 `atomic_write` 写、`read_to_string` 读）

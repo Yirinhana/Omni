@@ -104,6 +104,24 @@ pub async fn write_binary_shared_file(filename: String, data: Vec<u8>) -> Result
 }
 
 #[tauri::command]
+pub async fn export_text_file(path: String, content: String) -> Result<String, String> {
+    let mut target = std::path::PathBuf::from(&path);
+    // 相对路径（用户只填了文件名）落到桌面，找不到桌面就落到用户主目录
+    if target.is_relative() {
+        let home = std::env::var("USERPROFILE").map_err(|e| e.to_string())?;
+        let desktop = std::path::Path::new(&home).join("Desktop");
+        let base = if desktop.is_dir() { desktop } else { std::path::PathBuf::from(home) };
+        target = base.join(target);
+    }
+    if let Some(parent) = target.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    }
+    atomic_write(&target, content).await?;
+    tracing::info!(target = "omni::export", path = %target.display(), "book exported");
+    Ok(target.display().to_string())
+}
+
+#[tauri::command]
 pub async fn open_shared_workspace() -> Result<(), String> {
     let path = shared_workspace_path(None)?;
     tokio::fs::create_dir_all(&path).await.map_err(|e| e.to_string())?;

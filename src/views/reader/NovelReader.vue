@@ -44,7 +44,26 @@
             <h3 class="work-title">{{ work.title }}</h3>
             <p class="work-meta">{{ work.chapterCount }}章 · {{ work.totalWords }}字</p>
             <p class="work-status">已生成：{{ work.generatedChapters }}章</p>
+            <button class="btn-export" @click.stop="openExport(work)">导出 TXT</button>
           </div>
+        </div>
+      </div>
+
+      <!-- 导出对话框 -->
+      <div v-if="exportingWork" class="export-mask" @click.self="exportingWork = null">
+        <div class="export-dialog">
+          <h3>导出《{{ exportingWork.title }}》</h3>
+          <p class="export-hint">
+            填绝对路径导出到任意位置；只填文件名则导出到<strong>桌面</strong>。
+          </p>
+          <input v-model="exportPath" class="export-input" spellcheck="false" />
+          <div class="export-actions">
+            <button class="btn-export-confirm" :disabled="exportBusy" @click="doExport">
+              {{ exportBusy ? '导出中…' : '导出' }}
+            </button>
+            <button class="btn-export-cancel" @click="exportingWork = null">取消</button>
+          </div>
+          <p v-if="exportResult" class="export-result">{{ exportResult }}</p>
         </div>
       </div>
     </div>
@@ -173,6 +192,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { exportTextFile } from '@/api/ipc'
 
 // 当前视图：bookshelf | reading
 const currentView = ref('bookshelf')
@@ -203,6 +223,39 @@ interface WorkItem {
 
 // 当前打开的作品
 const currentWork = ref<any>(null)
+
+// 导出对话框
+const exportingWork = ref<WorkItem | null>(null)
+const exportPath = ref('')
+const exportBusy = ref(false)
+const exportResult = ref('')
+
+function openExport(work: WorkItem) {
+  exportingWork.value = work
+  exportPath.value = `《${work.title}》.txt`
+  exportResult.value = ''
+}
+
+async function doExport() {
+  const work = exportingWork.value
+  if (!work || exportBusy.value) return
+  exportBusy.value = true
+  exportResult.value = ''
+  try {
+    const text = [
+      `《${work.title}》`,
+      `共 ${work.chapters.length} 章 · ${work.totalWords} 字`,
+      '',
+      ...work.chapters.map((c, i) => `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`)
+    ].join('\n')
+    const finalPath = await exportTextFile(exportPath.value.trim(), text)
+    exportResult.value = `已导出到：${finalPath}`
+  } catch (e: any) {
+    exportResult.value = `导出失败：${e?.message || e}`
+  } finally {
+    exportBusy.value = false
+  }
+}
 
 // 当前章节索引
 const currentChapterIndex = ref(0)
@@ -484,6 +537,69 @@ onMounted(() => {
   color: #667eea;
   margin: 0;
 }
+
+.btn-export {
+  margin-top: 8px;
+  padding: 4px 12px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn-export:hover { background: var(--accent); color: var(--paper); }
+
+.export-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.export-dialog {
+  width: 520px;
+  max-width: 90vw;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px 24px;
+}
+.export-dialog h3 { margin: 0 0 8px; font-family: var(--font-serif); color: var(--text); }
+.export-hint { font-size: 12px; color: var(--text-secondary); margin: 0 0 10px; }
+.export-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  background: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 12px;
+}
+.export-actions { display: flex; gap: 10px; }
+.btn-export-confirm {
+  padding: 6px 18px;
+  background: var(--accent);
+  color: var(--paper);
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn-export-confirm:disabled { opacity: 0.5; cursor: default; }
+.btn-export-cancel {
+  padding: 6px 18px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.export-result { font-size: 12px; color: var(--text-secondary); margin: 10px 0 0; word-break: break-all; }
 
 /* 阅读视图 */
 .reading-view {
