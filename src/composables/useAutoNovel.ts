@@ -621,7 +621,8 @@ async function callVolumeExpansion(
   volumeIndex: number,
   bookTitle: string,
   bibleText: string,
-  previousVolumeEnding: string
+  previousVolumeEnding: string,
+  usedTitles?: string[]
 ): Promise<AutoOutlineChapter[]> {
   const target = volumes[volumeIndex]
   const allSummary = volumes.map((v, i) => `${i === volumeIndex ? '→ ' : '  '}第${i + 1}卷《${v.title}》(${v.chapters_target}章)：${v.opening} → ${v.climax} → ${v.hook_to_next}`).join('\n')
@@ -642,6 +643,7 @@ async function callVolumeExpansion(
         keyCharacters: target.key_characters.join('、') || '(自由发挥)',
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
+        usedTitles: (usedTitles || []).join('、'),
         bible: bibleText
       })
     }],
@@ -658,13 +660,20 @@ async function callVolumeExpansion(
     throw new Error(`卷章纲 JSON 解析失败：${e?.message || e}`)
   }
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('卷章纲数组为空')
-  return parsed.slice(0, target.chapters_target).map((c: any, j: number) => ({
-    number: Number(c.number) || j + 1,
-    title: String(c.title || `第${j + 1}章`),
-    summary: String(c.summary || ''),
-    hook: String(c.hook || ''),
-    cool_point: String(c.cool_point || '')
-  }))
+  // 标题查重：prompt 已禁但模型偶尔仍撞，撞了就带卷号后缀（实测 110 章出 3 组撞名）
+  const seen = new Set((usedTitles || []))
+  return parsed.slice(0, target.chapters_target).map((c: any, j: number) => {
+    let title = String(c.title || `第${j + 1}章`)
+    if (seen.has(title)) title = `${title}·${volumeIndex + 1}卷`
+    seen.add(title)
+    return {
+      number: Number(c.number) || j + 1,
+      title,
+      summary: String(c.summary || ''),
+      hook: String(c.hook || ''),
+      cool_point: String(c.cool_point || '')
+    }
+  })
 }
 
 // ─── 长篇：档案师更新世界状态 ──────────────────────────────
@@ -673,16 +682,22 @@ async function callArchivist(
   chapterNumber: number,
   chapterTitle: string,
   chapterContent: string,
-  previousWorldState: string
+  previousWorldState: string,
+  forceCompact = false
 ): Promise<unknown> {
   streamClient.reset()
+  // 周期性硬压缩：1500 字上限靠 prompt 摁不住（实测 100 章涨到 ~5000 字符），
+  // 放任到 300 章会重新逼近输出预算截断线
+  const compactDirective = forceCompact
+    ? '\n\n【本次必须执行硬压缩】当前世界状态已超长。重写时压缩到 1200 中文字以内：次要角色合并成一条、已了结事件只保留一句结论、重复信息删除。主线角色现状与未收伏笔必须完整保留。'
+    : ''
   const result = await streamClient.invokeStream('Auditor_Prime', {
     system: buildArchivistSystemPrompt(),
     messages: [{
       role: 'user',
       content: buildArchivistUserPrompt({
         chapterNumber, chapterTitle, chapterContent, previousWorldState
-      })
+      }) + compactDirective
     }],
     temperature: 0.3,
     // 世界状态会随章数膨胀，思考型模型的思考 token 也算在这里——4096 会被截断
@@ -743,8 +758,14 @@ async function callChronicler(
     let { body, summary } = extractChapterSummary(cleaned)
     // 模型偶尔在正文开头输出 markdown 标题行（"# 章名"），藏本会显示原始井号
     body = body.replace(/^#{1,4}\s+[^\n]*\n+/, '').trim()
+    // 卷末章模型爱写"第X卷《…》完。"——绕过了完结标记禁令，剥掉
+    body = body.replace(/\n+第[〇零一二三四五六七八九十百0-9]{1,4}卷[^\n]{0,30}完[。.！]?\s*$/, '').trim()
     if (!body || body.length < 300) {
       throw new Error(`史官输出过短（${body.length}字），疑似失败`)
+    }
+    if (!summary) {
+      // 摘要行缺失会让后续章节的衔接输入变薄（实测 ~6% 章缺摘要），降级自动生成
+      summary = `结尾定格：${body.slice(-100).replace(/\s+/g, ' ')}`
     }
     return { body, summary }
   }
@@ -949,16 +970,20 @@ async function runPipeline() {
           await persistState()
           pushLog(`长篇：展开第 ${loc.volumeIndex + 1} 卷《${currentVolume.title}》的章纲（${currentVolume.chapters_target} 章）…`)
           try {
-            const prevEnding = state.value.chapters.length > 0
-              ? state.value.chapters[state.value.chapters.length - 1].summary
+            const lastCh = state.value.chapters[state.value.chapters.length - 1]
+            // 摘要 + 结尾原文都给：只给 140 字摘要时，新卷首章会把上一卷末章
+            // 的钩子场景静默跳过（实测 ch70→71 跳过了承诺给厄瑞斯的真相对话）
+            const prevEnding = lastCh
+              ? `摘要：${lastCh.summary || '(无)'}\n结尾原文：…${(lastCh.content || '').slice(-400)}`
               : ''
+            const usedTitles = state.value.chapters.map(c => c.title)
             let expanded: AutoOutlineChapter[] | null = null
             let expandErr = ''
             for (let attempt = 1; attempt <= 2; attempt++) {
               try {
                 const candidate = await callVolumeExpansion(
                   state.value.volumes, loc.volumeIndex,
-                  state.value.outline!.title, bibleText, prevEnding
+                  state.value.outline!.title, bibleText, prevEnding, usedTitles
                 )
                 // 少交章超过 20% 直接重试：收下会让 locateVolume（按目标数）
                 // 和 flat（按实际数）从这卷起整体错位
@@ -1138,7 +1163,7 @@ async function runPipeline() {
           let archErr = ''
           for (let attempt = 1; attempt <= 2; attempt++) {
             try {
-              nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText)
+              nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText, (i + 1) % 40 === 0)
               if (nextWorldState) break
               archErr = '档案师输出为空或无法解析为 JSON'
             } catch (e: any) {

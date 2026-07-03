@@ -121,11 +121,15 @@ export function buildVolumeChapterExpansionUserPrompt(opts: {
   volumeHookToNext: string
   keyCharacters: string
   keyConflicts: string
-  previousVolumeEnding?: string  // 上一卷最后一章摘要
+  previousVolumeEnding?: string  // 上一卷末章摘要 + 结尾原文
+  usedTitles?: string            // 全书已用章节标题（顿号分隔）
   bible: string
 }): string {
   const previousBlock = opts.previousVolumeEnding?.trim()
-    ? `\n【上一卷末章摘要（本卷首章须承接）】\n${opts.previousVolumeEnding.trim()}\n`
+    ? `\n【上一卷末章（本卷首章必须显式承接——把末章钩子的场景写出来或明确交代其结果，严禁用时间跳跃静默略过）】\n${opts.previousVolumeEnding.trim()}\n`
+    : ''
+  const usedTitlesBlock = opts.usedTitles?.trim()
+    ? `\n【全书已用章节标题（本卷所有标题禁止与之重复，卷内也禁止互相重复）】\n${opts.usedTitles.trim()}\n`
     : ''
   const bibleBlock = opts.bible.trim()
     ? `\n【设定圣经（严格遵守）】\n${opts.bible.trim()}\n`
@@ -143,7 +147,7 @@ ${opts.volumeAllOutlines}
 - 卷末钩子：${opts.volumeHookToNext}
 - 关键角色：${opts.keyCharacters}
 - 核心冲突：${opts.keyConflicts}
-${previousBlock}${bibleBlock}
+${previousBlock}${usedTitlesBlock}${bibleBlock}
 
 请直接输出符合 schema 的 ${opts.volumeChaptersTarget} 章细纲 JSON 数组。`
 }
