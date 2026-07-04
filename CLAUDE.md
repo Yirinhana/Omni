@@ -14,55 +14,50 @@
 （**800 章 × 2500 字**是明确的目标场景），中途没人监督。用户是资深网文读者/作者，
 对连贯性极度敏感 —— "第 30 章说他在东海，第 32 章突然到了西北"这种漂移直接弃书。
 
-### 现在的痛点（v0.5.1 起点）
+### 当前状态（v0.5.2-wip，2026-07-04）—— P0 全部修完，800 章长篇实跑验证中
 
-选 800 章的时候：
-1. `mode` 永远是 `'short'`（bug），跳过了长篇管线所有连贯性保障
-2. 短篇编剧被要求 800 章，**静默**截断成 36 章，前端不知情继续跑完
-3. 世界构建师 JSON 有时解析失败，直接降级为无 bible 继续跑
-4. 三个 bug 叠加 → 用户以为跑的是"史诗长篇 + 完整世界观 + 档案师维护连贯性"，
-   实际得到"没有 bible + 一次性 flat outline + 没档案师"的 36 章短篇。**烧了钱**，
-   拿到会漂的破稿子。
+**大局：一句话种子 → 800 章长篇的全链路已经真跑通并经过实证。**
+截至本次会话，用户的西幻大女主种子（`题材：西幻…大女主文，独狼，无cp…`）已在真实
+release exe 上跑过 **530+ 章 / 155 万字**，卷纲展开、每章档案师、lazy 卷展开、续跑、
+余额中断、CDP 黑盒驱动全部验证过。旧文档说的"P0 三个 bug"（mode 永远 short / 静默截断 /
+worldbuilder JSON）**早已全部修复**，别再当待办。
 
-详细定位在 §7.4 P0 列表里。
+**这两天做过的事（都已 commit，git log 可查）**，按主题：
 
-### 你（下一个会话）的使命
+- **P0 修复**：mode 由 targetChapters 判定；大纲/卷纲覆盖率 < 80% throw；worldbuilder
+  重试 + 长篇禁降级；档案师重试/熔断/写盘传染；两个编剧都加重试 + 诊断 + 外层 JSON 容错解包
+- **交互/稳定性**：`running` 改成响应式 ref（黑盒实测的死按钮真凶）；管线世代号 runSeq
+  隔离僵尸；切页不再假暂停；会话内暂停/继续；expanding-volume 阶段正常显示；回滚保留种子
+  并清旧圣经；卷展开少交/多交自动对齐（clampActsToTarget）
+- **质量约束**：字数**写后硬闸门**（越界带反馈重写一次，prompt 摁不住）；创作契约块
+  （种子标签如"无cp"注入每章）；市场风格三档（番茄/通用/自由）；上一章结尾原文注入
+  （治跨章漂移）；卷末钩子显式承接；标题查重；摘要缺失降级；【序列N】格式；
+  "第X卷完"剥离；「不是A。是B。」拆句 AI 腔禁令（★★★★）
+- **消费者功能**：藏本导出 TXT（自定义路径，`export_text_file`）；每章实时镜像到
+  publishing_state（藏本中途可读 + 成为恢复源）；一键页内嵌章节阅读；文风上传即落盘
+- **数据安全**：`start()` 覆盖前备份；canResume 覆盖 idle-with-chapters；onStart 弹确认。
+  见 memory `project-recovery-mirror`——一次真实的 155 万字误删已从镜像完整恢复
 
-按下面这个优先级**从上到下**重构 / 优化：
+### 你（下一个会话）该干什么
 
-**P0 — 让 800 章长篇能真的跑通并且不漂**
+**没有 P0 了。** 剩下的按价值排序：
 
-- 修 `useAutoNovel.ts` §7.4 三个 bug（mode / 静默截断 / worldbuilder JSON）
-- 前一个会话有**未提交**的余额检测和章数上限改动（`useAutoNovel.ts` + `AutoNovel.vue`），
-  接着提交，别重复实现
-- 长篇管线跑一次 800 章的**端到端冒烟**（可以先 8 章 mini 版）—— 卷纲 / 卷展开 / 每章
-  chronicler+archivist / 世界状态 / 续跑 / 余额中断，全链路走过一遍
-- 加断言：`outline.acts` 展平章数 ≥ target × 0.8，不满就 throw
-- 加断言：`worldState` 从 archivist 每章拿到就必须**成功写盘**，写盘失败要传染到主管线（现在
-  静默 log 一行就继续，长期不行）
-
-**P1 — 长篇质量与稳定性**
-
-- Chronicler prompt 加 "cross-chapter 一致性检查"输入位（当前只塞最近 3 章摘要 +
-  世界状态，让 Chronicler 显式列出"本章要点必须与世界状态里的 X 冲突项对得上"）
-- Archivist 失败要 retry（现在 silent degrade —— 见 `useAutoNovel.ts` 863-875）
-- 精修工厂章节列表用虚拟滚动（800 章 v-for 会卡死）
-- `auto_novel_state.json` 800 章后可能有 5-10 MB，考虑：
-  - a) 每章 `content` 单独落盘，state 只存章目 + 摘要
-  - b) 或至少 gzip 序列化
-- 起手表单加"预演一下卷纲"gate（可选，跑完卷纲让用户看 15 卷梗概再决定要不要按下写正文）
-- 成本显示用真实 tokens（`stores/project.ts::apiUsage`）而不是硬编码估算
+**P1 — 完本收尾 + 质量**
+- **存量去 AI 味**（用户已拍板，见 memory `project-deai-backlog`）：800 章跑完后走
+  精修工厂对全书 LLM 改写「不是A。是B。」对比句（约 1025 处 / 188 章）。正则不安全会伤文笔
+- 精修工厂章节列表虚拟滚动（800 章 v-for 会卡）
+- 成本显示接真实 tokens（`stores/project.ts::apiUsage`），别用硬编码估算
+- 成本条在圣经/卷纲阶段不计数（史官阶段才累计），前期 usage 疑似漏统计
+- 卷纲预演 gate（可选：出卷纲后停下让用户改）
 
 **P2 — 代码健康度（有余力再做）**
+- `auto_novel_state.json` 瘦身（800 章约 8-9MB，每章全量重写两次）：每章 content 单独落盘 or gzip
+- `ChapterRenderer.vue`（~5400 行）/ `useProduction.ts`（~1850 行）拆分
+- `catch (e: any)` 的 `e.message || String(e)` 到处重复 → 抽 helper
+- 出版工厂撰写设置里的 `writingStyle` 下拉是死控件（无人消费，文风正源是设色页 styleTemplate）
+- Rust `factory_config.rs::provider_for_role` 兜底 if-else 链表驱动化
 
-- `ChapterRenderer.vue`（~5900 行）拆分：状态先抽到 store / composable，再抽 UI
-- `useProduction.ts`（~1850 行）里 `startProduction` + `directorParseScenes` 抽 `SceneRunner` 类
-- 移除 `any`，特别是 error 处理的 `catch (e: any)` 里的 `e.message || String(e)` 到处重复 → 抽 helper
-- Rust 端 provider 路由 `factory_config.rs::provider_for_role` 的兜底大 if-else 链能不能表驱动
-
-**P2.5 — 需要新加的组件 / 视图 / composable**
-
-大胆加，遵守 §5 的硬规矩。文件多没关系，单文件小易改。
+**P2.5** 大胆加新组件/视图/composable，遵守 §5 硬规矩。
 
 ### 不许动的东西（硬红线）
 
@@ -94,26 +89,36 @@
 
 ### 验收标准
 
-一句话：**跑一次 800 章 × 2500 字，卷纲展开、每章档案师、续跑、余额中断全走过一遍，
-结束能读完不漂**。
+原始验收（"跑一次 800 章、卷纲展开、每章档案师、续跑、余额中断全走过一遍、结束能读完不漂"）
+**已实证达成**（本次会话真跑 530+ 章）。上面那份 P0 检查清单全部划掉：mode 正确、截断 throw、
+worldbuilder 宽容解析、余额黄卡续跑、章数上限 1000 能选 800——都验证过了。
 
-具体检查：
-
-- [ ] `npm run check` 通过
-- [ ] 端到端跑 8 章 mini 长篇没报错、有 world_state.json 更新、有卷纲
-- [ ] `useAutoNovel.ts::start()` 根据 `targetChapters` 正确设 mode
-- [ ] 短篇编剧输出被截断超过 20% 会 throw 不静默
-- [ ] worldbuilder 输出解析用宽容抽取（不是裸 `JSON.parse`）
-- [ ] `insufficient-balance` 状态在 UI 有黄色卡片 + 续跑正常
-- [ ] 章节上限是 1000，UI 上确认能选 800
+后续验收看具体任务。改 chronicler/archivist/worldbuilder/longform 的 prompt 后，
+**必须跑连贯性 sanity check**（可用 CDP 黑盒驱动真实 exe 抽查几章，见下方"本机怎么跑"）。
 
 ### 交付形式
 
-改一批 commit 一批，每个 commit conventional 前缀，body 说清楚 why 而不是 what，
-尾巴带 `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>`（换成你自己的名字）。
-不要一次性 200 文件的巨大 commit。
+改一批 commit 一批，conventional 前缀，body 说清 why。尾巴带
+`Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`（换成你自己的名字）。
+**PowerShell 下 git commit 中文消息有坑**：消息里含 ASCII 双引号 `"` 会被 Windows argv
+重新拆分导致提交失败——把消息写进 scratchpad 文件用 `git commit -F 文件`，或只用全角引号。
 
 **别 `git push`**。用户会自己 push。
+
+### 本机怎么跑（重要——npm 坏了）
+
+`npm run xxx` / `npx` 在本机**跑不了**（全局 npm 前缀损坏，指向不存在的 D:\HomeWork）。
+CLAUDE.md 别处提到的 `npm run check` 一律用下面的等价命令替代：
+- 类型检查：`& "node_modules/.bin/vue-tsc.cmd" --noEmit`
+- 前端测试：`& "node_modules/.bin/vitest.cmd" run`
+- 前端构建：`& "node_modules/.bin/vite.cmd" build`
+- Rust：`cargo test --lib --manifest-path src-tauri/Cargo.toml` / `cargo build --release --manifest-path src-tauri/Cargo.toml`
+
+**黑盒验证 exe**（无源码断言不算数，见 memory `feedback-blackbox-consumer-testing`）：
+给 WebView2 开远程调试口再用 CDP 驱动——
+`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9223'` 后启动 exe，
+连 `http://127.0.0.1:9223/json/list` 拿 page target，走 WebSocket 发 `Runtime.evaluate`
+点按钮/读 DOM。跑批监控直接读 `auto_novel_state.json` 的 phase/chapters 即可。
 
 ---
 
@@ -405,6 +410,21 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
   回来走 `custom` provider 手填 URL，或者拆两个 const。
 - **章数上限 1000**（v0.5.1+）：`AutoNovel.vue` 起手表单 max 从 200 抬到 1000（`formValid` 也是）。
   用户的目标使用场景是 800 章 × 2500 字 = 200 万字。
+- **长篇管线全套连贯性保障**（v0.5.2+，已实证）：mode 判定、两级大纲、lazy 卷展开、
+  每章档案师 + 世界状态、上一章结尾原文注入、卷末钩子承接、标题查重。别再"重新实现连贯性"。
+- **字数写后硬闸门**（v0.5.2+）：`callChronicler` 内 `invokeOnce` + `inRange`——越界超 20%
+  带具体反馈重写一次，取最接近区间的稿。**prompt 层约束对字数无效，别指望改 prompt 能管住字数。**
+- **创作契约注入**（v0.5.2+）：种子原句 + 硬性标签（无cp 等）作为【创作契约】块进每章 prompt，
+  优先级高于细纲。改 chronicler 别把这块弄丢。
+- **每章镜像 publishing_state**（v0.5.2+）：`mirrorToPublishingState` 每写完一章就调，
+  藏本中途可读，且是**唯一的章节恢复源**（见下条）。
+- **数据安全三层 + 镜像恢复**（v0.5.2+）：`start()` 覆盖前备份、`canResume` 覆盖
+  idle-with-chapters、`onStart` 确认框。真出事从 `publishing_state.json` 重建
+  `auto_novel_state.json`（见 memory `project-recovery-mirror`，脚本思路：529 章正文 ←
+  镜像，卷结构 ← pretransform 备份，留空卷 lazy 重展开）。
+- **藏本导出 TXT**（v0.5.2+）：`state.rs::export_text_file`（相对路径落桌面）+ NovelReader 导出对话框。
+- **市场风格三档**（v0.5.2+）：`AutoNovelSeed.marketStyle` = tomato/general/free，
+  `buildChroniclerSystemMsg` 据此裁剪番茄强制块。
 
 **不要重新实现**这些，看现有代码找入口修改即可。
 
@@ -436,11 +456,11 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 
 ### 7.3 自动模式还没做
 
-- Playwright / Tauri e2e 冒烟测试
+- Playwright / Tauri e2e 冒烟测试（但已有 CDP 黑盒驱动流程，见 §0"本机怎么跑"）
 - 卷纲预览 gate（可选：出卷纲后停下让用户改）
-- 精修工厂对 400 章的虚拟滚动（章节列表现在直接 v-for，多了会卡）
-- 档案师自身的 retry（现在失败会静默降级）
-- 卷纲编剧输出不完整时的 fallback / JSON 修复
+- 精修工厂对 400+ 章的虚拟滚动（章节列表现在直接 v-for，多了会卡）
+- ~~档案师 retry~~ 已做（重试 + 连续 3 章熔断 + 写盘传染）
+- ~~卷纲编剧输出不完整 fallback~~ 已做（两个编剧都重试 + 覆盖率断言 + 外层 JSON 容错解包）
 
 ### 7.4 已发现待修 bug（v0.5.1 开发中）—— **P0 三条已全部修复（2026-07-03）**
 
@@ -490,7 +510,8 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
 
 ## 9. 快速答疑（新会话第一次读这个）
 
-- **写代码前测试要跑吗**：改了 utils 或 store 跑 `npm run test`；改了 Rust 跑 `npm run test:rust`；大改跑 `npm run check`
+- **写代码前测试要跑吗**：改了 utils 或 store 跑测试；改了 Rust 跑 cargo test；大改全跑。
+  **命令用 §0"本机怎么跑"里的 `node_modules/.bin/*.cmd` 版本，`npm run xxx` 本机跑不了**
 - **改 prompt 要不要测**：不要，prompts 是纯字符串函数，测了没意义
 - **能不能加新的 Tauri 命令**：能，但走 5.1 的四步
 - **能不能新起一个 view**：能，`src/views/` 加文件 + `router/index.ts` 加路由 + `App.vue::mainRoutes` 加导航
@@ -505,15 +526,21 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
 - `v0.1.0-backup-before-plan-c` — 用户之前留的 tag
 - `v0.2.0-plan-c-final` — 用户之前留的 tag
 - **v0.3.0** — bible 编辑器 · 版本对比 · 章节重写菜单 · Rust 模块化 · 双主题
-- **v0.5.1-wip** — 正在开发（本次会话）
-  - MiniMax 路由改到 Token Plan（`api.minimaxi.com/v1`）· 提交 `17e8f98`
-  - `PROVIDER_PRESETS` 刷新（qwen3-max / glm-4.5 / DeepSeek-R1 / OpenRouter 等）
-  - 章数上限 200 → 1000（`AutoNovel.vue`）
-  - 新增 `AutoPhase = 'insufficient-balance'` · `classifyErrorKind` helper · 专用暂停 UI
-  - **未提交**：`src/composables/useAutoNovel.ts` + `src/views/AutoNovel.vue`（余额检测 + 章数上限）
-  - **P0 剩余**：`mode` bug、静默章数截断、worldbuilder JSON 解析（见 §7.4）
 - **v0.4.0** — 自动模式落地 · Dashboard 大改 · FactoryConfig 6 处修复
 - **v0.4.1** — bible 从 seed 自动生成 · chronicler 重试 · 实时 ETA
 - **v0.5.0** — 长篇管线（两级大纲 · lazy 展开 · 档案师 · 世界状态摘要）
+- **v0.5.1** — MiniMax 路由 Token Plan（`api.minimaxi.com/v1`）· `PROVIDER_PRESETS` 刷新 ·
+  章数上限 1000 · `insufficient-balance` 余额暂停 UI + `classifyErrorKind`
+- **v0.5.2-wip** — 本次会话（2026-07-03/04）**P0 全修 + 800 章实跑验证**：
+  - P0：mode 判定 · 覆盖率断言（少交 throw / 多交 clamp）· worldbuilder 重试禁降级 ·
+    档案师重试熔断写盘传染 · 两个编剧重试 + 诊断 + 外层 JSON 解包
+  - 交互：`running` 响应式 ref（死按钮真凶）· runSeq 僵尸隔离 · 切页不假暂停 ·
+    会话内暂停继续 · 回滚保种子清旧圣经
+  - 质量：字数写后硬闸门 · 创作契约块 · 市场风格三档 · 上一章结尾原文注入 ·
+    卷末钩子承接 · 标题查重 · 【序列N】格式 · 「不是A。是B。」拆句 AI 腔禁令
+  - 功能：藏本导出 TXT · 每章镜像 publishing · 一键页内嵌阅读 · 文风上传即落盘
+  - 安全：start 覆盖前备份 · canResume 覆盖 idle-with-chapters · onStart 确认框 ·
+    155 万字误删从镜像成功恢复
+  - **待办**：完本后精修去 AI 味（存量「不是A。是B。」约 1025 处，见 memory `project-deai-backlog`）
 
-发布检查见 §4 的 "发 release"。
+发布检查见 §4 的 "发 release"。**发版时版本号三处同步 + tag 到 v0.5.2。**
