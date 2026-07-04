@@ -702,7 +702,9 @@ async function callArchivist(
     temperature: 0.3,
     // 世界状态会随章数膨胀，思考型模型的思考 token 也算在这里——4096 会被截断
     maxTokens: 8192
-  }, 120_000, 'auto-archivist')
+    // 700+ 章时世界状态大、思考型模型慢，120s 会零星超时（实测 728/730/734 章）。
+    // 放宽到 240s；档案师本就有重试 + 非连续失败不熔断，放宽后基本不会漏更新
+  }, 240_000, 'auto-archivist')
   // throw 而不是 return null：余额/auth 类错误必须能被上层 classifyErrorKind 分流
   if (!result.success) {
     throw new Error(`档案师调用失败：${result.error || '未知错误'}`)
