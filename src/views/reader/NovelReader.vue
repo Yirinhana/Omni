@@ -52,14 +52,19 @@
       <!-- 导出对话框 -->
       <div v-if="exportingWork" class="export-mask" @click.self="exportingWork = null">
         <div class="export-dialog">
-          <h3>导出《{{ exportingWork.title }}》</h3>
+          <h3>导出《{{ exportingWork.title }}》· {{ exportingWork.chapters.length }}章</h3>
+          <div class="export-modes">
+            <label><input type="radio" value="single" v-model="exportMode" @change="onModeChange" /> 整本单文件</label>
+            <label><input type="radio" value="perChapter" v-model="exportMode" @change="onModeChange" /> 每章一个 txt（推荐大部头）</label>
+          </div>
           <p class="export-hint">
-            填绝对路径导出到任意位置；只填文件名则导出到<strong>桌面</strong>。
+            <template v-if="exportMode === 'single'">填绝对路径导出到任意位置；只填文件名则落到<strong>桌面</strong>。</template>
+            <template v-else>填目标<strong>文件夹</strong>（绝对路径任意位置，只填名字则建在<strong>桌面</strong>），每章一个 txt 写进去。</template>
           </p>
           <input v-model="exportPath" class="export-input" spellcheck="false" />
           <div class="export-actions">
             <button class="btn-export-confirm" :disabled="exportBusy" @click="doExport">
-              {{ exportBusy ? '导出中…' : '导出' }}
+              {{ exportBusy ? exportProgress : '导出' }}
             </button>
             <button class="btn-export-cancel" @click="exportingWork = null">取消</button>
           </div>
@@ -227,13 +232,25 @@ const currentWork = ref<any>(null)
 // 导出对话框
 const exportingWork = ref<WorkItem | null>(null)
 const exportPath = ref('')
+const exportMode = ref<'single' | 'perChapter'>('single')
 const exportBusy = ref(false)
 const exportResult = ref('')
+const exportProgress = ref('导出中…')
+
+// Windows 文件名非法字符 \ / : * ? " < > | → 下划线
+function safeName(s: string): string {
+  return (s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || '未命名'
+}
 
 function openExport(work: WorkItem) {
   exportingWork.value = work
-  exportPath.value = `《${work.title}》.txt`
   exportResult.value = ''
+  onModeChange()
+}
+
+function onModeChange() {
+  const t = exportingWork.value?.title || '未命名'
+  exportPath.value = exportMode.value === 'single' ? `《${t}》.txt` : `《${t}》`
 }
 
 async function doExport() {
@@ -242,18 +259,35 @@ async function doExport() {
   exportBusy.value = true
   exportResult.value = ''
   try {
-    const text = [
-      `《${work.title}》`,
-      `共 ${work.chapters.length} 章 · ${work.totalWords} 字`,
-      '',
-      ...work.chapters.map((c, i) => `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`)
-    ].join('\n')
-    const finalPath = await exportTextFile(exportPath.value.trim(), text)
-    exportResult.value = `已导出到：${finalPath}`
+    if (exportMode.value === 'single') {
+      const text = [
+        `《${work.title}》`,
+        `共 ${work.chapters.length} 章 · ${work.totalWords} 字`,
+        '',
+        ...work.chapters.map((c, i) => `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`)
+      ].join('\n')
+      const finalPath = await exportTextFile(exportPath.value.trim(), text)
+      exportResult.value = `已导出到：${finalPath}`
+    } else {
+      const dir = exportPath.value.trim().replace(/[\\/]+$/, '')
+      const pad = String(work.chapters.length).length
+      let lastPath = ''
+      for (let i = 0; i < work.chapters.length; i++) {
+        const c = work.chapters[i]
+        exportProgress.value = `导出中… ${i + 1}/${work.chapters.length}`
+        const num = String(i + 1).padStart(pad, '0')
+        const fname = `第${num}章 ${safeName(c.title)}.txt`
+        const body = `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`
+        lastPath = await exportTextFile(`${dir}/${fname}`, body)
+      }
+      const folder = lastPath.replace(/[\\/][^\\/]*$/, '')
+      exportResult.value = `已导出 ${work.chapters.length} 个 txt 到：${folder}`
+    }
   } catch (e: any) {
     exportResult.value = `导出失败：${e?.message || e}`
   } finally {
     exportBusy.value = false
+    exportProgress.value = '导出中…'
   }
 }
 
@@ -568,6 +602,8 @@ onMounted(() => {
   padding: 20px 24px;
 }
 .export-dialog h3 { margin: 0 0 8px; font-family: var(--font-serif); color: var(--text); }
+.export-modes { display: flex; gap: 16px; margin: 4px 0 10px; font-size: 13px; color: var(--text); }
+.export-modes label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .export-hint { font-size: 12px; color: var(--text-secondary); margin: 0 0 10px; }
 .export-input {
   width: 100%;
