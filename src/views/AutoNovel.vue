@@ -355,6 +355,16 @@ onMounted(async () => {
 })
 
 async function onStart() {
+  // 拦一道：还有上次的章节没跑完时，开始生成会另起新书。让用户明确确认，
+  // 别再发生"误点停止→习惯性点开始生成→覆盖已写内容"
+  if (state.value.chapters.length > 0) {
+    const ok = confirm(
+      `检测到上次还有 ${state.value.chapters.length} 章未跑完。\n` +
+      `"开始生成"会另起一本新书（旧章节会自动备份到 shared_workspace）。\n` +
+      `想接着写上次的，请点"取消"再点"继续上次未完成"。\n\n确定要另起新书吗？`
+    )
+    if (!ok) return
+  }
   const seed: AutoNovelSeed = {
     seedSentence: seedSentence.value.trim(),
     title: title.value.trim() || undefined,

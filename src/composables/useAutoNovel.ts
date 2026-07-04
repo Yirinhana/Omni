@@ -1253,7 +1253,10 @@ export function useAutoNovel() {
     // 有 seed 就能续：大纲阶段就失败时 outline/chapters 都是空的，
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
-      && !!state.value.seed)
+      && !!state.value.seed) ||
+    // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
+    // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
+    (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
   ))
 
   /**
@@ -1272,6 +1275,14 @@ export function useAutoNovel() {
 
   async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number }) {
     if (!canStart.value) return
+    // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
+    // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
+    if (state.value.chapters.length > 0) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      try {
+        await writeSharedFile(`auto_novel_state.backup-${stamp}-beforestart.json`, JSON.stringify(state.value, null, 2))
+      } catch { /* 备份失败不拦截 */ }
+    }
     // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
     // 老版本残留的工作区走这里兜底）
     const prevSeedSentence = state.value.seed?.seedSentence
