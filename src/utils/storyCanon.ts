@@ -152,6 +152,17 @@ export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[]
   return parts.join('\n\n')
 }
 
+/**
+ * 从格式化后的设定圣经文本里剥掉【人物卡】段（洞8）：
+ * 有了角色卡后，bible 只保留世界（规则/派系/物品/时间线），人物唯一权威是 canon.cards，
+ * 双份人物信息会互相打架。
+ */
+export function stripBibleCharacterSection(bibleText: string): string {
+  if (!bibleText) return bibleText
+  // 段落以 【人物卡】 开头，延伸到下一个 【 或文本末尾
+  return bibleText.replace(/【人物卡】[\s\S]*?(?=【|$)/g, '').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 /** 把状态表里"谁已死/在哪"格式化进规划层 prompt */
 export function formatStatusForPrompt(status: StoryStatus): string {
   const rows = Object.entries(status).map(([name, s]) => `- ${name}：${s.aliveState}${s.location ? ` @${s.location}` : ''}${s.situation ? `（${s.situation}）` : ''}`)

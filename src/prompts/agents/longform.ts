@@ -157,31 +157,29 @@ ${previousBlock}${usedTitlesBlock}${bibleBlock}
 export function buildArchivistSystemPrompt(): string {
   return `你是长篇小说的档案师。
 输入：当前世界状态摘要（可能为空）+ 刚写完的一章正文 + 章号。
-输出：严格 JSON 对象，更新后的世界状态摘要。整份摘要控制在 800-1500 中文字内。
+输出：严格 JSON 对象。**人物的身份/性格由角色卡管理，你不维护人物小传**；
+你负责：①世界剧情摘要 ②本章人物状态变化 ③本章出场人物名单 ④首次登场的新人物。
 
 JSON schema：
 {
-  "characters": {
-    "主角名": "当前位置 / 目前状态 / 掌握信息 / 近期心结（一句话）",
-    "配角名": "..."
+  "world": {
+    "plot_state": "当前主线走到哪一步（一句话）",
+    "unresolved_foreshadowing": ["伏笔条目（章号+内容）"],
+    "resolved_foreshadowing": ["已收的伏笔（章号）"],
+    "key_items": { "宝物/道具名": "持有者 + 状态" },
+    "timeline_advance": "距离上次摘要，时间推进了多久（一句话）"
   },
-  "factions": {
-    "势力名": "当前立场 / 与主角关系 / 剩余关键成员"
-  },
-  "plot_state": "当前主线走到哪一步（一句话）",
-  "unresolved_foreshadowing": ["伏笔条目1（章号+内容）", "伏笔条目2"],
-  "resolved_foreshadowing": ["已收的伏笔（章号）"],
-  "key_items": {
-    "宝物/道具名": "持有者 + 状态"
-  },
-  "timeline_advance": "距离上次摘要，时间推进了多久（一句话）"
+  "characters_in_chapter": ["本章实际出场的人物名（有名有姓的都列）"],
+  "new_characters": [ { "name": "首次登场的新人物名", "brief": "一句话（身份+与主角关系）" } ],
+  "status_updates": {
+    "人物名": { "location": "当前位置", "aliveState": "活|死|囚|失踪", "situation": "当前处境一句", "knows": "新获知的关键信息（无则空）" }
+  }
 }
 
 要求：
-- 保留旧摘要里所有未失效条目，只更新/追加变化
-- 【硬上限】整份摘要不得超过 1500 中文字。快超时必须压缩：次要角色合并成一条、
-  已了结的事件只留一句结论、多余细节删掉。主线角色和未收伏笔永远保留
-- 主要角色不能凭空消失；死亡/离场必须写在状态里（"已在 X 章死亡"）
+- status_updates 只写**本章发生了变化**的人物；死亡/被囚/失踪必须记（aliveState）
+- world 摘要【硬上限】800 中文字，快超就压缩：已了结事件只留一句结论
+- 保留旧摘要里未失效的伏笔条目
 - 严禁编造章中没提到的事
 - 严禁输出 markdown 包装，直接以 { 开头输出 JSON`
 }
@@ -210,14 +208,8 @@ export function formatWorldStateForPrompt(state: unknown): string {
   const s = state as any
   const parts: string[] = []
   if (s.plot_state) parts.push(`主线：${s.plot_state}`)
-  if (s.characters && typeof s.characters === 'object') {
-    const rows = Object.entries(s.characters).map(([k, v]) => `- ${k}：${v}`)
-    if (rows.length > 0) parts.push('人物：\n' + rows.join('\n'))
-  }
-  if (s.factions && typeof s.factions === 'object') {
-    const rows = Object.entries(s.factions).map(([k, v]) => `- ${k}：${v}`)
-    if (rows.length > 0) parts.push('势力：\n' + rows.join('\n'))
-  }
+  // 人物/势力段有意不再输出（即使旧文件里有）：人物唯一权威是角色卡+状态表（canon），
+  // 双份人物信息会互相打架——见 v2 设计洞5/洞8
   if (Array.isArray(s.unresolved_foreshadowing) && s.unresolved_foreshadowing.length > 0) {
     parts.push('未收伏笔：\n' + s.unresolved_foreshadowing.map((x: any) => `- ${x}`).join('\n'))
   }

@@ -38,6 +38,36 @@ ${opts.bible ? `已有设定圣经参考（只取世界规则/派系/物品，�
 请产出符合 schema 的 canon JSON，务必列全所有主次角色卡。`
 }
 
+/** 洞1：中途登场角色达阈值 → 据已积累的上下文补建完整角色卡（登场即钉的延迟版） */
+export function buildPromoteCardSystemPrompt(): string {
+  return `你是长篇小说的总设定师。一个中途登场的角色戏份已足够重要，需要为它补建一张**与现有 canon 一致**的完整角色卡，此后该角色的身份被永久钉死。
+输出：严格 JSON 单个对象，禁止 markdown，直接以 { 开头。schema 与 canon.cards 元素一致：
+{ "name":"沿用正文里已用的名字，不许改名", "aliases":[], "role":"secondary",
+  "gender":"", "race":"", "appearance":"", "background":"",
+  "attributes": { "与本书题材一致的身份/力量字段": "值" },
+  "personality":"", "speechStyle":"",
+  "relationships":[{"who":"已有角色名","as":"关系"}],
+  "motivation": { "core":"", "root":"", "throughLine":"", "redLine":"", "evolution":"" },
+  "secret":"" }
+硬规矩：
+- name 必须与正文已用的一致；attributes 字段名沿用现有 canon 卡的题材字段；
+- 只依据给你的登场上下文推断，不与已确立事实矛盾，不发明与现有卡冲突的关系。`
+}
+
+export function buildPromoteCardUserPrompt(opts: {
+  name: string; brief: string; contexts: string; existingCardsDigest: string
+}): string {
+  return `要建卡的角色：${opts.name}${opts.brief ? `（${opts.brief}）` : ''}
+
+【该角色的登场上下文（近章摘要）】
+${opts.contexts}
+
+【现有 canon 角色卡摘要（保持题材字段与关系一致）】
+${opts.existingCardsDigest}
+
+请输出该角色的完整角色卡 JSON。`
+}
+
 export function buildCanonReviewSystemPrompt(): string {
   return `你是监制，审校故事 canon 表的内部一致性与动机合理性。只看给你的表，不写正文。
 检查：

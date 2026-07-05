@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   createEmptyCanon, findCard, upsertRoster, shouldPromote, appendLedger,
   deadCharacters, formatCardsForPrompt, formatStatusForPrompt, emptyMotivation,
+  stripBibleCharacterSection,
   type StoryCanon, type StoryStatus
 } from './storyCanon'
 
@@ -82,6 +83,25 @@ describe('formatCardsForPrompt', () => {
     expect(t).toContain('追猎洛娅')
     expect(formatCardsForPrompt(sample(), ['不相关'])).not.toContain('厄瑞斯')
     expect(formatCardsForPrompt(sample(), ['厄瑞斯'])).toContain('厄瑞斯')
+  })
+})
+
+describe('stripBibleCharacterSection', () => {
+  it('剥掉人物卡段，保留前后段', () => {
+    const bible = '【世界规则】\n· 规则A：内容\n\n【人物卡】\n· 张三：性格\n· 李四：动机\n\n【派系势力】\n· 华山：立场'
+    const t = stripBibleCharacterSection(bible)
+    expect(t).toContain('世界规则')
+    expect(t).toContain('派系势力')
+    expect(t).not.toContain('人物卡')
+    expect(t).not.toContain('张三')
+  })
+  it('人物卡在末尾也能剥', () => {
+    const t = stripBibleCharacterSection('【世界规则】\n· A\n\n【人物卡】\n· 张三：x')
+    expect(t).not.toContain('张三')
+    expect(t).toContain('世界规则')
+  })
+  it('无人物卡段原样返回', () => {
+    expect(stripBibleCharacterSection('【世界规则】\n· A')).toBe('【世界规则】\n· A')
   })
 })
 

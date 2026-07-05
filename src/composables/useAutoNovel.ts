@@ -27,14 +27,15 @@ import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from '@/utils/autoNovelGuards'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
-  findCard, upsertRoster, shouldPromote,
+  findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
   type StoryCanon, type StoryStatus, type CanonCard
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
-  buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt
+  buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
+  buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt
 } from '@/prompts/agents/canon'
 import {
   formatStudioBibleForPrompt,
@@ -778,10 +779,8 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
   return coerceCanon(parsed, seed)
 }
 
-function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
-  const canon = createEmptyCanon()
-  canon.protagonist = String(parsed.protagonist || seed.title || '主角')
-  canon.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).map((c: any): CanonCard => ({
+function coerceCard(c: any): CanonCard {
+  return {
     name: String(c.name || '').trim(),
     aliases: Array.isArray(c.aliases) ? c.aliases.map(String) : [],
     role: c.role === 'major' ? 'major' : 'secondary',
@@ -801,7 +800,13 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
       ? { core: String(c.motivation.core || ''), root: String(c.motivation.root || ''), throughLine: String(c.motivation.throughLine || ''), redLine: String(c.motivation.redLine || ''), evolution: String(c.motivation.evolution || '') }
       : { ...emptyMotivation(), core: String(c.motivation || '') },
     secret: c.secret ? String(c.secret) : undefined
-  })).filter((c: CanonCard) => c.name)
+  }
+}
+
+function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
+  const canon = createEmptyCanon()
+  canon.protagonist = String(parsed.protagonist || seed.title || '主角')
+  canon.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).map(coerceCard).filter((c: CanonCard) => c.name)
   // 主次角色进 roster（hasCard）
   canon.roster = canon.cards.map(c => ({ name: c.name, brief: c.motivation.core || c.background || '', hasCard: true, firstChapter: 0, appearances: 0 }))
   if (parsed.villainPlan?.truePlan) {
@@ -828,6 +833,41 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
     if (!parsed || typeof parsed !== 'object') return { ok: true, issues: [] }
     return { ok: parsed.ok !== false, issues: Array.isArray(parsed.issues) ? parsed.issues : [] }
   } catch { return { ok: true, issues: [] } }
+}
+
+/**
+ * 洞1：中途登场角色达提级阈值 → 据其登场上下文补建完整角色卡并钉死。
+ * 失败不致命（appearances 会继续涨，下一章自然重试）。
+ */
+async function promoteRosterCharacter(name: string, brief: string): Promise<void> {
+  const canon = state.value.canon
+  if (!canon || findCard(canon, name)) return
+  // 登场上下文：含该角色名的近章摘要（最多 5 条）
+  const contexts = state.value.chapters
+    .filter(c => (c.summary || '').includes(name) || (c.content || '').includes(name))
+    .slice(-5)
+    .map(c => `第${c.index + 1}章《${c.title}》：${c.summary}`)
+    .join('\n')
+  const digest = canon.cards.slice(0, 12).map(c => {
+    const attrs = Object.entries(c.attributes || {}).map(([k, v]) => `${k}:${v}`).join('，')
+    return `- ${c.name}${attrs ? `【${attrs}】` : ''}`
+  }).join('\n')
+  streamClient.reset()
+  const r = await streamClient.invokeStream('Architect', {
+    system: buildPromoteCardSystemPrompt(),
+    messages: [{ role: 'user', content: buildPromoteCardUserPrompt({ name, brief, contexts, existingCardsDigest: digest }) }],
+    temperature: 0.5, maxTokens: 4096
+  }, 120_000, 'auto-promote-card')
+  if (!r.success) throw new Error(`提级建卡失败：${r.error || '未知错误'}`)
+  const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
+  if (!parsed || typeof parsed !== 'object' || !parsed.name) throw new Error('提级建卡输出无法解析')
+  const card = coerceCard(parsed)
+  if (!card.name) throw new Error('提级建卡缺 name')
+  card.name = name // 强制沿用正文已用名，不许改名
+  const next = { ...canon, cards: [...canon.cards, card], roster: canon.roster.map(e => e.name === name ? { ...e, hasCard: true } : e), updatedAt: new Date().toISOString() }
+  state.value.canon = next
+  await writeSharedFile(CANON_FILE, JSON.stringify(next, null, 2))
+  pushLog(`角色提级建卡：${name}（登场达阈值，身份已钉死）`)
 }
 
 // ─── 短篇：原有 chronicler ─────────────────────────────────
@@ -1020,6 +1060,10 @@ async function runPipeline() {
         pushLog(`故事 canon 失败：${e?.message || e}（短篇降级：无 canon 继续）`)
       }
     }
+
+    // 洞8：有角色卡后，注入的圣经文本去掉人物段（人物唯一权威=canon），
+    // 只保留世界（规则/派系/物品/时间线）
+    if (state.value.canon) bibleText = stripBibleCharacterSection(bibleText)
 
     // Phase 1: 大纲（模式分叉）
     if (state.value.mode === 'long') {
@@ -1375,12 +1419,56 @@ async function runPipeline() {
             pushLog(`档案师第 ${attempt}/2 次失败：${archErr}`)
           }
           if (nextWorldState) {
-            state.value.worldState = nextWorldState
+            // v2 档案师输出：{ world, characters_in_chapter, new_characters, status_updates }
+            // 兼容旧 shape（顶层就是 world）
+            const out = nextWorldState as any
+            const world = out.world && typeof out.world === 'object' ? out.world : out
+            state.value.worldState = world
             // 写盘失败必须传染到主管线：世界状态丢了，后面每一章都在陈旧状态上漂
-            await writeSharedFile('world_state.json', JSON.stringify(nextWorldState, null, 2))
+            await writeSharedFile('world_state.json', JSON.stringify(world, null, 2))
+
+            if (state.value.canon) {
+              // ① 状态变化 → 角色状态表（人物存亡/位置唯一来源，洞5）
+              if (out.status_updates && typeof out.status_updates === 'object') {
+                const merged = { ...state.value.canonStatus }
+                for (const [rawName, u] of Object.entries<any>(out.status_updates)) {
+                  const card = findCard(state.value.canon, rawName)
+                  const key = card ? card.name : String(rawName).trim()
+                  if (!key) continue
+                  const prev = merged[key]
+                  merged[key] = {
+                    location: String(u?.location || prev?.location || ''),
+                    aliveState: (['活', '死', '囚', '失踪'].includes(u?.aliveState) ? u.aliveState : (prev?.aliveState || '活')),
+                    situation: String(u?.situation || prev?.situation || ''),
+                    knows: String(u?.knows || prev?.knows || ''),
+                    relationToProtagonist: prev?.relationToProtagonist || '',
+                    sinceChapter: i + 1
+                  }
+                }
+                state.value.canonStatus = merged
+                try { await writeSharedFile(STATUS_FILE, JSON.stringify(merged, null, 2)) } catch { /* 忽略 */ }
+              }
+              // ② 出场登记 + 新角色 → 花名册
+              const seen: string[] = Array.isArray(out.characters_in_chapter) ? out.characters_in_chapter.map(String) : []
+              const newcomers: Array<{ name: string; brief: string }> = Array.isArray(out.new_characters)
+                ? out.new_characters.map((n: any) => ({ name: String(n?.name || '').trim(), brief: String(n?.brief || '') })).filter((n: any) => n.name)
+                : []
+              let canonNext = state.value.canon
+              for (const n of newcomers) canonNext = upsertRoster(canonNext, n.name, i + 1, n.brief)
+              for (const nm of seen) canonNext = upsertRoster(canonNext, nm, i + 1)
+              state.value.canon = canonNext
+              // ③ 提级：登场达阈值且没卡 → 补建角色卡钉死（洞1）
+              for (const entry of canonNext.roster) {
+                if (!shouldPromote(entry, 3)) continue
+                try { await promoteRosterCharacter(entry.name, entry.brief) }
+                catch (e: any) { pushLog(`提级建卡 ${entry.name} 失败（下章自动重试）：${e?.message || e}`) }
+              }
+              try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
+            }
+
             await persistState()
             consecutiveArchivistFailures = 0
-            pushLog('世界状态已更新')
+            pushLog('世界状态/角色状态已更新')
           } else {
             consecutiveArchivistFailures++
             state.value.errors = [...state.value.errors, `第${i + 1}章档案师失败：${archErr}`]
