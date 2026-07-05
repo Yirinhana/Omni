@@ -214,6 +214,12 @@ let runSeq = 0
 // 单例 stream 客户端（收 SSE 事件），架构上等同 ChapterRenderer 里的用法
 const streamClient = useAgentStream()
 
+/** 故事 canon 注入块：拼进规划/写作 prompt，作为全书唯一权威事实。无 canon 返回空串。 */
+function canonPromptBlock(): string {
+  if (!state.value.canon) return ''
+  return `\n【故事 CANON·全书唯一权威，必须一致：主角父母/角色姓名与序列号唯一、禁止另造；不得规划或写"去找已死角色"】\n${formatCanonForPrompt(state.value.canon)}\n`
+}
+
 async function loadPersistedState() {
   // 管线活着时内存态是唯一真相：路由切回 /auto 触发的重载不能用盘上旧档
   // 盖掉它（否则 phase 被强降成 paused，UI 看起来像"一切换就暂停"）
@@ -601,7 +607,7 @@ async function callVolumeArchitectOnce(
         themes: seed.themes.join('、') || '无',
         targetChapters: seed.targetChapters,
         projectProfile: profileText,
-        bible: bibleText
+        bible: canonPromptBlock() + bibleText
       })
     }],
     temperature: 0.75,
@@ -661,7 +667,7 @@ async function callVolumeExpansion(
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
         usedTitles: (usedTitles || []).join('、'),
-        bible: bibleText
+        bible: canonPromptBlock() + bibleText
       })
     }],
     temperature: 0.7,
@@ -829,7 +835,7 @@ async function callChronicler(
     factoryConfig.getStyleSystemMsg() || undefined,
     seed?.marketStyle || 'tomato'
   )
-  const userMsg = buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  const userMsg = canonPromptBlock() + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
 
   const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
     streamClient.reset()
