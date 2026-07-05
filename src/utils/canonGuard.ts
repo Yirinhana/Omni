@@ -1,14 +1,11 @@
 // 机械校正：每章写完后，把正文里对 canon 实体的"字面错配"直接替换回权威值。
-// 只做高置信、强语境的替换（关系错名 / 角色配错序列号），绝不做全局裸替换。
-// 语义层的一致性由监制审表（LLM）负责；本模块只管字面，零 LLM 成本。
-import { type StoryCanon, findCanonCharacter } from './storyCanon'
+// 只做高置信替换：关系语境里把"已知 canon 名"误当母/父的错配、角色配错序列号。
+// 关键安全设计：关系错名只在被误用的名字本身是 canon 已知实体名时才替换——
+// 用精确名字 alternation，绝不猜名字边界，避免把"母亲最后/父亲三年"这种常见词误替换。
+// 语义层一致性由监制审表（LLM）负责；本模块只管字面，零 LLM 成本。
+import { type StoryCanon } from './storyCanon'
 
 export interface CanonChange { before: string; after: string; reason: string }
-
-// 名字惰性捕获 2-4 汉字 + 边界前瞻：名字后必须跟标点/助词/常见动词才收尾，
-// 避免把紧跟的动词（"赫拉站在" 的 站）吃进名字。歧义情形（名字后接罕见字）不触发。
-const NAME = '[\\u4e00-\\u9fa5]{2,4}?'
-const BOUND = '(?=[，。！？、；：…“”\'\'的了是在也和与就都又却站走说看坐握抬转笑点摇望停问喊叫来去]|$)'
 
 export function correctChapterAgainstCanon(
   text: string,
@@ -17,20 +14,34 @@ export function correctChapterAgainstCanon(
   let out = text
   const changes: CanonChange[] = []
 
-  // 1) 关系语境错名：母亲/妈、父亲/爹 紧邻一个人名，但 != canon 名 且不是别的 canon 角色 → 替换
-  const roles: Array<[RegExp, { name: string } | undefined]> = [
-    [new RegExp(`(母亲|妈)(${NAME})${BOUND}`, 'g'), canon.pinned.familyTree.mother],
-    [new RegExp(`(父亲|爹)(${NAME})${BOUND}`, 'g'), canon.pinned.familyTree.father]
-  ]
-  for (const [re, member] of roles) {
-    if (!member) continue
-    out = out.replace(re, (whole, role, name) => {
-      if (name === member.name) return whole
-      // name 恰好是别的 canon 角色名 → 可能真是别人的母亲，不动
-      if (findCanonCharacter(canon, name)) return whole
-      changes.push({ before: `${role}${name}`, after: `${role}${member.name}`, reason: '关系错名' })
-      return `${role}${member.name}`
-    })
+  // 收集所有"已知 canon 名"：角色名+别名、家谱母/父/关系名
+  const known = new Set<string>()
+  for (const c of canon.pinned.characters) {
+    if (c.name) known.add(c.name)
+    for (const a of c.aliases || []) if (a) known.add(a)
+  }
+  const ft = canon.pinned.familyTree
+  if (ft.mother?.name) known.add(ft.mother.name)
+  if (ft.father?.name) known.add(ft.father.name)
+  for (const r of ft.relations || []) if (r.who) known.add(r.who)
+  // 长名优先，避免 索菲 抢在 索菲亚 前面
+  const namesAlt = [...known].map(escapeRe).sort((a, b) => b.length - a.length).join('|')
+
+  // 1) 关系语境错名：母亲/妈、父亲/爹 后面紧跟一个"已知 canon 名"，但 != 该位置 canon 名 → 替换
+  if (namesAlt) {
+    const roles: Array<[string, { name: string } | undefined]> = [
+      ['母亲|妈', ft.mother],
+      ['父亲|爹', ft.father]
+    ]
+    for (const [roleWords, member] of roles) {
+      if (!member) continue
+      const re = new RegExp(`(${roleWords})(${namesAlt})`, 'g')
+      out = out.replace(re, (whole, role, name) => {
+        if (name === member.name) return whole
+        changes.push({ before: `${role}${name}`, after: `${role}${member.name}`, reason: '关系错名' })
+        return `${role}${member.name}`
+      })
+    }
   }
 
   // 2) 角色配错序列号：canon 角色名 紧邻 序列N，N != canon 号 → 替换 N

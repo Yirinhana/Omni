@@ -10,11 +10,15 @@ function canon(): StoryCanon {
     name: '厄瑞斯', aliases: [], sequence: { number: 9, title: '审判之眼', faction: '教会' },
     relationships: [], motivation: 'x'
   })
+  // 赫拉是另一个 canon 角色（被误当母亲的已知名）
+  c.pinned.characters.push({
+    name: '赫拉', aliases: [], relationships: [], motivation: 'y'
+  })
   return c
 }
 
 describe('correctChapterAgainstCanon', () => {
-  it('关系语境错名 → 替换为 canon 母名', () => {
+  it('关系语境把已知 canon 名误当母亲 → 替换为 canon 母名', () => {
     const r = correctChapterAgainstCanon('她的母亲赫拉站在门口。', canon())
     expect(r.corrected).toBe('她的母亲索菲亚站在门口。')
     expect(r.changes).toHaveLength(1)
@@ -22,6 +26,11 @@ describe('correctChapterAgainstCanon', () => {
   it('已是 canon 母名 → 不改', () => {
     const r = correctChapterAgainstCanon('她的母亲索菲亚站在门口。', canon())
     expect(r.corrected).toBe('她的母亲索菲亚站在门口。')
+    expect(r.changes).toHaveLength(0)
+  })
+  it('母亲后跟常见词（非 canon 名）→ 绝不误替换', () => {
+    const r = correctChapterAgainstCanon('她的母亲最后一次回头看她。父亲三年前就走了。', canon())
+    expect(r.corrected).toBe('她的母亲最后一次回头看她。父亲三年前就走了。')
     expect(r.changes).toHaveLength(0)
   })
   it('角色配错序列号 → 替换回 canon 号', () => {
