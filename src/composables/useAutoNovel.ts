@@ -26,6 +26,15 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from '@/utils/autoNovelGuards'
 import {
+  createEmptyCanon, formatCanonForPrompt, findCanonCharacter, appendLedger,
+  type StoryCanon
+} from '@/utils/storyCanon'
+import { correctChapterAgainstCanon } from '@/utils/canonGuard'
+import {
+  buildCanonSystemPrompt, buildCanonUserPrompt,
+  buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt
+} from '@/prompts/agents/canon'
+import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
   formatStudioProjectProfile,
@@ -37,6 +46,7 @@ import {
 } from '@/utils/novelStudioArchitecture'
 
 export const AUTO_STATE_FILE = 'auto_novel_state.json'
+export const CANON_FILE = 'story_canon.json'
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -52,6 +62,8 @@ export interface AutoNovelSeed {
 export type AutoPhase =
   | 'idle'
   | 'building-world'      // ★ 无 bible 时先跑世界构建师
+  | 'building-canon'      // ★ 前置定稿故事 canon（家谱/角色/动机/反派计划）
+  | 'awaiting-canon-review' // ★ 评审闸门：等用户过目 canon
   | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
   | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
   | 'writing-chapters'
@@ -159,6 +171,9 @@ export interface AutoNovelState {
   volumes: LongVolume[]
   currentVolumeIndex: number
   worldState: unknown | null   // 档案师维护，JSON 对象
+  // ★ 故事 canon（权威事实层）
+  canon: StoryCanon | null
+  reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
 }
 
 function createInitialState(): AutoNovelState {
@@ -180,7 +195,9 @@ function createInitialState(): AutoNovelState {
     mode: 'short',
     volumes: [],
     currentVolumeIndex: 0,
-    worldState: null
+    worldState: null,
+    canon: null,
+    reviewCanon: false
   }
 }
 
