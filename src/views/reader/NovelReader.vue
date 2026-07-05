@@ -224,6 +224,7 @@ interface WorkItem {
   totalWords: number
   generatedChapters: number
   chapters: ChapterItem[]
+  file?: string   // 归档书的存储文件（library_<id>.json），章节惰性加载
 }
 
 // 当前打开的作品
@@ -336,52 +337,69 @@ const parsedContent = computed(() => {
     .filter((p: string) => p.trim().length > 0)
 })
 
-// 加载作品列表（从出版工厂状态文件读取）
+// 把 publishing 形状的 JSON 解析为 WorkItem
+function parsePublishingWork(state: any, id: string, titleSuffix = ''): WorkItem | null {
+  if (!state?.chapters || state.chapters.length === 0) return null
+  const planTitles: Record<number, string> = {}
+  if (state.allChapterPlans) {
+    state.allChapterPlans.forEach((plan: any, idx: number) => {
+      if (plan && plan.title) planTitles[idx] = plan.title
+    })
+  }
+  const chapters: ChapterItem[] = state.chapters.map((ch: any) => ({
+    title: ch.title || planTitles[ch.index] || `第${ch.index + 1}章`,
+    content: ch.content || '',
+    status: ch.status || 'pending',
+    index: ch.index,
+    plan: ch.plan || null
+  }))
+  const approvedCount = chapters.filter(c => c.status === 'approved').length
+  const totalWords = chapters.reduce((sum: number, c: ChapterItem) => sum + (c.content?.length || 0), 0)
+  return {
+    id,
+    title: (state.outlineDataSnapshot?.title || '未命名作品') + titleSuffix,
+    chapterCount: chapters.length,
+    totalWords,
+    generatedChapters: approvedCount,
+    chapters
+  }
+}
+
+// 加载书架：当前书（publishing_state）+ 书库全部归档书（library_index），按 libraryId 去重
 const loadWorks = async () => {
   isLoading.value = true
   try {
     const { readSharedFile } = await import('@/api/ipc')
-    const content = await readSharedFile('publishing_state.json')
-    const state = JSON.parse(content)
-
-
-    if (!state.chapters || state.chapters.length === 0) {
-      works.value = []
-      return
-    }
-
-    // 从 outlineDataSnapshot 获取作品标题
-    const workTitle = state.outlineDataSnapshot?.title || '未命名作品'
-
-    // 从 allChapterPlans 获取章节标题（备用）
-    const planTitles: Record<number, string> = {}
-    if (state.allChapterPlans) {
-      state.allChapterPlans.forEach((plan: any, idx: number) => {
-        if (plan && plan.title) planTitles[idx] = plan.title
-      })
-    }
-
-    // 构建章节列表
-    const chapters: ChapterItem[] = state.chapters.map((ch: any) => ({
-      title: ch.title || planTitles[ch.index] || `第${ch.index + 1}章`,
-      content: ch.content || '',
-      status: ch.status || 'pending',
-      index: ch.index,
-      plan: ch.plan || null
-    }))
-
-    // 计算统计
-    const approvedCount = chapters.filter(c => c.status === 'approved').length
-    const totalWords = chapters.reduce((sum: number, c: ChapterItem) => sum + (c.content?.length || 0), 0)
-
-    works.value = [{
-      id: 'work_001',
-      title: workTitle,
-      chapterCount: chapters.length,
-      totalWords,
-      generatedChapters: approvedCount,
-      chapters
-    }]
+    const list: WorkItem[] = []
+    let currentLibraryId = ''
+    // 1) 当前书
+    try {
+      const cur = JSON.parse(await readSharedFile('publishing_state.json'))
+      currentLibraryId = cur?.libraryId || ''
+      const w = parsePublishingWork(cur, currentLibraryId || 'current')
+      if (w) list.push(w)
+    } catch { /* 没有当前书 */ }
+    // 2) 书库归档（惰性：章节等打开时才读）
+    try {
+      const raw = await readSharedFile('library_index.json')
+      const index = JSON.parse(raw)
+      if (Array.isArray(index)) {
+        for (const e of [...index].reverse()) {   // 新书在前
+          if (!e?.id || !e?.file) continue
+          if (currentLibraryId && e.id === currentLibraryId) continue   // 与当前书同一本 → 去重
+          list.push({
+            id: e.id,
+            title: (e.title || '未命名') + (e.completed ? '' : '（未完本）'),
+            chapterCount: e.chapterCount || 0,
+            totalWords: e.totalWords || 0,
+            generatedChapters: e.chapterCount || 0,
+            chapters: [],           // 惰性加载
+            file: e.file
+          } as WorkItem)
+        }
+      }
+    } catch { /* 没有书库索引 */ }
+    works.value = list
   } catch (e) {
     console.error('加载作品失败:', e)
     works.value = []
@@ -390,8 +408,18 @@ const loadWorks = async () => {
   }
 }
 
-// 打开作品
-const openWork = (work: any) => {
+// 打开作品（归档书首次打开时才读正文文件）
+const openWork = async (work: any) => {
+  if ((!work.chapters || work.chapters.length === 0) && work.file) {
+    try {
+      const { readSharedFile } = await import('@/api/ipc')
+      const parsed = parsePublishingWork(JSON.parse(await readSharedFile(work.file)), work.id)
+      if (parsed) work.chapters = parsed.chapters
+    } catch (e) {
+      console.error('读取归档书失败:', e)
+      return
+    }
+  }
   currentWork.value = work
   currentChapterIndex.value = 0
   currentView.value = 'reading'

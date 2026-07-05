@@ -53,6 +53,7 @@ export const AUTO_STATE_FILE = 'auto_novel_state.json'
 export const CANON_FILE = 'story_canon.json'
 export const STATUS_FILE = 'story_status.json'
 export const ACTIONS_FILE = 'story_actions.json'
+export const LIBRARY_INDEX_FILE = 'library_index.json'
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -305,8 +306,13 @@ async function persistState() {
  * 让阅读器 / 精修工厂 / 出版工厂 都能直接拿到这些章节。
  * 已有 publishing_state 时会覆盖，因为自动模式代表"新一部作品"。
  */
-async function mirrorToPublishingState() {
-  if (!state.value.outline) return
+/** 当前书的书库 id：由 startedAt 派生，一本书从头到尾唯一（重复归档=更新同一条） */
+function libraryIdOfCurrent(): string {
+  return 'book_' + (state.value.startedAt || 'unknown').replace(/[:.\-TZ]/g, '').slice(0, 14)
+}
+
+function buildPublishingPayload() {
+  const outline = state.value.outline!
   const chapters = state.value.chapters.map(c => ({
     index: c.index,
     title: c.title,
@@ -317,7 +323,8 @@ async function mirrorToPublishingState() {
     plan: null,
     reviewHistory: []
   }))
-  const publishingState = {
+  return {
+    libraryId: libraryIdOfCurrent(),
     chapters,
     foreshadowings: [],
     characterStates: {},
@@ -327,12 +334,17 @@ async function mirrorToPublishingState() {
     outlineCoverage: 1,
     lastSavedAt: new Date().toISOString(),
     outlineDataSnapshot: {
-      title: state.value.outline.title,
-      premise: state.value.outline.premise,
-      acts: state.value.outline.acts,
+      title: outline.title,
+      premise: outline.premise,
+      acts: outline.acts,
       rawContent: ''
     }
   }
+}
+
+async function mirrorToPublishingState() {
+  if (!state.value.outline) return
+  const publishingState = buildPublishingPayload()
   try {
     await writeSharedFile('publishing_state.json', JSON.stringify(publishingState, null, 2))
     // 同时刷 outline_for_production.json 让出版工厂能读取大纲
@@ -350,6 +362,46 @@ async function mirrorToPublishingState() {
     }, null, 2))
   } catch (e) {
     console.error('[useAutoNovel] mirror to publishing failed', e)
+  }
+}
+
+/**
+ * 书库归档：把当前书快照存为 library_<id>.json 并登记进 library_index.json。
+ * 同 id 重复归档 = 更新同一条（完本后补写章节再归档不会出现两本）。
+ * 时机：①完本时 ②开新书/回滚覆盖 publishing_state 之前（兜底，防旧书从藏本消失）。
+ */
+async function archiveToLibrary(reason: string): Promise<void> {
+  if (!state.value.outline || state.value.chapters.length === 0) return
+  const id = libraryIdOfCurrent()
+  const payload = buildPublishingPayload()
+  const file = `library_${id}.json`
+  try {
+    await writeSharedFile(file, JSON.stringify(payload, null, 2))
+    let index: any[] = []
+    try {
+      const raw = await readSharedFile(LIBRARY_INDEX_FILE)
+      if (raw && raw.trim() && raw.trim() !== '{}') {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) index = parsed
+      }
+    } catch { /* 首次没有索引文件 */ }
+    const totalWords = state.value.chapters.reduce((s, c) => s + (c.wordCount || 0), 0)
+    const entry = {
+      id,
+      file,
+      title: state.value.outline.title,
+      chapterCount: state.value.chapters.length,
+      totalWords,
+      completed: state.value.phase === 'completed',
+      archivedAt: new Date().toISOString()
+    }
+    const at = index.findIndex(e => e?.id === id)
+    if (at >= 0) index[at] = entry
+    else index.push(entry)
+    await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(index, null, 2))
+    pushLog(`已归档进藏本书库（${reason}）：《${entry.title}》${entry.chapterCount} 章`)
+  } catch (e) {
+    console.error('[useAutoNovel] archive to library failed', e)
   }
 }
 
@@ -1592,7 +1644,8 @@ async function runPipeline() {
     pushLog(`全书完成，共 ${state.value.chapters.length} 章`)
     await persistState()
     await mirrorToPublishingState()
-    pushLog('已写入出版工厂状态，可去阅读器 / 精修工厂 继续处理')
+    await archiveToLibrary('完本')
+    pushLog('已写入出版工厂状态并归档进藏本书库，可去阅读器 / 精修工厂 继续处理')
   } catch (e: any) {
     // 过期管线的报错不许污染新一轮的状态
     if (stale()) return
@@ -1659,6 +1712,8 @@ export function useAutoNovel() {
       try {
         await writeSharedFile(`auto_novel_state.backup-${stamp}-beforestart.json`, JSON.stringify(state.value, null, 2))
       } catch { /* 备份失败不拦截 */ }
+      // 旧书归档进藏本书库：新书会覆盖 publishing_state，不归档旧书就从书架消失了
+      await archiveToLibrary('开新书前自动归档')
     }
     // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
     // 老版本残留的工作区走这里兜底）
@@ -1776,6 +1831,8 @@ export function useAutoNovel() {
       try {
         await writeSharedFile(`auto_novel_state.backup-${stamp}.json`, JSON.stringify(state.value, null, 2))
       } catch { /* 备份失败不拦截重开 */ }
+      // 回滚也把旧书归档进藏本书库（半本也归档，标记未完本）
+      await archiveToLibrary('回滚前自动归档')
     }
     // 旧圣经/旧世界状态属于上一本书：留着会污染新种子（worldbuilder 检测到
     // 已有 bible 会直接跳过，新书顶着旧世界观开写）
