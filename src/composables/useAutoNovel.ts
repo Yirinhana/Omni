@@ -26,10 +26,12 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from '@/utils/autoNovelGuards'
 import {
-  createEmptyCanon, formatCanonForPrompt, findCanonCharacter, appendLedger,
-  type StoryCanon
+  createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
+  findCard, upsertRoster, shouldPromote,
+  type StoryCanon, type StoryStatus, type CanonCard
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
+import { checkRelationConsistency } from '@/utils/canonRelations'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt
@@ -47,6 +49,7 @@ import {
 
 export const AUTO_STATE_FILE = 'auto_novel_state.json'
 export const CANON_FILE = 'story_canon.json'
+export const STATUS_FILE = 'story_status.json'
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -173,6 +176,7 @@ export interface AutoNovelState {
   worldState: unknown | null   // 档案师维护，JSON 对象
   // ★ 故事 canon（权威事实层）
   canon: StoryCanon | null
+  canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
 }
 
@@ -197,6 +201,7 @@ function createInitialState(): AutoNovelState {
     currentVolumeIndex: 0,
     worldState: null,
     canon: null,
+    canonStatus: {},
     reviewCanon: false
   }
 }
@@ -215,9 +220,20 @@ let runSeq = 0
 const streamClient = useAgentStream()
 
 /** 故事 canon 注入块：拼进规划/写作 prompt，作为全书唯一权威事实。无 canon 返回空串。 */
-function canonPromptBlock(): string {
-  if (!state.value.canon) return ''
-  return `\n【故事 CANON·全书唯一权威，必须一致：主角父母/角色姓名与序列号唯一、禁止另造；不得规划或写"去找已死角色"】\n${formatCanonForPrompt(state.value.canon)}\n`
+function canonPromptBlock(relevantText?: string): string {
+  const canon = state.value.canon
+  if (!canon) return ''
+  // 相关性注入（洞4）：给了本章文本就只注入其中提到的角色卡，否则注入全部主次卡
+  let relevantNames: string[] | undefined
+  if (relevantText) {
+    relevantNames = canon.cards
+      .filter(c => relevantText.includes(c.name) || (c.aliases || []).some(a => relevantText.includes(a)))
+      .map(c => c.name)
+    if (relevantNames.length === 0) relevantNames = undefined
+  }
+  const cardsBlock = formatCardsForPrompt(canon, relevantNames)
+  const statusBlock = formatStatusForPrompt(state.value.canonStatus || {})
+  return `\n【故事 CANON·人物唯一权威（优先级高于设定圣经/世界状态），禁止另造姓名/属性；不得写或规划"找/用已死角色"】\n${cardsBlock}\n${statusBlock ? statusBlock + '\n' : ''}`
 }
 
 async function loadPersistedState() {
@@ -756,42 +772,45 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
   }, 300_000, 'auto-canon')
   if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
   const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
-  if (!parsed || typeof parsed !== 'object' || !parsed.familyTree) {
-    throw new Error(`canon 输出无法解析：${filterThinkingContent(result.content).slice(0, 160)}…`)
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
+    throw new Error(`canon 输出无法解析（缺 cards）：${filterThinkingContent(result.content).slice(0, 160)}…`)
   }
+  return coerceCanon(parsed, seed)
+}
+
+function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
   const canon = createEmptyCanon()
-  const ft = parsed.familyTree || {}
-  canon.pinned.familyTree = {
-    protagonist: String(ft.protagonist || seed.title || '主角'),
-    mother: ft.mother?.name ? { name: String(ft.mother.name), note: String(ft.mother.note || '') } : undefined,
-    father: ft.father?.name ? { name: String(ft.father.name), note: String(ft.father.note || '') } : undefined,
-    relations: Array.isArray(ft.relations)
-      ? ft.relations.map((r: any) => ({ who: String(r.who || ''), toProtagonist: String(r.toProtagonist || ''), note: String(r.note || '') })).filter((r: any) => r.who)
-      : []
-  }
-  canon.pinned.characters = Array.isArray(parsed.characters) ? parsed.characters.map((c: any) => ({
+  canon.protagonist = String(parsed.protagonist || seed.title || '主角')
+  canon.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).map((c: any): CanonCard => ({
     name: String(c.name || '').trim(),
     aliases: Array.isArray(c.aliases) ? c.aliases.map(String) : [],
-    sequence: c.sequence && c.sequence.number != null
-      ? { number: Number(c.sequence.number), title: String(c.sequence.title || ''), faction: String(c.sequence.faction || '') }
-      : undefined,
+    role: c.role === 'major' ? 'major' : 'secondary',
+    gender: c.gender ? String(c.gender) : undefined,
+    race: c.race ? String(c.race) : undefined,
+    appearance: c.appearance ? String(c.appearance) : undefined,
+    background: c.background ? String(c.background) : undefined,
+    attributes: (c.attributes && typeof c.attributes === 'object')
+      ? Object.fromEntries(Object.entries(c.attributes).map(([k, v]) => [String(k), String(v)]))
+      : {},
+    personality: c.personality ? String(c.personality) : undefined,
+    speechStyle: c.speechStyle ? String(c.speechStyle) : undefined,
     relationships: Array.isArray(c.relationships)
       ? c.relationships.map((r: any) => ({ who: String(r.who || ''), as: String(r.as || '') })).filter((r: any) => r.who)
       : [],
-    motivation: String(c.motivation || ''),
+    motivation: c.motivation && typeof c.motivation === 'object'
+      ? { core: String(c.motivation.core || ''), root: String(c.motivation.root || ''), throughLine: String(c.motivation.throughLine || ''), redLine: String(c.motivation.redLine || ''), evolution: String(c.motivation.evolution || '') }
+      : { ...emptyMotivation(), core: String(c.motivation || '') },
     secret: c.secret ? String(c.secret) : undefined
-  })).filter((c: any) => c.name) : []
+  })).filter((c: CanonCard) => c.name)
+  // 主次角色进 roster（hasCard）
+  canon.roster = canon.cards.map(c => ({ name: c.name, brief: c.motivation.core || c.background || '', hasCard: true, firstChapter: 0, appearances: 0 }))
   if (parsed.villainPlan?.truePlan) {
-    canon.pinned.villainPlan = {
-      who: String(parsed.villainPlan.who || ''),
-      truePlan: String(parsed.villainPlan.truePlan),
-      publicCover: parsed.villainPlan.publicCover ? String(parsed.villainPlan.publicCover) : undefined
-    }
+    canon.villainPlan = { who: String(parsed.villainPlan.who || ''), truePlan: String(parsed.villainPlan.truePlan), publicCover: parsed.villainPlan.publicCover ? String(parsed.villainPlan.publicCover) : undefined }
   }
-  canon.pinned.mysteries = Array.isArray(parsed.mysteries)
+  canon.mysteries = Array.isArray(parsed.mysteries)
     ? parsed.mysteries.map((m: any) => ({ question: String(m.question || ''), answer: String(m.answer || ''), revealBy: m.revealBy ? String(m.revealBy) : undefined })).filter((m: any) => m.question)
     : []
-  canon.pinned.endingDirection = String(parsed.endingDirection || '')
+  canon.endingDirection = String(parsed.endingDirection || '')
   canon.updatedAt = new Date().toISOString()
   return canon
 }
@@ -801,7 +820,7 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
       system: buildCanonReviewSystemPrompt(),
-      messages: [{ role: 'user', content: buildCanonReviewUserPrompt(JSON.stringify(canon.pinned, null, 2)) }],
+      messages: [{ role: 'user', content: buildCanonReviewUserPrompt(JSON.stringify({ protagonist: canon.protagonist, cards: canon.cards, villainPlan: canon.villainPlan, mysteries: canon.mysteries }, null, 2)) }],
       temperature: 0.2, maxTokens: 4096
     }, 120_000, 'auto-canon-review')
     if (!r.success) return { ok: true, issues: [] }
@@ -835,7 +854,8 @@ async function callChronicler(
     factoryConfig.getStyleSystemMsg() || undefined,
     seed?.marketStyle || 'tomato'
   )
-  const userMsg = canonPromptBlock() + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  const relevantText = `${chapter.title} ${chapter.summary} ${chapter.hook} ${chapter.cool_point} ${extras?.volumeContext || ''}`
+  const userMsg = canonPromptBlock(relevantText) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
 
   const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
     streamClient.reset()
@@ -975,16 +995,18 @@ async function runPipeline() {
     if (!state.value.canon) {
       state.value.phase = 'building-canon'
       await persistState()
-      pushLog('总设定师：前置定稿故事 canon（家谱/角色/动机/反派计划）…')
+      pushLog('总设定师：前置定稿故事 canon（全部主次角色卡/动机/反派计划）…')
       try {
         const canon = await buildStoryCanon(seed, bibleText)
         const review = await reviewStoryCanon(canon)
         if (review.issues.length) {
           pushLog(`监制审表发现 ${review.issues.length} 处：${review.issues.slice(0, 3).map((i: any) => i.problem || i.where).join('；')}`)
         }
+        const relConflicts = checkRelationConsistency(canon)
+        if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
         state.value.canon = canon
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
-        pushLog(`故事 canon 已定稿：${canon.pinned.characters.length} 角色、家谱母=${canon.pinned.familyTree.mother?.name || '未定'}`)
+        pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
         // 评审闸门：开了就停下等用户 approveCanon()
         if (state.value.reviewCanon) {
@@ -1318,14 +1340,18 @@ async function runPipeline() {
         // 每章实时镜像到出版状态：阅读器（藏本）随时能翻看已写部分，不用等全书完成
         try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截主管线 */ }
 
-        // 登场即钉：本章确立的死亡事实追加进 canon ledger（只增不删、永不压缩）
+        // 死亡→角色状态表（洞5：status 是人物存亡的唯一来源，不再进 ledger）
         if (state.value.canon) {
-          const deathHit = written.body.match(/([一-龥]{2,4})(已死|死了|的尸体|阵亡|牺牲了|完全崩解)/)
-          if (deathHit && findCanonCharacter(state.value.canon, deathHit[1])) {
-            state.value.canon = appendLedger(state.value.canon, { chapter: i + 1, type: 'death', subject: deathHit[1], fact: deathHit[0], irreversible: true })
-            try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
-            pushLog(`canon ledger 记录：第 ${i + 1} 章 ${deathHit[1]} ${deathHit[2]}`)
+          const deathRe = /([一-龥]{2,4})(已死|死了|的尸体|阵亡|牺牲了|完全崩解)/g
+          let dm: RegExpExecArray | null
+          while ((dm = deathRe.exec(written.body)) !== null) {
+            const card = findCard(state.value.canon, dm[1])
+            if (!card) continue
+            const prev = state.value.canonStatus[card.name]
+            state.value.canonStatus = { ...state.value.canonStatus, [card.name]: { location: prev?.location || '', aliveState: '死', situation: dm[0], knows: prev?.knows || '', relationToProtagonist: prev?.relationToProtagonist || '', sinceChapter: i + 1 } }
+            pushLog(`角色状态更新：第 ${i + 1} 章 ${card.name} → 死`)
           }
+          try { await writeSharedFile(STATUS_FILE, JSON.stringify(state.value.canonStatus, null, 2)) } catch { /* 忽略 */ }
         }
 
         // 长篇：每章后跑档案师更新世界状态
@@ -1511,10 +1537,17 @@ export function useAutoNovel() {
     void runPipeline()
   }
 
-  // 评审闸门：用户看完 canon 后确认，续跑管线
+  // 评审闸门：用户看完 canon 后确认，续跑管线。
+  // 修 v1 覆盖 bug：重新读取 story_canon.json（用户可能手改过），不再用内存旧值覆盖它。
   async function approveCanon() {
     if (state.value.phase !== 'awaiting-canon-review' || running.value) return
-    try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
+    try {
+      const raw = await readSharedFile(CANON_FILE)
+      if (raw && raw.trim() && raw.trim() !== '{}') {
+        const edited = JSON.parse(raw) as StoryCanon
+        if (Array.isArray(edited.cards)) state.value.canon = edited
+      }
+    } catch { /* 读不到/解析失败就沿用内存里的 canon */ }
     state.value.phase = 'planning-outline'
     await persistState()
     void runPipeline()

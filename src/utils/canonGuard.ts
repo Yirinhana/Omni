@@ -1,9 +1,11 @@
-// 机械校正：每章写完后，把正文里对 canon 实体的"字面错配"直接替换回权威值。
-// 只做高置信替换：关系语境里把"已知 canon 名"误当母/父的错配、角色配错序列号。
-// 关键安全设计：关系错名只在被误用的名字本身是 canon 已知实体名时才替换——
-// 用精确名字 alternation，绝不猜名字边界，避免把"母亲最后/父亲三年"这种常见词误替换。
-// 语义层一致性由监制审表（LLM）负责；本模块只管字面，零 LLM 成本。
-import { type StoryCanon } from './storyCanon'
+// 机械校正 v2（洞8 通用化）：每章写完后把正文里"已知 canon 角色被错放到主角父母位"
+// 自动替换回权威名。这是全题材通用且可靠的一类。
+//
+// 明确不做（诚实边界）：凭空编的新名（母亲维拉，维拉不在 canon）无法靠正则可靠检出
+// ——中文无空格，"维拉转"分不清名字边界，"三年前走"又会误报，误报会触发昂贵的无谓
+// 重写。故此类漂移交给"强注入全角色卡 + 监制审 + 第二批语义校验"，机械层不硬猜。
+// 去掉了 v1 的"序列号"专属逻辑（题材无关）。
+import { type StoryCanon, findCard, protagonistParents } from './storyCanon'
 
 export interface CanonChange { before: string; after: string; reason: string }
 
@@ -14,45 +16,29 @@ export function correctChapterAgainstCanon(
   let out = text
   const changes: CanonChange[] = []
 
-  // 收集所有"已知 canon 名"：角色名+别名、家谱母/父/关系名
+  const parents = protagonistParents(canon)
+  if (!parents.mother && !parents.father) return { corrected: out, changes }
+
+  // 已知 canon 名（卡名+别名）——只对"已知角色被错放父母位"动手，精确 alternation，不猜边界
   const known = new Set<string>()
-  for (const c of canon.pinned.characters) {
+  for (const c of canon.cards) {
     if (c.name) known.add(c.name)
     for (const a of c.aliases || []) if (a) known.add(a)
   }
-  const ft = canon.pinned.familyTree
-  if (ft.mother?.name) known.add(ft.mother.name)
-  if (ft.father?.name) known.add(ft.father.name)
-  for (const r of ft.relations || []) if (r.who) known.add(r.who)
-  // 长名优先，避免 索菲 抢在 索菲亚 前面
   const namesAlt = [...known].map(escapeRe).sort((a, b) => b.length - a.length).join('|')
+  if (!namesAlt) return { corrected: out, changes }
 
-  // 1) 关系语境错名：母亲/妈、父亲/爹 后面紧跟一个"已知 canon 名"，但 != 该位置 canon 名 → 替换
-  if (namesAlt) {
-    const roles: Array<[string, { name: string } | undefined]> = [
-      ['母亲|妈', ft.mother],
-      ['父亲|爹', ft.father]
-    ]
-    for (const [roleWords, member] of roles) {
-      if (!member) continue
-      const re = new RegExp(`(${roleWords})(${namesAlt})`, 'g')
-      out = out.replace(re, (whole, role, name) => {
-        if (name === member.name) return whole
-        changes.push({ before: `${role}${name}`, after: `${role}${member.name}`, reason: '关系错名' })
-        return `${role}${member.name}`
-      })
-    }
-  }
-
-  // 2) 角色配错序列号：canon 角色名 紧邻 序列N，N != canon 号 → 替换 N
-  for (const ch of canon.pinned.characters) {
-    if (!ch.sequence) continue
-    const n = ch.sequence.number
-    const re = new RegExp(`(${escapeRe(ch.name)}[^。！？\\n]{0,6}【?序列)\\s*(\\d+)`, 'g')
-    out = out.replace(re, (whole, prefix, num) => {
-      if (Number(num) === n) return whole
-      changes.push({ before: `${ch.name}…序列${num}`, after: `${ch.name}…序列${n}`, reason: '序列错号' })
-      return `${prefix}${n}`
+  const roles: Array<[string, string | undefined]> = [
+    ['母亲|妈', parents.mother],
+    ['父亲|爸', parents.father]
+  ]
+  for (const [roleWords, canonName] of roles) {
+    if (!canonName) continue
+    const re = new RegExp(`(${roleWords})(${namesAlt})`, 'g')
+    out = out.replace(re, (whole, role, name) => {
+      if (name === canonName) return whole
+      changes.push({ before: `${role}${name}`, after: `${role}${canonName}`, reason: '父母错名（已知角色错位）' })
+      return `${role}${canonName}`
     })
   }
 

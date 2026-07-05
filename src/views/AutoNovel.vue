@@ -162,41 +162,37 @@
     <!-- 故事圣经评审闸门 -->
     <section v-else-if="phase === 'awaiting-canon-review'" class="canon-card">
       <h2>故事圣经已定稿 · 请过目</h2>
-      <p class="canon-hint">这是全书唯一权威事实：家谱/角色/序列号/动机/反派计划都从这里钉死。确认后开写正文，全书身份不再漂。</p>
+      <p class="canon-hint">全书唯一权威：主次角色卡/属性/关系/动机/反派计划从这里钉死。确认后开写正文，全书身份不再漂。</p>
       <div v-if="state.canon" class="canon-body">
+        <div class="canon-sec"><h3>主角</h3><p>{{ state.canon.protagonist }}</p></div>
         <div class="canon-sec">
-          <h3>家谱</h3>
-          <p>主角：{{ state.canon.pinned.familyTree.protagonist }}</p>
-          <p v-if="state.canon.pinned.familyTree.mother">母亲：{{ state.canon.pinned.familyTree.mother.name }}<span v-if="state.canon.pinned.familyTree.mother.note"> · {{ state.canon.pinned.familyTree.mother.note }}</span></p>
-          <p v-if="state.canon.pinned.familyTree.father">父亲：{{ state.canon.pinned.familyTree.father.name }}<span v-if="state.canon.pinned.familyTree.father.note"> · {{ state.canon.pinned.familyTree.father.note }}</span></p>
-          <p v-for="(r, i) in state.canon.pinned.familyTree.relations" :key="i">{{ r.who }}：与主角 {{ r.toProtagonist }}<span v-if="r.note"> · {{ r.note }}</span></p>
-        </div>
-        <div class="canon-sec">
-          <h3>角色卡（{{ state.canon.pinned.characters.length }}）</h3>
-          <div v-for="(c, i) in state.canon.pinned.characters" :key="i" class="canon-char">
+          <h3>角色卡（{{ state.canon.cards.length }} · 主次全定）</h3>
+          <div v-for="(c, i) in state.canon.cards" :key="i" class="canon-char">
             <strong>{{ c.name }}</strong>
-            <span v-if="c.sequence" class="canon-seq">序列{{ c.sequence.number }}·{{ c.sequence.title }}·{{ c.sequence.faction }}</span>
-            <span class="canon-motive">动机：{{ c.motivation }}</span>
+            <span v-if="c.aliases.length" class="canon-motive">（{{ c.aliases.join('、') }}）</span>
+            <span class="canon-seq">{{ Object.entries(c.attributes).map(e => e[0] + ':' + e[1]).join(' ') }}</span>
+            <span class="canon-motive">{{ c.role === 'major' ? '主要' : '次要' }} · 动机：{{ c.motivation.core }}</span>
+            <span v-if="c.relationships.length" class="canon-motive"> · 关系：{{ c.relationships.map(r => r.who + '=' + r.as).join('，') }}</span>
           </div>
         </div>
-        <div v-if="state.canon.pinned.villainPlan" class="canon-sec">
+        <div v-if="state.canon.villainPlan" class="canon-sec">
           <h3>反派真实计划</h3>
-          <p>{{ state.canon.pinned.villainPlan.who }}：{{ state.canon.pinned.villainPlan.truePlan }}</p>
+          <p>{{ state.canon.villainPlan.who }}：{{ state.canon.villainPlan.truePlan }}</p>
         </div>
-        <div v-if="state.canon.pinned.mysteries.length" class="canon-sec">
+        <div v-if="state.canon.mysteries.length" class="canon-sec">
           <h3>核心谜底</h3>
-          <p v-for="(m, i) in state.canon.pinned.mysteries" :key="i">{{ m.question }} → {{ m.answer }}</p>
+          <p v-for="(m, i) in state.canon.mysteries" :key="i">{{ m.question }} → {{ m.answer }}</p>
         </div>
-        <div v-if="state.canon.pinned.endingDirection" class="canon-sec">
+        <div v-if="state.canon.endingDirection" class="canon-sec">
           <h3>结局走向</h3>
-          <p>{{ state.canon.pinned.endingDirection }}</p>
+          <p>{{ state.canon.endingDirection }}</p>
         </div>
       </div>
       <div class="canon-actions">
         <button class="btn-primary" @click="auto.approveCanon()">确认，开始写正文</button>
         <button class="btn-ghost" @click="onReset">重来</button>
       </div>
-      <p class="canon-note">要改的话现在直接改 story_canon.json 再回来点确认；或点重来重新定稿。</p>
+      <p class="canon-note">要改的话直接改 story_canon.json（工作区）再回来点确认——确认时会重新读取你的修改，不会覆盖。或点重来重新定稿。</p>
     </section>
 
     <!-- 完成 -->

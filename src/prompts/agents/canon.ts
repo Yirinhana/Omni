@@ -1,21 +1,32 @@
-// 故事 Canon 相关 prompt：世界构建师前置定稿 canon + 监制审表。
-// 纯字符串 builder（§5.5 不单测）。设计见 specs/2026-07-05-story-canon-design.md。
+// 故事 Canon v2 prompts：世界构建师产全部主次角色卡 + 监制审表。
+// 纯字符串 builder（§5.5 不单测）。设计见 specs/2026-07-05-story-canon-v2-design.md。
 
 export function buildCanonSystemPrompt(): string {
-  return `你是长篇小说的总设定师。从一句话种子出发，把承重的幕后设定一次性定死，供全书 800 章反复揭示（而非每卷重编）。
+  return `你是长篇小说的总设定师。从一句话种子出发，把承重设定一次性定死，供全书反复揭示（而非每卷重编）。
+**必须一次列全所有主要+次要角色**（先有全部主次角色，才能开书）；只有纯龙套/无戏份的才不建卡。
 输出：严格 JSON 对象，禁止 markdown 代码块，直接以 { 开头。schema：
 {
-  "familyTree": { "protagonist": "主角全名", "mother": {"name":"唯一母名","note":"一句话"}, "father": {"name":"","note":""}, "relations":[{"who":"角色名","toProtagonist":"关系","note":""}] },
-  "characters": [ { "name":"唯一正式名", "aliases":["别名"], "sequence":{"number":27,"title":"称号","faction":"阵营"}, "relationships":[{"who":"洛娅","as":"兄长"}], "motivation":"核心目标/执念，一句话", "secret":"幕后真相" } ],
-  "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装说法" },
+  "protagonist": "主角正式名",
+  "cards": [ {
+    "name": "唯一正式名", "aliases": ["别名"], "role": "major|secondary",
+    "gender": "性别", "race": "种族",
+    "appearance": "样貌一句", "background": "出身来历一句",
+    "attributes": { "题材自适应的身份/力量键值": "值" },   // 克苏鲁填{序列,途径}；武侠填{境界,武功,门派}；都市填{身份,职业}；由你按题材决定字段名
+    "personality": "性格", "speechStyle": "惯用语·说话习惯",
+    "relationships": [ {"who":"另一角色名","as":"关系(如 兄长/母亲/宿敌)"} ],
+    "motivation": { "core":"核心动机一句", "root":"动机根源", "throughLine":"贯穿纲领(大致会怎么做)", "redLine":"底线(绝不会做)", "evolution":"允许的合理转变" },
+    "secret": "幕后真相"
+  } ],
+  "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
-  "endingDirection": "结局走向一段话"
+  "endingDirection": "结局走向一段"
 }
 硬规矩：
-- 每个角色只有一个 name、一个 sequence.number（序列号是途径类型、不同角色可共享，但同一角色不许多号）。
-- 家谱每个亲缘位置只有一个名字。母亲/父亲的名字一旦定下，全书不许改。
+- 每个角色只有一个 name；attributes 里的身份/力量标识全书唯一（同题材可共享类型，但同一角色不许多值）。
+- 关系写在卡内，双向要自洽（A 说 B 是弟弟，则 B 卡里对 A 不能是父亲）。
+- 母亲/父亲等血缘一旦定名，全书不许改。
 - villainPlan.truePlan 唯一，不许后文震荡。
-- 覆盖种子里点名的主要角色 + 主角的父母/关键血缘。`
+- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。`
 }
 
 export function buildCanonUserPrompt(opts: {
@@ -23,17 +34,18 @@ export function buildCanonUserPrompt(opts: {
 }): string {
   return `种子：${opts.seedSentence}
 题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}
-${opts.bible ? `已有设定圣经参考：\n${opts.bible}\n` : ''}
-请产出符合 schema 的 pinned canon JSON。`
+${opts.bible ? `已有设定圣经参考（只取世界规则/派系/物品，人物以你的角色卡为准）：\n${opts.bible}\n` : ''}
+请产出符合 schema 的 canon JSON，务必列全所有主次角色卡。`
 }
 
 export function buildCanonReviewSystemPrompt(): string {
   return `你是监制，审校故事 canon 表的内部一致性与动机合理性。只看给你的表，不写正文。
 检查：
-1. 一致性：家谱每个亲缘位置是否唯一；characters 里 name/序列号有无冲突或重复错配；relationships 是否互相打架（A 说 B 是弟弟、B 说 A 是父亲）。
-2. 动机合理性：每个角色 motivation 是否自洽、是否与其 faction/relationships/villainPlan 冲突（例：一个"暗中保护主角"的人却属于"要杀主角的阵营"）。
+1. 一致性：角色 name 有无冲突/重复错配；**关系双向是否自洽**（A 说 B 弟弟 / B 说 A 父亲 = 矛盾）；同一人有无被安到互斥性别角色（又爹又妈）。
+2. 动机合理性：每张卡 motivation 是否自洽、是否与其 attributes/relationships/villainPlan 冲突（例："暗中保护主角"却属于"要杀主角的阵营"）。
 3. 反派计划：villainPlan.truePlan 是否唯一且不与各角色动机打架。
-输出：严格 JSON，禁止 markdown。schema：{ "ok": true|false, "issues": [ {"severity":"高|中|低","where":"涉及字段/角色","problem":"一句话","fix":"建议改法"} ] }`
+4. 完整性：主次角色是否列全（种子涉及的主要反派/盟友/血缘有没有漏）。
+输出：严格 JSON，禁止 markdown。{ "ok": true|false, "issues": [ {"severity":"高|中|低","where":"涉及字段/角色","problem":"一句话","fix":"建议改法"} ] }`
 }
 
 export function buildCanonReviewUserPrompt(canonJson: string): string {

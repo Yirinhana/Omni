@@ -1,72 +1,95 @@
 import { describe, it, expect } from 'vitest'
 import {
-  createEmptyCanon, findCanonCharacter, appendLedger, deadSubjects, formatCanonForPrompt,
-  type StoryCanon
+  createEmptyCanon, findCard, upsertRoster, shouldPromote, appendLedger,
+  deadCharacters, formatCardsForPrompt, formatStatusForPrompt, emptyMotivation,
+  type StoryCanon, type StoryStatus
 } from './storyCanon'
 
 function sample(): StoryCanon {
   const c = createEmptyCanon()
-  c.pinned.familyTree.protagonist = '洛娅'
-  c.pinned.familyTree.mother = { name: '索菲亚·克洛诺斯', note: '计划设计者' }
-  c.pinned.characters.push({
-    name: '厄瑞斯·断罪', aliases: ['厄瑞斯'],
-    sequence: { number: 9, title: '审判之眼', faction: '教会' },
+  c.cards.push({
+    name: '厄瑞斯·断罪', aliases: ['厄瑞斯'], role: 'major',
+    attributes: { 序列: '9', 阵营: '教会' },
+    personality: '冷', speechStyle: '短句',
     relationships: [{ who: '洛娅', as: '兄长' }],
-    motivation: '追猎洛娅十年', secret: '零九号'
+    motivation: { ...emptyMotivation(), core: '追猎洛娅', redLine: '不伤女儿' },
+    secret: '零九号'
   })
   return c
 }
 
 describe('createEmptyCanon', () => {
-  it('给出合法空壳', () => {
+  it('v2 空壳', () => {
     const c = createEmptyCanon()
-    expect(c.version).toBe(1)
-    expect(c.pinned.characters).toEqual([])
-    expect(c.ledger).toEqual([])
+    expect(c.version).toBe(2)
+    expect(c.cards).toEqual([])
+    expect(c.roster).toEqual([])
   })
 })
 
-describe('findCanonCharacter', () => {
-  it('按正式名命中', () => {
-    expect(findCanonCharacter(sample(), '厄瑞斯·断罪')?.sequence?.number).toBe(9)
-  })
-  it('按别名命中', () => {
-    expect(findCanonCharacter(sample(), '厄瑞斯')?.name).toBe('厄瑞斯·断罪')
-  })
-  it('未命中返回 undefined', () => {
-    expect(findCanonCharacter(sample(), '不存在')).toBeUndefined()
+describe('findCard', () => {
+  it('按名/别名命中', () => {
+    expect(findCard(sample(), '厄瑞斯·断罪')?.attributes.序列).toBe('9')
+    expect(findCard(sample(), '厄瑞斯')?.name).toBe('厄瑞斯·断罪')
+    expect(findCard(sample(), '无此人')).toBeUndefined()
   })
 })
 
-describe('appendLedger', () => {
-  it('不可变追加', () => {
-    const c = sample()
-    const c2 = appendLedger(c, { chapter: 545, type: 'death', subject: '塞莉娅', fact: '被掳走' })
-    expect(c.ledger).toHaveLength(0)
-    expect(c2.ledger).toHaveLength(1)
+describe('upsertRoster + shouldPromote', () => {
+  it('新增再累加登场，达阈值可提级', () => {
+    let c = createEmptyCanon()
+    c = upsertRoster(c, '路人甲', 10, '铁匠')
+    c = upsertRoster(c, '路人甲', 12)
+    c = upsertRoster(c, '路人甲', 15)
+    const e = c.roster.find(r => r.name === '路人甲')!
+    expect(e.appearances).toBe(3)
+    expect(e.hasCard).toBe(false)
+    expect(shouldPromote(e, 3)).toBe(true)
+    expect(shouldPromote(e, 5)).toBe(false)
   })
-  it('同 subject+type+chapter 去重', () => {
+  it('已有卡的角色 hasCard=true 不提级', () => {
     let c = sample()
-    c = appendLedger(c, { chapter: 545, type: 'death', subject: '塞莉娅', fact: 'x' })
-    c = appendLedger(c, { chapter: 545, type: 'death', subject: '塞莉娅', fact: 'y' })
+    c = upsertRoster(c, '厄瑞斯·断罪', 5)
+    const e = c.roster.find(r => r.name === '厄瑞斯·断罪')!
+    expect(e.hasCard).toBe(true)
+    expect(shouldPromote(e, 1)).toBe(false)
+  })
+})
+
+describe('appendLedger（只非人物）', () => {
+  it('追加+去重', () => {
+    let c = createEmptyCanon()
+    c = appendLedger(c, { chapter: 3, type: 'item', subject: '硬币', fact: '交给洛娅' })
+    c = appendLedger(c, { chapter: 3, type: 'item', subject: '硬币', fact: 'x' })
     expect(c.ledger).toHaveLength(1)
   })
 })
 
-describe('deadSubjects', () => {
-  it('列出所有死亡 subject', () => {
-    let c = sample()
-    c = appendLedger(c, { chapter: 545, type: 'death', subject: '塞莉娅', fact: 'x' })
-    c = appendLedger(c, { chapter: 200, type: 'item', subject: '硬币', fact: 'y' })
-    expect(deadSubjects(c)).toEqual(['塞莉娅'])
+describe('deadCharacters', () => {
+  it('从状态表列已死', () => {
+    const st: StoryStatus = {
+      洛娅: { location: '', aliveState: '活', situation: '', knows: '', relationToProtagonist: '', sinceChapter: 1 },
+      塞莉娅: { location: '', aliveState: '死', situation: '', knows: '', relationToProtagonist: '', sinceChapter: 545 }
+    }
+    expect(deadCharacters(st)).toEqual(['塞莉娅'])
   })
 })
 
-describe('formatCanonForPrompt', () => {
-  it('含家谱母名、角色序列号、动机', () => {
-    const t = formatCanonForPrompt(sample())
-    expect(t).toContain('索菲亚·克洛诺斯')
-    expect(t).toContain('序列9')
-    expect(t).toContain('追猎洛娅十年')
+describe('formatCardsForPrompt', () => {
+  it('含属性/动机；relevant 过滤', () => {
+    const t = formatCardsForPrompt(sample())
+    expect(t).toContain('序列:9')
+    expect(t).toContain('追猎洛娅')
+    expect(formatCardsForPrompt(sample(), ['不相关'])).not.toContain('厄瑞斯')
+    expect(formatCardsForPrompt(sample(), ['厄瑞斯'])).toContain('厄瑞斯')
+  })
+})
+
+describe('formatStatusForPrompt', () => {
+  it('列出存亡+位置', () => {
+    const st: StoryStatus = { 塞莉娅: { location: '牢房', aliveState: '死', situation: '', knows: '', relationToProtagonist: '', sinceChapter: 545 } }
+    const t = formatStatusForPrompt(st)
+    expect(t).toContain('塞莉娅：死')
+    expect(t).toContain('@牢房')
   })
 })

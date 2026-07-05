@@ -1,82 +1,160 @@
-// 故事 Canon（权威事实层）类型与纯函数。
-// 设计见 docs/superpowers/specs/2026-07-05-story-canon-design.md。
-// pinned = 开局前置定稿（家谱/角色/动机/反派计划/谜底），全书唯一权威、基本不变。
-// ledger = 只增不删的事实台账（死亡/物品易手/不可逆事件），永不压缩。
+// 故事 Canon v2 —— 统一人物模型。
+// 设计见 docs/superpowers/specs/2026-07-05-story-canon-v2-design.md + ~/.claude/plans/streamed-sleeping-hickey.md
+//
+// 一个角色一张卡（cards[]，开书前定全部主次角色，含自描述属性/关系/动机主线）。
+// roster[] 花名册（含龙套，动态增长，达阈值自动提级建卡）。
+// 角色状态（位置/存亡）单独存 story_status.json，是人物状态的唯一来源。
+// ledger[] 只记非人物事实（物品/世界事件）。
 
-export interface CanonSequence { number: number; title: string; faction: string; shared?: boolean }
-export interface CanonCharacter {
+export interface CanonCardMotivation {
+  core: string          // 核心动机
+  root: string          // 动机根源（逻辑起点）
+  throughLine: string   // 贯穿纲领（大致会怎么做）
+  redLine: string       // 底线（绝不会做，抓 OOC）
+  evolution: string     // 允许的合理转变（防止把黑化/洗白误判为崩坏）
+}
+
+export interface CanonCard {
   name: string
   aliases: string[]
-  sequence?: CanonSequence
+  role: 'major' | 'secondary'
+  gender?: string
+  race?: string
+  appearance?: string
+  background?: string
+  attributes: Record<string, string>   // ★ 自描述：克苏鲁填序列/途径，武侠填境界/武功，都市填身份/职业
+  personality?: string
+  speechStyle?: string                  // 惯用语·说话习惯（供史官写对白）
   relationships: Array<{ who: string; as: string }>
-  motivation: string
+  motivation: CanonCardMotivation
   secret?: string
 }
-export interface CanonFamilyMember { name: string; note?: string }
-export interface CanonFamilyTree {
-  protagonist: string
-  mother?: CanonFamilyMember
-  father?: CanonFamilyMember
-  relations: Array<{ who: string; toProtagonist: string; note?: string }>
+
+export interface RosterEntry {
+  name: string
+  brief: string
+  hasCard: boolean
+  firstChapter: number
+  appearances: number
 }
+
 export interface CanonVillainPlan { who: string; truePlan: string; publicCover?: string }
 export interface CanonMystery { question: string; answer: string; revealBy?: string }
-export interface CanonPinned {
-  familyTree: CanonFamilyTree
-  characters: CanonCharacter[]
+export type LedgerEntryType = 'item' | 'event'   // v2：只记非人物事实
+export interface LedgerEntry { chapter: number; type: LedgerEntryType; subject: string; fact: string }
+
+export interface StoryCanon {
+  version: number
+  updatedAt: string
+  protagonist: string   // 主角正式名（canonGuard 用它锚定父母角色校正）
+  cards: CanonCard[]
+  roster: RosterEntry[]
   villainPlan?: CanonVillainPlan
   mysteries: CanonMystery[]
   endingDirection: string
+  ledger: LedgerEntry[]
 }
-export type LedgerEntryType = 'death' | 'item' | 'event' | 'character'
-export interface LedgerEntry { chapter: number; type: LedgerEntryType; subject: string; fact: string; irreversible?: boolean }
-export interface StoryCanon { version: number; updatedAt: string; pinned: CanonPinned; ledger: LedgerEntry[] }
+
+// ── 角色状态（独立文件 story_status.json） ──
+export type AliveState = '活' | '死' | '囚' | '失踪'
+export interface CharStatus {
+  location: string
+  aliveState: AliveState
+  situation: string
+  knows: string
+  relationToProtagonist: string
+  sinceChapter: number
+}
+export type StoryStatus = Record<string, CharStatus>
 
 export function createEmptyCanon(): StoryCanon {
-  return {
-    version: 1,
-    updatedAt: '',
-    pinned: { familyTree: { protagonist: '', relations: [] }, characters: [], mysteries: [], endingDirection: '' },
-    ledger: []
+  return { version: 2, updatedAt: '', protagonist: '', cards: [], roster: [], mysteries: [], endingDirection: '', ledger: [] }
+}
+
+/** 主角卡里标注的父母 canonical 名（供 canonGuard 锚定"母亲X/父亲X"校正） */
+export function protagonistParents(canon: StoryCanon): { mother?: string; father?: string } {
+  const card = findCard(canon, canon.protagonist)
+  if (!card) return {}
+  const out: { mother?: string; father?: string } = {}
+  for (const r of card.relationships || []) {
+    if (!out.mother && /母亲|妈|娘/.test(r.as)) out.mother = r.who
+    if (!out.father && /父亲|爸/.test(r.as)) out.father = r.who
   }
+  return out
 }
 
-export function findCanonCharacter(canon: StoryCanon, name: string): CanonCharacter | undefined {
-  const n = name.trim()
-  return canon.pinned.characters.find(c => c.name === n || (c.aliases || []).includes(n))
+export function emptyMotivation(): CanonCardMotivation {
+  return { core: '', root: '', throughLine: '', redLine: '', evolution: '' }
 }
 
+/** 按正式名或别名找角色卡 */
+export function findCard(canon: StoryCanon, name: string): CanonCard | undefined {
+  const n = (name || '').trim()
+  return canon.cards.find(c => c.name === n || (c.aliases || []).includes(n))
+}
+
+/** 花名册 upsert：已有则登场计数 +1，没有则新增（不可变返回） */
+export function upsertRoster(canon: StoryCanon, name: string, chapter: number, brief = ''): StoryCanon {
+  const n = (name || '').trim()
+  if (!n) return canon
+  const roster = canon.roster.map(r => ({ ...r }))
+  const hit = roster.find(r => r.name === n)
+  if (hit) {
+    hit.appearances += 1
+    if (brief && !hit.brief) hit.brief = brief
+  } else {
+    roster.push({ name: n, brief, hasCard: !!findCard(canon, n), firstChapter: chapter, appearances: 1 })
+  }
+  return { ...canon, roster, updatedAt: new Date().toISOString() }
+}
+
+/** 是否该把某花名册角色提级建卡：还没卡且登场达阈值 */
+export function shouldPromote(entry: RosterEntry, threshold = 3): boolean {
+  return !entry.hasCard && entry.appearances >= threshold
+}
+
+/** ledger 追加（只增不删，去重） */
 export function appendLedger(canon: StoryCanon, entry: LedgerEntry): StoryCanon {
   const dup = canon.ledger.some(e => e.subject === entry.subject && e.type === entry.type && e.chapter === entry.chapter)
   if (dup) return canon
   return { ...canon, ledger: [...canon.ledger, entry], updatedAt: new Date().toISOString() }
 }
 
-export function deadSubjects(canon: StoryCanon): string[] {
-  return canon.ledger.filter(e => e.type === 'death').map(e => e.subject)
+/** 从状态表列出已死角色名 */
+export function deadCharacters(status: StoryStatus): string[] {
+  return Object.entries(status).filter(([, s]) => s.aliveState === '死').map(([name]) => name)
 }
 
-export function formatCanonForPrompt(canon: StoryCanon): string {
-  const p = canon.pinned
-  const parts: string[] = []
-  const ft = p.familyTree
-  const fam: string[] = []
-  if (ft.protagonist) fam.push(`主角：${ft.protagonist}`)
-  if (ft.mother) fam.push(`母亲：${ft.mother.name}${ft.mother.note ? `（${ft.mother.note}）` : ''}`)
-  if (ft.father) fam.push(`父亲：${ft.father.name}${ft.father.note ? `（${ft.father.note}）` : ''}`)
-  for (const r of ft.relations) fam.push(`${r.who}：与主角关系=${r.toProtagonist}${r.note ? `（${r.note}）` : ''}`)
-  if (fam.length) parts.push('【家谱·唯一权威】\n' + fam.join('\n'))
-  if (p.characters.length) {
-    const rows = p.characters.map(c => {
-      const seq = c.sequence ? `【序列${c.sequence.number}·${c.sequence.title}·${c.sequence.faction}】` : ''
-      const rel = c.relationships.map(r => `${r.who}=${r.as}`).join('，')
-      return `- ${c.name}${seq} 动机：${c.motivation}${rel ? ` 关系：${rel}` : ''}`
-    })
-    parts.push('【角色卡·名字与序列号唯一，禁止另造】\n' + rows.join('\n'))
+/** 把（相关）角色卡格式化进 prompt。relevantNames 为空则输出全部主次卡摘要 */
+export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[]): string {
+  let cards = canon.cards
+  if (relevantNames && relevantNames.length) {
+    const want = new Set(relevantNames.map(s => s.trim()))
+    cards = canon.cards.filter(c => want.has(c.name) || (c.aliases || []).some(a => want.has(a)))
   }
-  if (p.villainPlan) parts.push(`【反派真实计划·唯一】\n${p.villainPlan.who}：${p.villainPlan.truePlan}`)
-  if (p.mysteries.length) parts.push('【核心谜底·揭示时须一致】\n' + p.mysteries.map(m => `- ${m.question} → ${m.answer}`).join('\n'))
-  const dead = deadSubjects(canon)
-  if (dead.length) parts.push(`【已死亡（不得复活除非显式安排）】\n${dead.join('、')}`)
+  const parts: string[] = []
+  if (cards.length) {
+    parts.push('【角色卡·唯一权威：姓名/属性/关系/动机不得另造或漂移】')
+    for (const c of cards) {
+      const attrs = Object.entries(c.attributes || {}).map(([k, v]) => `${k}:${v}`).join('，')
+      const rel = c.relationships.map(r => `${r.who}=${r.as}`).join('，')
+      const lines = [
+        `- ${c.name}${c.aliases?.length ? `（别名：${c.aliases.join('、')}）` : ''}${attrs ? ` 【${attrs}】` : ''}`,
+        c.personality ? `  性格：${c.personality}` : '',
+        c.speechStyle ? `  说话习惯：${c.speechStyle}` : '',
+        rel ? `  关系：${rel}` : '',
+        c.motivation?.core ? `  动机：${c.motivation.core}${c.motivation.redLine ? `（底线：${c.motivation.redLine}）` : ''}` : ''
+      ].filter(Boolean)
+      parts.push(lines.join('\n'))
+    }
+  }
+  if (canon.villainPlan?.truePlan) parts.push(`【反派真实计划·唯一】\n${canon.villainPlan.who}：${canon.villainPlan.truePlan}`)
   return parts.join('\n\n')
+}
+
+/** 把状态表里"谁已死/在哪"格式化进规划层 prompt */
+export function formatStatusForPrompt(status: StoryStatus): string {
+  const rows = Object.entries(status).map(([name, s]) => `- ${name}：${s.aliveState}${s.location ? ` @${s.location}` : ''}${s.situation ? `（${s.situation}）` : ''}`)
+  if (!rows.length) return ''
+  return '【角色当前状态·规划必须一致，不得让已死角色行动/被寻找（除非显式复活）】\n' + rows.join('\n')
 }
