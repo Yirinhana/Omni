@@ -915,6 +915,30 @@ function flattenLongOutline(
   }
 }
 
+/** 定向重生成一章（不置 running，供 UI 的 regenerateChapter 与续跑补占位章复用）。注入 canon 保证与全书一致。 */
+async function regenerateChapterCore(index: number) {
+  const st = state.value
+  if (index < 0 || index >= st.chapters.length || !st.seed || !st.outline) return
+  const flat = flattenChapters(st.outline)
+  const chap = flat[index]
+  if (!chap) return
+  let actIndex = 0, cum = 0
+  for (let a = 0; a < st.outline.acts.length; a++) {
+    if (index < cum + st.outline.acts[a].chapters.length) { actIndex = a; break }
+    cum += st.outline.acts[a].chapters.length
+  }
+  const prev = st.chapters.slice(Math.max(0, index - 3), index)
+  pushLog(`重写第 ${index + 1} 章…`)
+  const written = await callChronicler(chap, st.outline.acts[actIndex], actIndex, st.outline, prev, st.seed.targetWordsPerChapter, undefined, st.seed)
+  if (st.canon) { const fix = correctChapterAgainstCanon(written.body, st.canon); written.body = fix.corrected }
+  const next = [...st.chapters]
+  next[index] = { index, title: chap.title, content: written.body, summary: written.summary, wordCount: written.body.length, writtenAt: new Date().toISOString() }
+  st.chapters = next
+  await persistState()
+  try { await mirrorToPublishingState() } catch { /* 忽略 */ }
+  pushLog(`第 ${index + 1} 章已重写（${written.body.length} 字）`)
+}
+
 async function runPipeline() {
   const myRun = ++runSeq
   const stale = () => myRun !== runSeq
@@ -1052,6 +1076,16 @@ async function runPipeline() {
     }
 
     // resume：跳过已写过的章
+    // 续跑先补占位坏章（content 空或摘要标失败）——注入 canon 重生成，与全书一致
+    for (let k = 0; k < state.value.chapters.length; k++) {
+      if (stale() || cancelRequested) break
+      const c = state.value.chapters[k]
+      if ((!c.content || c.summary === '[生成失败]') && state.value.outline) {
+        pushLog(`发现占位坏章第 ${k + 1}，重生成`)
+        try { await regenerateChapterCore(k) } catch (e: any) { pushLog(`补第 ${k + 1} 章失败：${e?.message || e}`) }
+      }
+    }
+
     const startIndex = state.value.chapters.length
     for (let i = startIndex; i < state.value.totalChapters; i++) {
       if (stale()) return
@@ -1382,6 +1416,7 @@ async function runPipeline() {
 export function useAutoNovel() {
   const isRunning = computed(() =>
     state.value.phase === 'building-world'
+    || state.value.phase === 'building-canon'
     || state.value.phase === 'planning-outline'
     || state.value.phase === 'expanding-volume'
     || state.value.phase === 'writing-chapters'
@@ -1413,7 +1448,7 @@ export function useAutoNovel() {
     return Math.round((avg * remaining) / 1000)
   })
 
-  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number }) {
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean }) {
     if (!canStart.value) return
     // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
     // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
@@ -1440,6 +1475,7 @@ export function useAutoNovel() {
       mode: resolveNovelMode(seed.targetChapters, LONG_FORM_THRESHOLD),
       autoBuildBible: options?.autoBuildBible ?? true,
       retriesPerChapter: options?.retriesPerChapter ?? 3,
+      reviewCanon: options?.reviewCanon ?? false,
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
       startedAt: new Date().toISOString()
@@ -1471,6 +1507,15 @@ export function useAutoNovel() {
     } else {
       state.value.phase = 'planning-outline'
     }
+    await persistState()
+    void runPipeline()
+  }
+
+  // 评审闸门：用户看完 canon 后确认，续跑管线
+  async function approveCanon() {
+    if (state.value.phase !== 'awaiting-canon-review' || running.value) return
+    try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
+    state.value.phase = 'planning-outline'
     await persistState()
     void runPipeline()
   }
@@ -1522,6 +1567,14 @@ export function useAutoNovel() {
     await persistState()
   }
 
+  async function regenerateChapter(index: number) {
+    if (running.value) return
+    running.value = true
+    try { await regenerateChapterCore(index) }
+    catch (e: any) { pushLog(`重写第 ${index + 1} 章失败：${e?.message || e}`) }
+    finally { running.value = false }
+  }
+
   return {
     state: readonly(state),
     isRunning,
@@ -1532,6 +1585,8 @@ export function useAutoNovel() {
     loadPersistedState,
     start,
     resume,
+    approveCanon,
+    regenerateChapter,
     pause,
     cancel,
     reset

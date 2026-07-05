@@ -66,6 +66,13 @@
             <em>没有 studio_bible.json 时，先跑世界构建师从种子扩出世界规则/人物/派系，再交给编剧。关闭则跳过（编剧凭一句话硬编，长篇容易世界观飘忽）。</em>
           </span>
         </label>
+        <label class="opt-check">
+          <input type="checkbox" v-model="reviewCanon" />
+          <span>
+            <strong>写正文前先看故事圣经</strong>
+            <em>先定稿家谱/角色卡/序列号/动机/反派计划（故事 canon），停下来给你过目改，确认再开写。全书身份从这里钉死、不再漂。关闭则全自动一键。</em>
+          </span>
+        </label>
       </div>
 
       <div v-if="isLongForm" class="long-form-banner">
@@ -144,11 +151,52 @@
             <span class="mini-title">{{ ch.title }}</span>
             <span class="mini-words">{{ ch.wordCount }}字</span>
             <span class="mini-toggle">{{ expandedChapter === ch.index ? '收起' : '阅读' }}</span>
+            <span class="mini-regen" :class="{ bad: ch.wordCount === 0 }" @click.stop="auto.regenerateChapter(ch.index)">重写</span>
           </div>
           <p class="mini-summary">{{ ch.summary || '(无摘要)' }}</p>
           <div v-if="expandedChapter === ch.index" class="mini-content">{{ ch.content || '(本章生成失败，无正文)' }}</div>
         </div>
       </div>
+    </section>
+
+    <!-- 故事圣经评审闸门 -->
+    <section v-else-if="phase === 'awaiting-canon-review'" class="canon-card">
+      <h2>故事圣经已定稿 · 请过目</h2>
+      <p class="canon-hint">这是全书唯一权威事实：家谱/角色/序列号/动机/反派计划都从这里钉死。确认后开写正文，全书身份不再漂。</p>
+      <div v-if="state.canon" class="canon-body">
+        <div class="canon-sec">
+          <h3>家谱</h3>
+          <p>主角：{{ state.canon.pinned.familyTree.protagonist }}</p>
+          <p v-if="state.canon.pinned.familyTree.mother">母亲：{{ state.canon.pinned.familyTree.mother.name }}<span v-if="state.canon.pinned.familyTree.mother.note"> · {{ state.canon.pinned.familyTree.mother.note }}</span></p>
+          <p v-if="state.canon.pinned.familyTree.father">父亲：{{ state.canon.pinned.familyTree.father.name }}<span v-if="state.canon.pinned.familyTree.father.note"> · {{ state.canon.pinned.familyTree.father.note }}</span></p>
+          <p v-for="(r, i) in state.canon.pinned.familyTree.relations" :key="i">{{ r.who }}：与主角 {{ r.toProtagonist }}<span v-if="r.note"> · {{ r.note }}</span></p>
+        </div>
+        <div class="canon-sec">
+          <h3>角色卡（{{ state.canon.pinned.characters.length }}）</h3>
+          <div v-for="(c, i) in state.canon.pinned.characters" :key="i" class="canon-char">
+            <strong>{{ c.name }}</strong>
+            <span v-if="c.sequence" class="canon-seq">序列{{ c.sequence.number }}·{{ c.sequence.title }}·{{ c.sequence.faction }}</span>
+            <span class="canon-motive">动机：{{ c.motivation }}</span>
+          </div>
+        </div>
+        <div v-if="state.canon.pinned.villainPlan" class="canon-sec">
+          <h3>反派真实计划</h3>
+          <p>{{ state.canon.pinned.villainPlan.who }}：{{ state.canon.pinned.villainPlan.truePlan }}</p>
+        </div>
+        <div v-if="state.canon.pinned.mysteries.length" class="canon-sec">
+          <h3>核心谜底</h3>
+          <p v-for="(m, i) in state.canon.pinned.mysteries" :key="i">{{ m.question }} → {{ m.answer }}</p>
+        </div>
+        <div v-if="state.canon.pinned.endingDirection" class="canon-sec">
+          <h3>结局走向</h3>
+          <p>{{ state.canon.pinned.endingDirection }}</p>
+        </div>
+      </div>
+      <div class="canon-actions">
+        <button class="btn-primary" @click="auto.approveCanon()">确认，开始写正文</button>
+        <button class="btn-ghost" @click="onReset">重来</button>
+      </div>
+      <p class="canon-note">要改的话现在直接改 story_canon.json 再回来点确认；或点重来重新定稿。</p>
     </section>
 
     <!-- 完成 -->
@@ -177,6 +225,7 @@
             <span class="mini-title">{{ ch.title }}</span>
             <span class="mini-words">{{ ch.wordCount }}字</span>
             <span class="mini-toggle">{{ expandedChapter === ch.index ? '收起' : '阅读' }}</span>
+            <span class="mini-regen" :class="{ bad: ch.wordCount === 0 }" @click.stop="auto.regenerateChapter(ch.index)">重写</span>
           </div>
           <div v-if="expandedChapter === ch.index" class="mini-content">{{ ch.content || '(本章生成失败，无正文)' }}</div>
         </div>
@@ -236,6 +285,7 @@ const auto = useAutoNovel()
 const projectStore = useProjectStore()
 
 const autoBuildBible = ref(true)
+const reviewCanon = ref(false)
 
 const state = auto.state
 const isRunning = auto.isRunning
@@ -248,6 +298,8 @@ const phase = computed(() => state.value.phase)
 const phaseLabel = computed(() => {
   const p = phase.value
   if (p === 'building-world') return '世界构建师起稿设定圣经…'
+  if (p === 'building-canon') return '总设定师定稿故事圣经（家谱/角色/动机）…'
+  if (p === 'awaiting-canon-review') return '故事圣经已定稿 · 等你过目'
   if (p === 'planning-outline') return '编剧起稿大纲…'
   if (p === 'expanding-volume') return '编剧展开当前卷章纲…'
   if (p === 'writing-chapters') return '史官逐章撰写中'
@@ -375,7 +427,7 @@ async function onStart() {
     targetWordsPerChapter: targetWordsPerChapter.value,
     marketStyle: marketStyle.value
   }
-  await auto.start(seed, { autoBuildBible: autoBuildBible.value, retriesPerChapter: 3 })
+  await auto.start(seed, { autoBuildBible: autoBuildBible.value, retriesPerChapter: 3, reviewCanon: reviewCanon.value })
 }
 
 async function onResume() {
@@ -579,6 +631,22 @@ async function onReset() {
 .chapter-mini-head.clickable { cursor: pointer; }
 .chapter-mini-head.clickable:hover .mini-title { color: var(--accent); }
 .mini-toggle { font-size: 11px; color: var(--accent); font-family: var(--font-mono); white-space: nowrap; }
+.mini-regen { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); white-space: nowrap; cursor: pointer; }
+.mini-regen:hover { color: var(--accent); }
+.mini-regen.bad { color: var(--danger); }
+
+.canon-card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px 28px; margin-bottom: 20px; }
+.canon-card h2 { font-family: var(--font-serif); color: var(--text); margin: 0 0 6px; }
+.canon-hint { color: var(--text-secondary); font-size: 13px; line-height: 1.7; margin: 0 0 14px; }
+.canon-body { max-height: 52vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--paper); }
+.canon-sec { margin-bottom: 12px; }
+.canon-sec h3 { font-family: var(--font-serif); font-size: 13px; color: var(--text-muted); margin: 0 0 4px; }
+.canon-sec p { font-size: 13px; color: var(--text); margin: 2px 0; line-height: 1.6; }
+.canon-char { font-size: 13px; color: var(--text); margin: 3px 0; line-height: 1.6; }
+.canon-seq { font-family: var(--font-mono); font-size: 11px; color: var(--accent); margin: 0 6px; }
+.canon-motive { color: var(--text-secondary); }
+.canon-actions { display: flex; gap: 10px; margin-top: 14px; }
+.canon-note { color: var(--text-muted); font-size: 12px; margin: 10px 0 0; }
 .mini-content {
   margin-top: 8px;
   padding: 12px 14px;
