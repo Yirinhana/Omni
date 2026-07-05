@@ -150,6 +150,17 @@
 
 ---
 
+## 6.5 定向章节重生成（★ 用户追加）
+
+**动机**：当前若某章正文 3 次重试全败，管线塞一个"[生成失败]"占位章继续跑；而续跑靠"已写章数"跳过，占位坏章**永远补不回来**，`/auto` 也没有"重跑第 N 章"入口。本条补上这个能力，并与 canon 天然配合。
+
+- **续跑自动补坑**：`runPipeline` 的续跑起点不再简单取 `chapters.length`，而是**先扫描已有章里的占位/失败章**（`content` 为空或 `summary==='[生成失败]'`），优先重生成它们，再接着往后写。
+- **定向重生成函数** `regenerateChapter(index)`：对指定章重跑 `callChronicler`，**注入完整 canon（角色卡+家谱+ledger）** + 该章前后邻章上下文 + 该章细纲，用新结果覆盖 `chapters[index]`；长篇模式下随后重跑该章档案师。重生成的章**天生与全书事实一致**。
+- **UI 入口**：`/auto` 进度卡/完成卡的章节列表，每章加一个"重写本章"按钮（失败占位章高亮）。走 `regenerateChapter`。
+- **安全**：重生成前把原章内容存入 state 的一次性备份字段（可回退）；只覆盖目标章，不动其它。
+
+> 与 §5 canonGuard 关系：canonGuard 是每章写完的字面校正；本条是**事后针对单章的整章重写**，二者互补。
+
 ## 7. 这份地基精确修掉的（对四份审计的可追溯）
 
 | 审计发现 | 本地基怎么治 |
@@ -181,7 +192,7 @@
 - `prompts/agents/canon.ts` — 世界构建师 canon 段 prompt + 监制审表 prompt。
 
 **修改**：
-- `prompts/agents/worldbuilder.ts`、`useAutoNovel.ts`（buildBibleFromSeed / callArchivist / callVolumeArchitect / callVolumeExpansion / callChronicler / runPipeline 新 phase）、`AutoNovel.vue`（开关 + 评审 UI）。
+- `prompts/agents/worldbuilder.ts`、`useAutoNovel.ts`（buildBibleFromSeed / callArchivist / callVolumeArchitect / callVolumeExpansion / callChronicler / runPipeline 新 phase + 续跑扫占位章 + `regenerateChapter` 导出）、`AutoNovel.vue`（开关 + 评审 UI + 章节"重写本章"按钮）。
 
 **不单测**（§5.5）：LLM 相关（世界构建师产 canon、监制审表）——靠评审闸门 + 一次 mini 长篇冒烟验证（canon 生成→监制审→注入→写几章→canonGuard 有无触发）。
 
