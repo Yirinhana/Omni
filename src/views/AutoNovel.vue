@@ -161,38 +161,44 @@
 
     <!-- 故事圣经评审闸门 -->
     <section v-else-if="phase === 'awaiting-canon-review'" class="canon-card">
-      <h2>故事圣经已定稿 · 请过目</h2>
-      <p class="canon-hint">全书唯一权威：主次角色卡/属性/关系/动机/反派计划从这里钉死。确认后开写正文，全书身份不再漂。</p>
-      <div v-if="state.canon" class="canon-body">
-        <div class="canon-sec"><h3>主角</h3><p>{{ state.canon.protagonist }}</p></div>
+      <h2>故事圣经已定稿 · 请过目 / 修改</h2>
+      <p class="canon-hint">全书唯一权威：主次角色卡/属性/关系/动机/反派计划从这里钉死。可直接在下面编辑，保存后确认开写。</p>
+      <div v-if="canonDraft" class="canon-body">
+        <div class="canon-sec"><h3>主角</h3><p>{{ canonDraft.protagonist }}</p></div>
         <div class="canon-sec">
-          <h3>角色卡（{{ state.canon.cards.length }} · 主次全定）</h3>
-          <div v-for="(c, i) in state.canon.cards" :key="i" class="canon-char">
-            <strong>{{ c.name }}</strong>
-            <span v-if="c.aliases.length" class="canon-motive">（{{ c.aliases.join('、') }}）</span>
-            <span class="canon-seq">{{ Object.entries(c.attributes).map(e => e[0] + ':' + e[1]).join(' ') }}</span>
-            <span class="canon-motive">{{ c.role === 'major' ? '主要' : '次要' }} · 动机：{{ c.motivation.core }}</span>
-            <span v-if="c.relationships.length" class="canon-motive"> · 关系：{{ c.relationships.map(r => r.who + '=' + r.as).join('，') }}</span>
+          <h3>角色卡（{{ canonDraft.cards.length }} · 主次全定）</h3>
+          <div v-for="(c, i) in canonDraft.cards" :key="i" class="canon-char canon-edit-card">
+            <div class="canon-char-head">
+              <strong>{{ c.name }}</strong>
+              <span v-if="c.aliases.length" class="canon-motive">（{{ c.aliases.join('、') }}）</span>
+              <span class="canon-motive">{{ c.role === 'major' ? '主要' : '次要' }}</span>
+              <span v-if="c.relationships.length" class="canon-motive"> · 关系：{{ c.relationships.map(r => r.who + '=' + r.as).join('，') }}</span>
+            </div>
+            <label class="canon-field"><span>属性</span><input v-model="attrDrafts[i]" spellcheck="false" placeholder="境界:先天 门派:华山（空格分隔的 键:值）" /></label>
+            <label class="canon-field"><span>核心动机</span><input v-model="c.motivation.core" spellcheck="false" /></label>
+            <label class="canon-field"><span>底线</span><input v-model="c.motivation.redLine" spellcheck="false" /></label>
+            <label class="canon-field"><span>说话习惯</span><input v-model="c.speechStyle" spellcheck="false" /></label>
           </div>
         </div>
-        <div v-if="state.canon.villainPlan" class="canon-sec">
+        <div v-if="canonDraft.villainPlan" class="canon-sec">
           <h3>反派真实计划</h3>
-          <p>{{ state.canon.villainPlan.who }}：{{ state.canon.villainPlan.truePlan }}</p>
+          <label class="canon-field"><span>{{ canonDraft.villainPlan.who }}</span><textarea v-model="canonDraft.villainPlan.truePlan" rows="3" spellcheck="false"></textarea></label>
         </div>
-        <div v-if="state.canon.mysteries.length" class="canon-sec">
+        <div v-if="canonDraft.mysteries.length" class="canon-sec">
           <h3>核心谜底</h3>
-          <p v-for="(m, i) in state.canon.mysteries" :key="i">{{ m.question }} → {{ m.answer }}</p>
+          <label v-for="(m, i) in canonDraft.mysteries" :key="i" class="canon-field"><span>{{ m.question }}</span><input v-model="m.answer" spellcheck="false" /></label>
         </div>
-        <div v-if="state.canon.endingDirection" class="canon-sec">
+        <div class="canon-sec">
           <h3>结局走向</h3>
-          <p>{{ state.canon.endingDirection }}</p>
+          <textarea v-model="canonDraft.endingDirection" rows="3" class="canon-textarea" spellcheck="false"></textarea>
         </div>
       </div>
       <div class="canon-actions">
-        <button class="btn-primary" @click="auto.approveCanon()">确认，开始写正文</button>
+        <button class="btn-ghost" @click="saveCanonDraft">保存修改</button>
+        <button class="btn-primary" @click="confirmCanon">确认，开始写正文</button>
         <button class="btn-ghost" @click="onReset">重来</button>
       </div>
-      <p class="canon-note">要改的话直接改 story_canon.json（工作区）再回来点确认——确认时会重新读取你的修改，不会覆盖。或点重来重新定稿。</p>
+      <p class="canon-note">点"确认"会自动保存当前编辑再开写。姓名/关系要大改的话，改 story_canon.json 后点确认（会重新读取）。</p>
     </section>
 
     <!-- 完成 -->
@@ -263,6 +269,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useAutoNovel, type AutoNovelSeed, LONG_FORM_THRESHOLD } from '@/composables/useAutoNovel'
 import type { MarketStyle } from '@/prompts/agents/chronicler'
+import type { StoryCanon } from '@/utils/storyCanon'
 import { useProjectStore } from '@/stores/project'
 
 const GENRES = ['玄幻', '仙侠', '科幻', '都市', '历史', '悬疑', '言情', '无限流', '末日', '其他']
@@ -394,13 +401,51 @@ function fillFormFromSeed(seed: typeof state.value.seed) {
   reviewCanon.value = state.value.reviewCanon
 }
 
+// ── 评审卡行内编辑：进入评审态时深拷贝一份草稿，编辑草稿不碰 readonly state ──
+const canonDraft = ref<StoryCanon | null>(null)
+const attrDrafts = ref<string[]>([])   // 每张卡属性的 "键:值 键:值" 字符串形式
+
+function buildCanonDraft() {
+  if (!state.value.canon) { canonDraft.value = null; return }
+  canonDraft.value = JSON.parse(JSON.stringify(state.value.canon))
+  attrDrafts.value = canonDraft.value!.cards.map(c =>
+    Object.entries(c.attributes || {}).map(([k, v]) => `${k}:${v}`).join(' ')
+  )
+}
+
+function applyAttrDrafts() {
+  const d = canonDraft.value
+  if (!d) return
+  d.cards.forEach((c, i) => {
+    const parsed: Record<string, string> = {}
+    for (const tok of (attrDrafts.value[i] || '').split(/\s+/).filter(Boolean)) {
+      const idx = tok.indexOf(':')
+      if (idx > 0) parsed[tok.slice(0, idx)] = tok.slice(idx + 1)
+    }
+    c.attributes = parsed
+  })
+}
+
+async function saveCanonDraft() {
+  if (!canonDraft.value) return
+  applyAttrDrafts()
+  await auto.saveCanonEdits(JSON.parse(JSON.stringify(canonDraft.value)))
+}
+
+async function confirmCanon() {
+  await saveCanonDraft()
+  await auto.approveCanon()
+}
+
 watch(phase, p => {
   if (p === 'idle') fillFormFromSeed(state.value.seed)
+  if (p === 'awaiting-canon-review') buildCanonDraft()
 })
 
 onMounted(async () => {
   await auto.loadPersistedState()
   if (phase.value === 'idle') fillFormFromSeed(state.value.seed)
+  if (phase.value === 'awaiting-canon-review') buildCanonDraft()
 })
 
 async function onStart() {
@@ -644,6 +689,17 @@ async function onReset() {
 .canon-motive { color: var(--text-secondary); }
 .canon-actions { display: flex; gap: 10px; margin-top: 14px; }
 .canon-note { color: var(--text-muted); font-size: 12px; margin: 10px 0 0; }
+.canon-edit-card { border-top: 1px solid var(--border); padding: 8px 0; }
+.canon-char-head { margin-bottom: 4px; }
+.canon-field { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; font-size: 12px; }
+.canon-field span { flex: 0 0 72px; color: var(--text-muted); padding-top: 4px; }
+.canon-field input, .canon-field textarea, .canon-textarea {
+  flex: 1; width: 100%; box-sizing: border-box;
+  background: var(--bg-secondary); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 12px; padding: 4px 8px; font-family: inherit;
+}
+.canon-textarea { display: block; }
 .mini-content {
   margin-top: 8px;
   padding: 12px 14px;

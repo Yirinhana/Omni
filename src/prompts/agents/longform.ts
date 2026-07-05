@@ -173,11 +173,17 @@ JSON schema：
   "new_characters": [ { "name": "首次登场的新人物名", "brief": "一句话（身份+与主角关系）" } ],
   "status_updates": {
     "人物名": { "location": "当前位置", "aliveState": "活|死|囚|失踪", "situation": "当前处境一句", "knows": "新获知的关键信息（无则空）" }
-  }
+  },
+  "actions": [ { "who": "人物名", "action": "做了什么（推动剧情的重要行动才记）", "immediateMotive": "这一下为什么", "condition": "靠什么促成", "servesCore": "服务它的哪条核心动机" } ],
+  "motivation_conflicts": [ { "who": "人物名", "action": "违规行动", "conflictsWith": "违反了动机主线的哪一条（core/底线）", "why": "一句话说明矛盾" } ]
 }
 
 要求：
 - status_updates 只写**本章发生了变化**的人物；死亡/被囚/失踪必须记（aliveState）
+- actions 只记**推动剧情的重要行动**（打斗/决定/交易/背叛/揭示），闲聊走路不记
+- motivation_conflicts：对照下方给你的【角色动机主线】判断——本章有角色的行动
+  **与其核心动机矛盾或踩了底线**（且不在"允许的演进"范围内）才记；正常的成长/
+  合理转变不算冲突。宁缺毋滥，没有就给空数组
 - world 摘要【硬上限】800 中文字，快超就压缩：已了结事件只留一句结论
 - 保留旧摘要里未失效的伏笔条目
 - 严禁编造章中没提到的事
@@ -189,16 +195,20 @@ export function buildArchivistUserPrompt(opts: {
   chapterTitle: string
   chapterContent: string
   previousWorldState: string
+  motivationsDigest?: string   // 相关角色的动机主线（core/底线/演进），供 motivation_conflicts 判定
 }): string {
   const prevBlock = opts.previousWorldState.trim()
     ? `\n【上一份世界状态摘要】\n${opts.previousWorldState.trim()}\n`
     : '\n【上一份世界状态摘要】\n(本章是首章，尚无摘要)\n'
+  const motiveBlock = opts.motivationsDigest?.trim()
+    ? `\n【角色动机主线（判定 motivation_conflicts 用）】\n${opts.motivationsDigest.trim()}\n`
+    : ''
   return `刚写完的章节：第 ${opts.chapterNumber} 章 《${opts.chapterTitle}》
-${prevBlock}
+${prevBlock}${motiveBlock}
 【本章正文】
 ${opts.chapterContent}
 
-请合并并输出更新后的世界状态摘要 JSON。`
+请输出更新后的完整 JSON（world/characters_in_chapter/new_characters/status_updates/actions/motivation_conflicts）。`
 }
 
 // ─── 世界状态 JSON → 给 chronicler 用的文本块 ──────────────

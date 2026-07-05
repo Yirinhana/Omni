@@ -32,6 +32,7 @@ import {
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
+import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
@@ -51,6 +52,7 @@ import {
 export const AUTO_STATE_FILE = 'auto_novel_state.json'
 export const CANON_FILE = 'story_canon.json'
 export const STATUS_FILE = 'story_status.json'
+export const ACTIONS_FILE = 'story_actions.json'
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -178,6 +180,7 @@ export interface AutoNovelState {
   // ★ 故事 canon（权威事实层）
   canon: StoryCanon | null
   canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
+  canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
 }
 
@@ -203,6 +206,7 @@ function createInitialState(): AutoNovelState {
     worldState: null,
     canon: null,
     canonStatus: {},
+    canonActions: [],
     reviewCanon: false
   }
 }
@@ -234,7 +238,36 @@ function canonPromptBlock(relevantText?: string): string {
   }
   const cardsBlock = formatCardsForPrompt(canon, relevantNames)
   const statusBlock = formatStatusForPrompt(state.value.canonStatus || {})
-  return `\n【故事 CANON·人物唯一权威（优先级高于设定圣经/世界状态），禁止另造姓名/属性；不得写或规划"找/用已死角色"】\n${cardsBlock}\n${statusBlock ? statusBlock + '\n' : ''}`
+  // 批二：相关角色最近行动（行为连续性，动机不得无故反转）
+  const actNames = relevantNames || canon.cards.map(c => c.name)
+  const actionsBlock = formatActionsForPrompt(recentActionsFor({ entries: state.value.canonActions || [] }, actNames, 6))
+  return `\n【故事 CANON·人物唯一权威（优先级高于设定圣经/世界状态），禁止另造姓名/属性；不得写或规划"找/用已死角色"】\n${cardsBlock}\n${statusBlock ? statusBlock + '\n' : ''}${actionsBlock ? actionsBlock + '\n' : ''}`
+}
+
+/**
+ * 全书收束导航（Phase 3 务实版）：卷章纲展开时注入进度/结局走向/已了结事件，
+ * 治"假结局套娃"（结尾把已了结的冲突翻出来重打）与"循环重讲"。
+ */
+function convergenceBlock(volumes: LongVolume[], volumeIndex: number): string {
+  const canon = state.value.canon
+  const total = volumes.length
+  const isFinal = volumeIndex === total - 1
+  const parts: string[] = []
+  parts.push(`本卷是第 ${volumeIndex + 1}/${total} 卷${isFinal ? '（最后一卷）' : ''}，全书已写 ${state.value.chapters.length} 章。`)
+  if (canon?.endingDirection) parts.push(`结局走向（全书必须收束到此，不得偏离）：${canon.endingDirection}`)
+  if (canon?.mysteries?.length) {
+    parts.push('核心谜底（揭示节奏自定，答案不得偏离）：\n' + canon.mysteries.map(m => `- ${m.question} → ${m.answer}`).join('\n'))
+  }
+  const ws: any = state.value.worldState
+  if (Array.isArray(ws?.resolved_foreshadowing) && ws.resolved_foreshadowing.length) {
+    parts.push('已了结的事件/伏笔（禁止重讲、禁止把这些冲突翻出来再打一遍）：\n' + ws.resolved_foreshadowing.slice(-10).map((x: any) => `- ${x}`).join('\n'))
+  }
+  if (isFinal) {
+    parts.push('【收束硬指令】最后一卷必须了结主线与主要伏笔、落到结局走向；禁止开新的重大伏笔；禁止假结局套娃（高潮之后不许再冒出更大的敌人重打一轮）。')
+  } else {
+    parts.push('【节奏硬指令】本卷必须让全书向结局走向实质推进一步；禁止重讲已了结的冲突。')
+  }
+  return `\n【全书收束导航】\n${parts.join('\n')}\n`
 }
 
 async function loadPersistedState() {
@@ -687,7 +720,7 @@ async function callVolumeExpansion(
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
         usedTitles: (usedTitles || []).join('、'),
-        bible: canonPromptBlock() + bibleText
+        bible: canonPromptBlock() + convergenceBlock(volumes, volumeIndex) + bibleText
       })
     }],
     temperature: 0.7,
@@ -726,7 +759,8 @@ async function callArchivist(
   chapterTitle: string,
   chapterContent: string,
   previousWorldState: string,
-  forceCompact = false
+  forceCompact = false,
+  motivationsDigest = ''
 ): Promise<unknown> {
   streamClient.reset()
   // 周期性硬压缩：1500 字上限靠 prompt 摁不住（实测 100 章涨到 ~5000 字符），
@@ -739,7 +773,7 @@ async function callArchivist(
     messages: [{
       role: 'user',
       content: buildArchivistUserPrompt({
-        chapterNumber, chapterTitle, chapterContent, previousWorldState
+        chapterNumber, chapterTitle, chapterContent, previousWorldState, motivationsDigest
       }) + compactDirective
     }],
     temperature: 0.3,
@@ -883,7 +917,8 @@ async function callChronicler(
   previousChapters: AutoNovelChapter[],
   targetWords: number,
   extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
-  seed?: AutoNovelSeed
+  seed?: AutoNovelSeed,
+  directive?: string   // 批二：动机冲突返工等额外指令，追加在 user prompt 末尾
 ): Promise<{ body: string; summary: string }> {
   const min = Math.max(800, Math.round(targetWords * 0.8))
   const max = Math.max(min + 200, Math.round(targetWords * 1.2))
@@ -899,6 +934,7 @@ async function callChronicler(
   )
   const relevantText = `${chapter.title} ${chapter.summary} ${chapter.hook} ${chapter.cool_point} ${extras?.volumeContext || ''}`
   const userMsg = canonPromptBlock(relevantText) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+    + (directive ? `\n\n${directive}` : '')
 
   const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
     streamClient.reset()
@@ -1401,26 +1437,69 @@ async function runPipeline() {
           try { await writeSharedFile(STATUS_FILE, JSON.stringify(state.value.canonStatus, null, 2)) } catch { /* 忽略 */ }
         }
 
-        // 长篇：每章后跑档案师更新世界状态
+        // 长篇：每章后跑档案师更新世界状态（含批二：行动提取 + 动机冲突判定 + 返工）
         if (isLong) {
-          const prevWorldText = state.value.worldState
-            ? JSON.stringify(state.value.worldState, null, 2)
+          // 动机摘要：喂给档案师做 motivation_conflicts 判定（core/底线/演进）
+          const motivationsDigest = state.value.canon
+            ? state.value.canon.cards
+                .filter(c => c.motivation?.core)
+                .map(c => `- ${c.name}：核心动机=${c.motivation.core}${c.motivation.redLine ? `；底线=${c.motivation.redLine}` : ''}${c.motivation.evolution ? `；允许演进=${c.motivation.evolution}` : ''}`)
+                .join('\n')
             : ''
-          let nextWorldState: Awaited<ReturnType<typeof callArchivist>> = null
           let archErr = ''
-          for (let attempt = 1; attempt <= 2; attempt++) {
-            try {
-              nextWorldState = await callArchivist(i + 1, chapter.title, written.body, prevWorldText, (i + 1) % 40 === 0)
-              if (nextWorldState) break
-              archErr = '档案师输出为空或无法解析为 JSON'
-            } catch (e: any) {
-              archErr = e?.message || String(e)
-              if (cancelRequested || stale()) break
-              // 余额/认证类直接抛给主管线分流（进 insufficient-balance 暂停）
-              if (classifyErrorKind(archErr) !== 'other') throw e
+          const runArchivist = async (body: string): Promise<any> => {
+            for (let attempt = 1; attempt <= 2; attempt++) {
+              try {
+                const r = await callArchivist(i + 1, chapter.title, body, state.value.worldState ? JSON.stringify(state.value.worldState, null, 2) : '', (i + 1) % 40 === 0, motivationsDigest)
+                if (r) return r
+                archErr = '档案师输出为空或无法解析为 JSON'
+              } catch (e: any) {
+                archErr = e?.message || String(e)
+                if (cancelRequested || stale()) return null
+                // 余额/认证类直接抛给主管线分流（进 insufficient-balance 暂停）
+                if (classifyErrorKind(archErr) !== 'other') throw e
+              }
+              pushLog(`档案师第 ${attempt}/2 次失败：${archErr}`)
             }
-            pushLog(`档案师第 ${attempt}/2 次失败：${archErr}`)
+            return null
           }
+
+          let nextWorldState: any = await runArchivist(written.body)
+
+          // 批二：动机冲突 → 带反馈重写本章（最多 2 次），只采纳最终稿的分析结果
+          let motivationRework = 0
+          while (nextWorldState && state.value.canon && motivationRework < 2 && !cancelRequested && !stale()) {
+            const conflicts = Array.isArray(nextWorldState.motivation_conflicts)
+              ? nextWorldState.motivation_conflicts.filter((x: any) => x?.who && x?.why)
+              : []
+            if (!conflicts.length) break
+            motivationRework++
+            const detail = conflicts.slice(0, 3).map((x: any) => `${x.who}：${x.action || ''}（${x.conflictsWith || ''}——${x.why}）`).join('；')
+            pushLog(`第 ${i + 1} 章动机冲突 ${conflicts.length} 处，返工第 ${motivationRework}/2 次：${detail}`)
+            try {
+              const directive = `【动机返工·必须修正】上一稿中以下行动违反了角色的动机主线/底线：\n${conflicts.map((x: any) => `- ${x.who}：${x.action || ''} → ${x.why}`).join('\n')}\n重写本章：让这些角色的行为回到其动机与底线之内（或给出充分的剧情铺垫），其余剧情尽量保留。`
+              const redo = await callChronicler(chapter, act, actIndex, outline, state.value.chapters.slice(Math.max(0, i - 3), i), seed.targetWordsPerChapter, chronicerExtras, seed, directive)
+              if (state.value.canon) {
+                const fix2 = correctChapterAgainstCanon(redo.body, state.value.canon)
+                redo.body = fix2.corrected
+              }
+              const nextChs = [...state.value.chapters]
+              nextChs[i] = { ...nextChs[i], content: redo.body, summary: redo.summary, wordCount: redo.body.length }
+              state.value.chapters = nextChs
+              await persistState()
+              try { await mirrorToPublishingState() } catch { /* 忽略 */ }
+              nextWorldState = await runArchivist(redo.body)
+            } catch (e: any) {
+              pushLog(`动机返工失败（保留原稿）：${e?.message || e}`)
+              break
+            }
+          }
+          // 2 次返工后仍有冲突：如实记档进复核队列，不再烧
+          if (nextWorldState && Array.isArray(nextWorldState.motivation_conflicts) && nextWorldState.motivation_conflicts.length && motivationRework >= 2) {
+            state.value.errors = [...state.value.errors, `第${i + 1}章动机冲突未消（已返工2次）：${nextWorldState.motivation_conflicts.slice(0, 2).map((x: any) => `${x.who}-${x.why}`).join('；')}`]
+            pushLog(`第 ${i + 1} 章动机冲突返工 2 次未消，记入复核队列继续`)
+          }
+
           if (nextWorldState) {
             // v2 档案师输出：{ world, characters_in_chapter, new_characters, status_updates }
             // 兼容旧 shape（顶层就是 world）
@@ -1467,6 +1546,12 @@ async function runPipeline() {
                 catch (e: any) { pushLog(`提级建卡 ${entry.name} 失败（下章自动重试）：${e?.message || e}`) }
               }
               try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
+              // ④ 批二：本章重要行动入行动逻辑表（只采纳最终稿的），镜像到 story_actions.json
+              const acts = coerceActions(out.actions, i + 1)
+              if (acts.length) {
+                state.value.canonActions = appendActions({ entries: state.value.canonActions }, acts).entries
+                try { await writeSharedFile(ACTIONS_FILE, JSON.stringify({ entries: state.value.canonActions }, null, 2)) } catch { /* 忽略 */ }
+              }
             }
 
             await persistState()
@@ -1585,6 +1670,7 @@ export function useAutoNovel() {
         await writeSharedFile('world_state.json', '{}')
         await writeSharedFile(CANON_FILE, '{}')
         await writeSharedFile(STATUS_FILE, '{}')
+        await writeSharedFile(ACTIONS_FILE, '{}')
         clearedForNewSeed = true
       } catch { /* 清不掉就靠 worldbuilder 重新覆盖 */ }
     }
@@ -1628,6 +1714,15 @@ export function useAutoNovel() {
     }
     await persistState()
     void runPipeline()
+  }
+
+  // 评审卡行内编辑：用编辑后的 canon 覆盖内存并落盘（在 approveCanon 之前调用）
+  async function saveCanonEdits(edited: StoryCanon) {
+    if (!edited || !Array.isArray(edited.cards)) return
+    state.value.canon = edited
+    try { await writeSharedFile(CANON_FILE, JSON.stringify(edited, null, 2)) } catch { /* 忽略 */ }
+    await persistState()
+    pushLog('故事圣经修改已保存')
   }
 
   // 评审闸门：用户看完 canon 后确认，续跑管线。
@@ -1689,6 +1784,7 @@ export function useAutoNovel() {
       await writeSharedFile('world_state.json', '{}')
       await writeSharedFile(CANON_FILE, '{}')
       await writeSharedFile(STATUS_FILE, '{}')
+      await writeSharedFile(ACTIONS_FILE, '{}')
     } catch { /* 清理失败不拦截重开 */ }
     // 保留 seed：重开通常是想调参数重跑，不该逼用户重打一遍种子
     state.value = { ...createInitialState(), seed: state.value.seed }
@@ -1714,6 +1810,7 @@ export function useAutoNovel() {
     start,
     resume,
     approveCanon,
+    saveCanonEdits,
     regenerateChapter,
     pause,
     cancel,
