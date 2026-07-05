@@ -245,9 +245,12 @@ async function loadPersistedState() {
     const raw = await readSharedFile(AUTO_STATE_FILE)
     if (!raw || !raw.trim() || raw.trim() === '{}') return
     const parsed = JSON.parse(raw)
-    // 上次跑到一半应用被关：phase 会停在 building-world / planning-outline / writing-chapters；
-    // 我们把它降级为 paused，让 UI 可以显示"继续"按钮
-    if (parsed.phase === 'building-world' || parsed.phase === 'planning-outline' || parsed.phase === 'writing-chapters') {
+    // 上次跑到一半应用被关：进行中的 phase 降级为 paused，让 UI 显示"继续"。
+    // 必须覆盖全部"进行中"阶段——漏一个就会重启后卡死在假进行中界面
+    // （审计实锤：building-canon/expanding-volume 曾被漏掉）。
+    // awaiting-canon-review 是合法停靠态，不降级。
+    const runningPhases = ['building-world', 'building-canon', 'planning-outline', 'expanding-volume', 'writing-chapters']
+    if (runningPhases.includes(parsed.phase)) {
       parsed.phase = 'paused'
     }
     state.value = { ...createInitialState(), ...parsed }
@@ -1580,6 +1583,8 @@ export function useAutoNovel() {
       try {
         await writeSharedFile('studio_bible.json', '{}')
         await writeSharedFile('world_state.json', '{}')
+        await writeSharedFile(CANON_FILE, '{}')
+        await writeSharedFile(STATUS_FILE, '{}')
         clearedForNewSeed = true
       } catch { /* 清不掉就靠 worldbuilder 重新覆盖 */ }
     }
@@ -1682,6 +1687,8 @@ export function useAutoNovel() {
     try {
       await writeSharedFile('studio_bible.json', '{}')
       await writeSharedFile('world_state.json', '{}')
+      await writeSharedFile(CANON_FILE, '{}')
+      await writeSharedFile(STATUS_FILE, '{}')
     } catch { /* 清理失败不拦截重开 */ }
     // 保留 seed：重开通常是想调参数重跑，不该逼用户重打一遍种子
     state.value = { ...createInitialState(), seed: state.value.seed }

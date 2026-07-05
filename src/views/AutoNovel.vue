@@ -391,6 +391,7 @@ function fillFormFromSeed(seed: typeof state.value.seed) {
   targetChapters.value = seed.targetChapters
   targetWordsPerChapter.value = seed.targetWordsPerChapter
   marketStyle.value = seed.marketStyle || 'tomato'
+  reviewCanon.value = state.value.reviewCanon
 }
 
 watch(phase, p => {
