@@ -1255,6 +1255,14 @@ async function runPipeline() {
       }
 
       if (written) {
+        // canonGuard：机械校正本章对 canon 实体的字面错配（关系错名/序列错号）
+        if (state.value.canon) {
+          const fix = correctChapterAgainstCanon(written.body, state.value.canon)
+          if (fix.changes.length) {
+            written.body = fix.corrected
+            pushLog(`canonGuard 校正第 ${i + 1} 章 ${fix.changes.length} 处：${fix.changes.slice(0, 3).map(c => `${c.before}→${c.after}`).join('；')}`)
+          }
+        }
         const durMs = Date.now() - startMs
         state.value.chapterDurationsMs = [
           ...state.value.chapterDurationsMs.slice(-9), // 保留最近 10 章
@@ -1275,6 +1283,16 @@ async function runPipeline() {
 
         // 每章实时镜像到出版状态：阅读器（藏本）随时能翻看已写部分，不用等全书完成
         try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截主管线 */ }
+
+        // 登场即钉：本章确立的死亡事实追加进 canon ledger（只增不删、永不压缩）
+        if (state.value.canon) {
+          const deathHit = written.body.match(/([一-龥]{2,4})(已死|死了|的尸体|阵亡|牺牲了|完全崩解)/)
+          if (deathHit && findCanonCharacter(state.value.canon, deathHit[1])) {
+            state.value.canon = appendLedger(state.value.canon, { chapter: i + 1, type: 'death', subject: deathHit[1], fact: deathHit[0], irreversible: true })
+            try { await writeSharedFile(CANON_FILE, JSON.stringify(state.value.canon, null, 2)) } catch { /* 忽略 */ }
+            pushLog(`canon ledger 记录：第 ${i + 1} 章 ${deathHit[1]} ${deathHit[2]}`)
+          }
+        }
 
         // 长篇：每章后跑档案师更新世界状态
         if (isLong) {
