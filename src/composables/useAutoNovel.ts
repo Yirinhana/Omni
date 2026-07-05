@@ -736,6 +736,75 @@ async function callArchivist(
   return parsed
 }
 
+// ─── 故事 Canon：前置定稿 + 监制审表 ───────────────────────
+
+async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<StoryCanon> {
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Architect', {
+    system: buildCanonSystemPrompt(),
+    messages: [{ role: 'user', content: buildCanonUserPrompt({
+      seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
+      themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
+    }) }],
+    temperature: 0.7, maxTokens: 16384
+  }, 300_000, 'auto-canon')
+  if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
+  const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
+  if (!parsed || typeof parsed !== 'object' || !parsed.familyTree) {
+    throw new Error(`canon 输出无法解析：${filterThinkingContent(result.content).slice(0, 160)}…`)
+  }
+  const canon = createEmptyCanon()
+  const ft = parsed.familyTree || {}
+  canon.pinned.familyTree = {
+    protagonist: String(ft.protagonist || seed.title || '主角'),
+    mother: ft.mother?.name ? { name: String(ft.mother.name), note: String(ft.mother.note || '') } : undefined,
+    father: ft.father?.name ? { name: String(ft.father.name), note: String(ft.father.note || '') } : undefined,
+    relations: Array.isArray(ft.relations)
+      ? ft.relations.map((r: any) => ({ who: String(r.who || ''), toProtagonist: String(r.toProtagonist || ''), note: String(r.note || '') })).filter((r: any) => r.who)
+      : []
+  }
+  canon.pinned.characters = Array.isArray(parsed.characters) ? parsed.characters.map((c: any) => ({
+    name: String(c.name || '').trim(),
+    aliases: Array.isArray(c.aliases) ? c.aliases.map(String) : [],
+    sequence: c.sequence && c.sequence.number != null
+      ? { number: Number(c.sequence.number), title: String(c.sequence.title || ''), faction: String(c.sequence.faction || '') }
+      : undefined,
+    relationships: Array.isArray(c.relationships)
+      ? c.relationships.map((r: any) => ({ who: String(r.who || ''), as: String(r.as || '') })).filter((r: any) => r.who)
+      : [],
+    motivation: String(c.motivation || ''),
+    secret: c.secret ? String(c.secret) : undefined
+  })).filter((c: any) => c.name) : []
+  if (parsed.villainPlan?.truePlan) {
+    canon.pinned.villainPlan = {
+      who: String(parsed.villainPlan.who || ''),
+      truePlan: String(parsed.villainPlan.truePlan),
+      publicCover: parsed.villainPlan.publicCover ? String(parsed.villainPlan.publicCover) : undefined
+    }
+  }
+  canon.pinned.mysteries = Array.isArray(parsed.mysteries)
+    ? parsed.mysteries.map((m: any) => ({ question: String(m.question || ''), answer: String(m.answer || ''), revealBy: m.revealBy ? String(m.revealBy) : undefined })).filter((m: any) => m.question)
+    : []
+  canon.pinned.endingDirection = String(parsed.endingDirection || '')
+  canon.updatedAt = new Date().toISOString()
+  return canon
+}
+
+async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issues: any[] }> {
+  try {
+    streamClient.reset()
+    const r = await streamClient.invokeStream('Auditor_Prime', {
+      system: buildCanonReviewSystemPrompt(),
+      messages: [{ role: 'user', content: buildCanonReviewUserPrompt(JSON.stringify(canon.pinned, null, 2)) }],
+      temperature: 0.2, maxTokens: 4096
+    }, 120_000, 'auto-canon-review')
+    if (!r.success) return { ok: true, issues: [] }
+    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
+    if (!parsed || typeof parsed !== 'object') return { ok: true, issues: [] }
+    return { ok: parsed.ok !== false, issues: Array.isArray(parsed.issues) ? parsed.issues : [] }
+  } catch { return { ok: true, issues: [] } }
+}
+
 // ─── 短篇：原有 chronicler ─────────────────────────────────
 
 async function callChronicler(
@@ -870,6 +939,34 @@ async function runPipeline() {
         bibleText = ''
       }
       await persistState()
+    }
+
+    // Phase 0.5: 前置定稿故事 canon（家谱/角色/动机/反派计划），供全书注入
+    if (!state.value.canon) {
+      state.value.phase = 'building-canon'
+      await persistState()
+      pushLog('总设定师：前置定稿故事 canon（家谱/角色/动机/反派计划）…')
+      try {
+        const canon = await buildStoryCanon(seed, bibleText)
+        const review = await reviewStoryCanon(canon)
+        if (review.issues.length) {
+          pushLog(`监制审表发现 ${review.issues.length} 处：${review.issues.slice(0, 3).map((i: any) => i.problem || i.where).join('；')}`)
+        }
+        state.value.canon = canon
+        await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
+        pushLog(`故事 canon 已定稿：${canon.pinned.characters.length} 角色、家谱母=${canon.pinned.familyTree.mother?.name || '未定'}`)
+        await persistState()
+        // 评审闸门：开了就停下等用户 approveCanon()
+        if (state.value.reviewCanon) {
+          state.value.phase = 'awaiting-canon-review'
+          await persistState()
+          running.value = false
+          return
+        }
+      } catch (e: any) {
+        if (state.value.mode === 'long') throw new Error(`故事 canon 失败（长篇不允许无 canon）：${e?.message || e}`)
+        pushLog(`故事 canon 失败：${e?.message || e}（短篇降级：无 canon 继续）`)
+      }
     }
 
     // Phase 1: 大纲（模式分叉）
