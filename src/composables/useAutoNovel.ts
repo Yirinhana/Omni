@@ -500,6 +500,11 @@ async function buildBibleOnce(seed: AutoNovelSeed): Promise<string> {
       ;(bible[section] as StudioBibleEntry[]).push(bibleEntry)
     }
   }
+  // 零条目 = 模型输出了合法 JSON 但键名/结构不对（实测出现过"已生成 0 字"静默空圣经）
+  // 必须 throw 让外层重试，不能带着空圣经往下走
+  if (countStudioBibleEntries(bible) === 0) {
+    throw new Error('世界构建师输出解析后条目为零（结构不符），视为失败')
+  }
   bible.updatedAt = new Date().toISOString()
   await writeSharedFile('studio_bible.json', JSON.stringify(bible, null, 2))
   return formatStudioBibleForPrompt(bible)
@@ -851,6 +856,22 @@ async function callArchivist(
 // ─── 故事 Canon：前置定稿 + 监制审表 ───────────────────────
 
 async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<StoryCanon> {
+  // 全卡司 canon 是大 JSON、思考型模型慢——实测 300s 会把已产出 1.7 万字符的
+  // 正常生成掐断。放宽到 600s（与史官一致），并加重试
+  let lastErr = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await buildStoryCanonOnce(seed, bibleText)
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`总设定师第 ${attempt}/2 次失败：${lastErr.slice(0, 120)}`)
+    }
+  }
+  throw new Error(`故事 canon 两次尝试均失败：${lastErr}`)
+}
+
+async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string): Promise<StoryCanon> {
   streamClient.reset()
   const result = await streamClient.invokeStream('Architect', {
     system: buildCanonSystemPrompt(),
@@ -859,7 +880,7 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
       themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
     }) }],
     temperature: 0.7, maxTokens: 16384
-  }, 300_000, 'auto-canon')
+  }, 600_000, 'auto-canon')
   if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
   const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
