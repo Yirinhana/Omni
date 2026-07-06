@@ -140,6 +140,27 @@
         <div v-if="state.lastLogLines.length === 0" class="log-empty">等待第一行日志…</div>
       </div>
 
+      <!-- 小观点注入：不打断自动推进的低成本干预 -->
+      <div class="vp-box">
+        <div class="vp-input-row">
+          <input v-model="vpText" class="vp-input" spellcheck="false"
+            placeholder='插一句观点，例：主角这里不要太圣母 / 这卷更压抑 / 这章爽点直接'
+            @keyup.enter="submitViewpoint" />
+          <select v-model="vpScope" class="vp-scope">
+            <option value="chapter">下一章</option>
+            <option value="volume">本卷</option>
+            <option value="global">全局</option>
+          </select>
+          <button class="btn-ghost btn-sm" @click="submitViewpoint">注入</button>
+        </div>
+        <div v-if="activeViewpoints.length" class="vp-list">
+          <span v-for="v in activeViewpoints" :key="v.id" class="vp-tag">
+            {{ v.scope === 'global' ? '全局' : v.scope === 'volume' ? '本卷' : '下章' }}·{{ v.text }}
+            <i class="vp-x" @click="auto.removeViewpoint(v.id)">✕</i>
+          </span>
+        </div>
+      </div>
+
       <div v-if="state.chapters.length > 0" class="chapter-preview">
         <div class="chapter-preview-head">
           <h3>已写章节 · 最新 {{ Math.min(5, state.chapters.length) }} 章</h3>
@@ -399,6 +420,17 @@ function fillFormFromSeed(seed: typeof state.value.seed) {
   targetWordsPerChapter.value = seed.targetWordsPerChapter
   marketStyle.value = seed.marketStyle || 'tomato'
   reviewCanon.value = state.value.reviewCanon
+}
+
+// ── 小观点注入 ──
+const vpText = ref('')
+const vpScope = ref<'chapter' | 'volume' | 'global'>('chapter')
+const activeViewpoints = computed(() => (state.value.viewpoints || []).filter(v => v.active))
+
+async function submitViewpoint() {
+  if (!vpText.value.trim()) return
+  await auto.addViewpoint(vpText.value, vpScope.value)
+  vpText.value = ''
 }
 
 // ── 评审卡行内编辑：进入评审态时深拷贝一份草稿，编辑草稿不碰 readonly state ──
@@ -689,6 +721,27 @@ async function onReset() {
 .canon-motive { color: var(--text-secondary); }
 .canon-actions { display: flex; gap: 10px; margin-top: 14px; }
 .canon-note { color: var(--text-muted); font-size: 12px; margin: 10px 0 0; }
+.vp-box { margin-top: 12px; }
+.vp-input-row { display: flex; gap: 8px; align-items: center; }
+.vp-input {
+  flex: 1; padding: 6px 10px; font-size: 12px;
+  background: var(--bg-secondary); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.vp-scope {
+  padding: 6px 6px; font-size: 12px;
+  background: var(--bg-secondary); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.vp-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.vp-tag {
+  font-size: 11px; color: var(--text-secondary);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 2px 8px; display: inline-flex; align-items: center; gap: 6px;
+}
+.vp-x { cursor: pointer; font-style: normal; color: var(--text-muted); }
+.vp-x:hover { color: var(--danger); }
+
 .canon-edit-card { border-top: 1px solid var(--border); padding: 8px 0; }
 .canon-char-head { margin-bottom: 4px; }
 .canon-field { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; font-size: 12px; }

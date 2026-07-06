@@ -33,6 +33,7 @@ import {
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
+import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpoints, type Viewpoint } from '@/utils/viewpoints'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
@@ -182,6 +183,7 @@ export interface AutoNovelState {
   canon: StoryCanon | null
   canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
+  viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
 }
 
@@ -208,6 +210,7 @@ function createInitialState(): AutoNovelState {
     canon: null,
     canonStatus: {},
     canonActions: [],
+    viewpoints: [],
     reviewCanon: false
   }
 }
@@ -777,7 +780,9 @@ async function callVolumeExpansion(
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
         usedTitles: (usedTitles || []).join('、'),
-        bible: canonPromptBlock() + convergenceBlock(volumes, volumeIndex) + bibleText
+        bible: canonPromptBlock() + convergenceBlock(volumes, volumeIndex)
+          + formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], volumeIndex, true))
+          + bibleText
       })
     }],
     temperature: 0.7,
@@ -1006,7 +1011,9 @@ async function callChronicler(
     seed?.marketStyle || 'tomato'
   )
   const relevantText = `${chapter.title} ${chapter.summary} ${chapter.hook} ${chapter.cool_point} ${extras?.volumeContext || ''}`
-  const userMsg = canonPromptBlock(relevantText) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  // 小观点：全局 + 当前卷 + 章级（软约束，硬设定优先）
+  const vpBlock = formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], state.value.currentVolumeIndex, false))
+  const userMsg = canonPromptBlock(relevantText) + vpBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
@@ -1514,6 +1521,8 @@ async function runPipeline() {
         }
         state.value.chapters = [...state.value.chapters, finished]
         state.value.progress = (i + 1) / state.value.totalChapters
+        // 章级小观点用一次即熄灭（留痕不删）
+        state.value.viewpoints = consumeChapterViewpoints(state.value.viewpoints || [])
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 
@@ -1816,6 +1825,21 @@ export function useAutoNovel() {
     void runPipeline()
   }
 
+  // 小观点注入：跑批中随时可加，不打断自动推进（软约束，硬设定优先）
+  async function addViewpoint(text: string, scope: Viewpoint['scope']) {
+    const t = (text || '').trim()
+    if (!t) return
+    const vp = createViewpoint(t, scope, scope === 'volume' ? state.value.currentVolumeIndex : undefined)
+    state.value.viewpoints = [...(state.value.viewpoints || []), vp]
+    await persistState()
+    pushLog(`已注入观点（${scope === 'global' ? '全局' : scope === 'volume' ? '本卷' : '下一章'}）：${t.slice(0, 40)}`)
+  }
+
+  async function removeViewpoint(id: string) {
+    state.value.viewpoints = (state.value.viewpoints || []).filter(v => v.id !== id)
+    await persistState()
+  }
+
   // 评审卡行内编辑：用编辑后的 canon 覆盖内存并落盘（在 approveCanon 之前调用）
   async function saveCanonEdits(edited: StoryCanon) {
     if (!edited || !Array.isArray(edited.cards)) return
@@ -1913,6 +1937,8 @@ export function useAutoNovel() {
     resume,
     approveCanon,
     saveCanonEdits,
+    addViewpoint,
+    removeViewpoint,
     regenerateChapter,
     pause,
     cancel,

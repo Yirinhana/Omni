@@ -45,6 +45,7 @@
             <p class="work-meta">{{ work.chapterCount }}章 · {{ work.totalWords }}字</p>
             <p class="work-status">已生成：{{ work.generatedChapters }}章</p>
             <button class="btn-export" @click.stop="openExport(work)">导出 TXT</button>
+            <button v-if="work.file" class="btn-delete" @click.stop="deleteWork(work)">删除</button>
           </div>
         </div>
       </div>
@@ -408,6 +409,24 @@ const loadWorks = async () => {
   }
 }
 
+// 删除归档书：出索引 + 清空存档文件（当前书是跑批实时镜像，不提供删除——去一键页回滚）
+const deleteWork = async (work: any) => {
+  if (!work.file) return
+  if (!confirm(`删除《${work.title}》（${work.chapterCount} 章）？存档将被清空，不可恢复。`)) return
+  try {
+    const { readSharedFile, writeSharedFile } = await import('@/api/ipc')
+    let index: any[] = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    if (Array.isArray(index)) {
+      await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== work.id), null, 2))
+    }
+    await writeSharedFile(work.file, '{}')
+    await loadWorks()
+  } catch (e) {
+    console.error('删除藏本失败:', e)
+  }
+}
+
 // 打开作品（归档书首次打开时才读正文文件）
 const openWork = async (work: any) => {
   if ((!work.chapters || work.chapters.length === 0) && work.file) {
@@ -611,6 +630,15 @@ onMounted(() => {
   cursor: pointer;
 }
 .btn-export:hover { background: var(--accent); color: var(--paper); }
+
+.btn-delete {
+  margin-top: 8px; margin-left: 6px;
+  padding: 4px 12px; font-size: 12px;
+  background: transparent; color: var(--danger);
+  border: 1px solid var(--danger); border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn-delete:hover { background: var(--danger); color: var(--paper); }
 
 .export-mask {
   position: fixed;
