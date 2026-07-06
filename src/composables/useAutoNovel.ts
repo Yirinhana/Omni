@@ -1058,6 +1058,30 @@ async function callChronicler(
       pushLog(`返工后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
     }
   }
+
+  // 去AI腔硬闸门：★★★★ prompt 禁令实测摁不住（实跑 20 章 77 处「不是A。是B。」），
+  // 与字数同款——机械检测 + 引用原句返工重写（最多 2 次），取命中最少的稿
+  const AI_TELL_RE = /不是[^。！？\n，]{1,30}[。！？\n]\s*(?:而?是|那是)[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，\s*而?是[^。！？\n]{1,30}/g
+  const tellsOf = (t: string) => t.match(AI_TELL_RE) || []
+  let tells = tellsOf(out.body)
+  for (let ta = 1; tells.length > 0 && ta <= 2; ta++) {
+    pushLog(`AI 腔硬闸门：检出 ${tells.length} 处「否定—肯定」对比句，返工第 ${ta}/2 次`)
+    try {
+      const second = await invokeOnce(
+        `【去AI腔返工·绝对指令】你上一稿出现了 ${tells.length} 处被绝对禁止的「否定—肯定」对比句式，原句如下：\n` +
+        tells.slice(0, 10).map(x => `- ${x.replace(/\s+/g, '')}`).join('\n') +
+        `\n重写全章：把上面每一处改为不含该模板的表达——删掉"不是X"半句、把 Y 当事实直接写（Y 开头不许用"是/而是/那是"），或换成动作/感官描写。其余剧情、对话、分段保持不变。只输出正文和最后一行【摘要】。`
+      )
+      const secondTells = tellsOf(second.body)
+      if (secondTells.length < tells.length) {
+        out = second
+        tells = secondTells
+      }
+    } catch { break /* 返工失败用当前稿 */ }
+  }
+  if (tells.length > 0) {
+    pushLog(`AI 腔返工后仍剩 ${tells.length} 处，按最少的一稿收下（可用"重写本章"再洗）`)
+  }
   return out
 }
 
