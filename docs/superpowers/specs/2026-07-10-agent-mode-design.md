@@ -1,7 +1,8 @@
-# Omni 主理人：对话式 Agent 模式设计
+# NovGen 主理人：对话式 Agent 模式设计（含 Omni → NovGen 改名）
 
 日期：2026-07-10
-状态：已与用户逐段确认通过（商业化部分明确移出本期范围）
+状态：已与用户逐段确认通过（商业化部分明确移出本期范围）；
+2026-07-10 追加：用户拍板产品改名 NovGen，随本期一并落地
 
 ## 0. 一句话
 
@@ -171,3 +172,22 @@ concierge 每轮输出：
 - **为什么按卷停靠而不是逐章**：用户拍板；800 章逐章确认等于告别自动；卷间 gate
   与 lazy 卷展开天然对齐
 - **为什么保留旧视图代码只撤导航**：改动面最小，回退零成本；精修/阅读器是消费端必留
+
+## 10. 改名 Omni → NovGen（2026-07-10 追加）
+
+**原则：品牌层全改，数据层标识不动。**
+
+### 改（用户可见）
+
+- `tauri.conf.json` productName / 窗口标题 → NovGen（exe 随之变 `novgen.exe`，
+  kill/rebuild/relaunch 工作流与 CLAUDE.md 同步更新）
+- `package.json` name、README、Dashboard/App.vue 等 UI 文案中的 "Omni-Factory"/"Omni"
+- 新 agent 的自称（"NovGen 主理人"）
+
+### 不动（硬红线，动了丢数据）
+
+- keyring service 名 `omni-factory`（凭据管理器里的 MiniMax/DeepSeek key 挂在它下面）
+- 共享工作区路径 `%APPDATA%\omni-factory\shared_workspace`（155 万字的书在里面）
+- 环境变量 `OMNI_SHARED_WORKSPACE`、Rust tracing target `omni::`
+- 状态文件名（auto_novel_state.json 等）
+- 仓库目录名 E:\Omni-Factory-UI（用户自己决定要不要另行迁移）
