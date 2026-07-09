@@ -1,0 +1,93 @@
+// 主理人 JSON action 协议：LLM 每轮输出 { reply, action?, options? }，
+// 这里做宽容解析 + 白名单校验。解析失败永远降级为纯文本 reply，不炸对话。
+import { extractJsonFromText } from './sceneAuditParser'
+import { filterThinkingContent } from './productionParsers'
+
+export type AgentActionName =
+  | 'set_seed'
+  | 'pause_pipeline'
+  | 'resume_pipeline'
+  | 'cancel_pipeline'
+  | 'inject_viewpoint'
+  | 'remove_viewpoint'
+  | 'update_canon'
+  | 'approve_canon'
+  | 'approve_volume'
+  | 'update_volume_outline'
+  | 'set_volume_review'
+
+const ACTION_NAMES: readonly string[] = [
+  'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
+  'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'approve_canon',
+  'approve_volume', 'update_volume_outline', 'set_volume_review'
+]
+
+export interface AgentQuickOption {
+  label: string
+  send: string
+}
+
+export interface AgentAction {
+  name: AgentActionName
+  args: Record<string, unknown>
+}
+
+export interface ParsedAgentTurn {
+  reply: string
+  action: AgentAction | null
+  options: AgentQuickOption[]
+  problems: string[]
+}
+
+export function validateAction(name: string, args: Record<string, unknown>): string | null {
+  if (!ACTION_NAMES.includes(name)) return `未知 action：${name}`
+  switch (name) {
+    case 'inject_viewpoint': {
+      if (typeof args.text !== 'string' || !args.text.trim()) return 'inject_viewpoint 缺少 text'
+      if (!['global', 'volume', 'chapter'].includes(String(args.scope))) return 'inject_viewpoint 的 scope 必须是 global/volume/chapter'
+      return null
+    }
+    case 'remove_viewpoint':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'remove_viewpoint 缺少 id'
+    case 'set_seed':
+      return args.seed && typeof args.seed === 'object' ? null : 'set_seed 缺少 seed 对象'
+    case 'update_canon':
+      return typeof args.instruction === 'string' && args.instruction.trim() ? null : 'update_canon 缺少 instruction'
+    case 'update_volume_outline': {
+      const n = args.volumeNumber
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return 'update_volume_outline 的 volumeNumber 必须是 ≥1 的整数'
+      if (typeof args.instruction !== 'string' || !args.instruction.trim()) return 'update_volume_outline 缺少 instruction'
+      return null
+    }
+    case 'set_volume_review':
+      return typeof args.enabled === 'boolean' ? null : 'set_volume_review 的 enabled 必须是布尔值'
+    default:
+      return null
+  }
+}
+
+export function parseAgentTurn(raw: string): ParsedAgentTurn {
+  const cleaned = filterThinkingContent(raw || '').trim()
+  const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: [], problems: [] }
+  const data = extractJsonFromText(cleaned) as Record<string, unknown> | null
+  if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
+    if (data && typeof data === 'object') fallback.problems.push('JSON 缺少 reply 字段，按纯文本处理')
+    return fallback
+  }
+  const turn: ParsedAgentTurn = { reply: (data.reply as string).trim(), action: null, options: [], problems: [] }
+  const rawAction = data.action as { name?: unknown; args?: unknown } | null | undefined
+  if (rawAction && typeof rawAction === 'object') {
+    const name = String(rawAction.name || '')
+    const args = (rawAction.args && typeof rawAction.args === 'object') ? rawAction.args as Record<string, unknown> : {}
+    const problem = validateAction(name, args)
+    if (problem) turn.problems.push(problem)
+    else turn.action = { name: name as AgentActionName, args }
+  }
+  if (Array.isArray(data.options)) {
+    turn.options = (data.options as Array<Record<string, unknown>>)
+      .filter(o => o && typeof o.label === 'string' && typeof o.send === 'string' && (o.label as string).trim() && (o.send as string).trim())
+      .slice(0, 4)
+      .map(o => ({ label: (o.label as string).trim(), send: (o.send as string).trim() }))
+  }
+  return turn
+}
