@@ -13,7 +13,8 @@ export function getAgentDisplayName(agent: string): string {
     'Auditor_Prime': '监制',
     'Architect': '编剧',
     'Critic': '审稿',
-    'Chronicler': '史官'
+    'Chronicler': '史官',
+    'concierge': '主理人'
   }
   return map[agent] || agent
 }

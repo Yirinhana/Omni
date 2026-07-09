@@ -40,6 +40,7 @@ export type FactoryRoleKey =
   | 'comicAdapter'
   | 'storyboarder'
   | 'visualPromptDesigner'
+  | 'concierge'
 
 /** 默认文风模板 */
 const DEFAULT_STYLE_TEMPLATE = `# 主人写作风格分析
@@ -245,7 +246,8 @@ function createDefaultConfig(): FactoryConfig {
       auditor: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.5, maxTokens: 16384, thinking: false },
       comicAdapter: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.65, maxTokens: 32768, thinking: false },
       storyboarder: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.55, maxTokens: 32768, thinking: false },
-      visualPromptDesigner: { provider: 'siliconflow', model: 'Qwen/Qwen2.5-VL-72B-Instruct', temperature: 0.5, maxTokens: 32768, thinking: false }
+      visualPromptDesigner: { provider: 'siliconflow', model: 'Qwen/Qwen2.5-VL-72B-Instruct', temperature: 0.5, maxTokens: 32768, thinking: false },
+      concierge: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.4, maxTokens: 8192, thinking: false }
     },
     approvalThreshold: 90,
     styleTemplate: DEFAULT_STYLE_TEMPLATE,
@@ -265,6 +267,7 @@ const ROLE_MAP: Record<string, string> = {
   comicadapter: 'comicAdapter',
   storyboarder: 'storyboarder',
   visualpromptdesigner: 'visualPromptDesigner',
+  concierge: 'concierge',
   史官: 'chronicler',
   编辑: 'editor',
   监制: 'auditor',
@@ -275,7 +278,8 @@ const ROLE_MAP: Record<string, string> = {
   序监: 'continuity',
   漫剧改编: 'comicAdapter',
   分镜师: 'storyboarder',
-  视觉提示词: 'visualPromptDesigner'
+  视觉提示词: 'visualPromptDesigner',
+  主理人: 'concierge'
 }
 
 export const useFactoryConfigStore = defineStore('factoryConfig', () => {
@@ -301,7 +305,8 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
             auditor: { ...defaults.roles.auditor, ...data.roles?.auditor },
             comicAdapter: { ...defaults.roles.comicAdapter, ...data.roles?.comicAdapter },
             storyboarder: { ...defaults.roles.storyboarder, ...data.roles?.storyboarder },
-            visualPromptDesigner: { ...defaults.roles.visualPromptDesigner, ...data.roles?.visualPromptDesigner }
+            visualPromptDesigner: { ...defaults.roles.visualPromptDesigner, ...data.roles?.visualPromptDesigner },
+            concierge: { ...defaults.roles.concierge, ...data.roles?.concierge }
           },
           approvalThreshold: data.approvalThreshold ?? defaults.approvalThreshold,
           styleTemplate: data.styleTemplate ?? defaults.styleTemplate,

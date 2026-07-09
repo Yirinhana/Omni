@@ -131,6 +131,15 @@ pub fn default_factory_config() -> FactoryConfig {
         api_key: None,
         base_url: None,
     });
+    roles.insert("concierge".to_string(), RoleConfig {
+        provider: "deepseek".to_string(),
+        model: DEEPSEEK_FLASH_MODEL.to_string(),
+        temperature: 0.4,
+        max_tokens: 8192,
+        thinking: false,
+        api_key: None,
+        base_url: None,
+    });
     FactoryConfig {
         roles,
         approval_threshold: 90.0,
@@ -167,6 +176,8 @@ pub fn resolve_role_key(role: &str) -> &str {
     let role_lower = role.to_lowercase();
     if role_lower.contains("visualprompt") || role_lower.contains("视觉提示词") || role_lower.contains("ai漫剧提示词") {
         "visualPromptDesigner"
+    } else if role_lower.contains("concierge") || role_lower.contains("主理人") {
+        "concierge"
     } else if role_lower.contains("storyboard") || role_lower.contains("分镜") {
         "storyboarder"
     } else if role_lower.contains("comic") || role_lower.contains("漫剧") || role_lower.contains("改编") {

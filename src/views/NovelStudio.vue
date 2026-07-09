@@ -255,7 +255,8 @@ const roleNames: Record<FactoryRoleKey, string> = {
   auditor: '监制',
   comicAdapter: '漫剧改编',
   storyboarder: '分镜师',
-  visualPromptDesigner: '视觉提示词'
+  visualPromptDesigner: '视觉提示词',
+  concierge: '主理人'
 }
 
 const roleHints: Record<FactoryRoleKey, string> = {
@@ -268,7 +269,8 @@ const roleHints: Record<FactoryRoleKey, string> = {
   auditor: '审核质量和 AI 痕迹',
   comicAdapter: '把章节改成漫剧分场',
   storyboarder: '拆镜头、景别和动作',
-  visualPromptDesigner: '产出画面/角色提示词'
+  visualPromptDesigner: '产出画面/角色提示词',
+  concierge: '统筹对外沟通与决策'
 }
 
 const selectedArtifact = computed(() => artifactStates.value.find(item => item.key === selectedKey.value))
