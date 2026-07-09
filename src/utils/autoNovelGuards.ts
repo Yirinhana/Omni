@@ -29,3 +29,17 @@ export function assertOutlineCoverage(flatCount: number, targetChapters: number)
     )
   }
 }
+
+/** 卷间停靠判定：本章是当前卷最后一章、全书还没写完、且开了检阅开关。 */
+export function shouldGateAfterChapter(
+  positionInVolume: number,
+  volumeChapterCount: number,
+  chapterIndex: number,
+  totalChapters: number,
+  gateEnabled: boolean
+): boolean {
+  if (!gateEnabled) return false
+  if (volumeChapterCount <= 0) return false
+  if (positionInVolume !== volumeChapterCount - 1) return false
+  return chapterIndex + 1 < totalChapters
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from './autoNovelGuards'
+import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from './autoNovelGuards'
 
 describe('resolveNovelMode', () => {
   it('等于阈值及以下走短篇', () => {
@@ -43,5 +43,23 @@ describe('clampActsToTarget', () => {
   it('不超目标时原样返回', () => {
     expect(clampActsToTarget(acts, 16)).toHaveLength(3)
     expect(clampActsToTarget(acts, 99).flatMap(a => a.chapters)).toHaveLength(16)
+  })
+})
+
+describe('shouldGateAfterChapter', () => {
+  it('卷末章且后面还有章且开关开 → true', () => {
+    expect(shouldGateAfterChapter(79, 80, 79, 800, true)).toBe(true)
+  })
+  it('开关关 → false', () => {
+    expect(shouldGateAfterChapter(79, 80, 79, 800, false)).toBe(false)
+  })
+  it('非卷末章 → false', () => {
+    expect(shouldGateAfterChapter(40, 80, 40, 800, true)).toBe(false)
+  })
+  it('全书最后一章 → false（走 completed，不停靠）', () => {
+    expect(shouldGateAfterChapter(79, 80, 799, 800, true)).toBe(false)
+  })
+  it('卷长为 0 → false', () => {
+    expect(shouldGateAfterChapter(0, 0, 10, 800, true)).toBe(false)
   })
 })

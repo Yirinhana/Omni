@@ -271,6 +271,13 @@
       </div>
     </section>
 
+    <!-- 卷间停靠：本卷写完，等用户检阅 -->
+    <section v-else-if="phase === 'awaiting-volume-review'" class="balance-card">
+      <h2>本卷完成 · 停靠检阅中</h2>
+      <p>建议去「主理人」页看卷末汇报和下卷预告；也可以直接继续。</p>
+      <button class="btn-primary" @click="auto.resume()">继续写下一卷</button>
+    </section>
+
     <!-- 出错 -->
     <section v-else-if="phase === 'error'" class="error-card">
       <h2>管线出错停在中间</h2>
@@ -324,6 +331,7 @@ const phaseLabel = computed(() => {
   if (p === 'building-world') return '世界构建师起稿设定圣经…'
   if (p === 'building-canon') return '总设定师定稿故事圣经（家谱/角色/动机）…'
   if (p === 'awaiting-canon-review') return '故事圣经已定稿 · 等你过目'
+  if (p === 'awaiting-volume-review') return '本卷完成 · 停靠检阅中'
   if (p === 'planning-outline') return '编剧起稿大纲…'
   if (p === 'expanding-volume') return '编剧展开当前卷章纲…'
   if (p === 'writing-chapters') return '史官逐章撰写中'

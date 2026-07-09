@@ -24,7 +24,7 @@ import {
 } from '@/prompts/agents/longform'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
-import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget } from '@/utils/autoNovelGuards'
+import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -72,6 +72,7 @@ export type AutoPhase =
   | 'building-world'      // ★ 无 bible 时先跑世界构建师
   | 'building-canon'      // ★ 前置定稿故事 canon（家谱/角色/动机/反派计划）
   | 'awaiting-canon-review' // ★ 评审闸门：等用户过目 canon
+  | 'awaiting-volume-review' // ★ 卷间停靠：本卷写完等用户检阅
   | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
   | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
   | 'writing-chapters'
@@ -185,6 +186,7 @@ export interface AutoNovelState {
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
   viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
+  volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
 }
 
 function createInitialState(): AutoNovelState {
@@ -211,7 +213,8 @@ function createInitialState(): AutoNovelState {
     canonStatus: {},
     canonActions: [],
     viewpoints: [],
-    reviewCanon: false
+    reviewCanon: false,
+    volumeReview: false
   }
 }
 
@@ -285,7 +288,7 @@ async function loadPersistedState() {
     // 上次跑到一半应用被关：进行中的 phase 降级为 paused，让 UI 显示"继续"。
     // 必须覆盖全部"进行中"阶段——漏一个就会重启后卡死在假进行中界面
     // （审计实锤：building-canon/expanding-volume 曾被漏掉）。
-    // awaiting-canon-review 是合法停靠态，不降级。
+    // awaiting-canon-review / awaiting-volume-review 是合法停靠态，不降级。
     const runningPhases = ['building-world', 'building-canon', 'planning-outline', 'expanding-volume', 'writing-chapters']
     if (runningPhases.includes(parsed.phase)) {
       parsed.phase = 'paused'
@@ -1690,6 +1693,20 @@ async function runPipeline() {
         }]
         await persistState()
       }
+
+      // 卷间停靠：本卷最后一章写完且开了检阅，就停下等放行（agent 或旧 UI 的"继续"）
+      if (written && isLong && state.value.volumeReview) {
+        const locEnd = locateVolume(i)
+        const vol = state.value.volumes[locEnd.volumeIndex]
+        const volLen = vol.chapters?.length || vol.chapters_target
+        if (shouldGateAfterChapter(locEnd.positionInVolume, volLen, i, state.value.totalChapters, true)) {
+          state.value.phase = 'awaiting-volume-review'
+          await persistState()
+          pushLog(`第 ${locEnd.volumeIndex + 1} 卷《${vol.title}》完卷，停靠等待检阅`)
+          running.value = false
+          return
+        }
+      }
     }
 
     state.value.phase = 'completed'
@@ -1738,6 +1755,7 @@ export function useAutoNovel() {
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && !!state.value.seed) ||
+    ((state.value.phase === 'awaiting-volume-review') && !!state.value.seed) ||
     // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
     // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
     (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
@@ -1757,7 +1775,7 @@ export function useAutoNovel() {
     return Math.round((avg * remaining) / 1000)
   })
 
-  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean }) {
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean }) {
     if (!canStart.value) return
     // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
     // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
@@ -1790,6 +1808,7 @@ export function useAutoNovel() {
       autoBuildBible: options?.autoBuildBible ?? true,
       retriesPerChapter: options?.retriesPerChapter ?? 3,
       reviewCanon: options?.reviewCanon ?? false,
+      volumeReview: options?.volumeReview ?? false,
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
       startedAt: new Date().toISOString()
@@ -1863,6 +1882,42 @@ export function useAutoNovel() {
     state.value.phase = 'planning-outline'
     await persistState()
     void runPipeline()
+  }
+
+  // 卷间停靠放行：与 approveCanon 同款模式
+  async function approveVolume() {
+    if (state.value.phase !== 'awaiting-volume-review' || running.value) return
+    state.value.phase = 'writing-chapters'
+    await persistState()
+    void runPipeline()
+  }
+
+  async function setVolumeReview(enabled: boolean) {
+    state.value.volumeReview = enabled
+    await persistState()
+    pushLog(`卷间停靠检阅已${enabled ? '开启' : '关闭'}`)
+  }
+
+  // 改还没开写的卷的卷纲。clearChapters=true 会清掉已展开章纲让 lazy 展开按新卷纲重做，
+  // 但已在写/写过的卷禁止清（会与已写正文错位）。
+  async function updateVolume(
+    volumeNumber: number,
+    patch: Partial<Pick<LongVolume, 'title' | 'opening' | 'midpoint' | 'climax' | 'hook_to_next' | 'key_characters' | 'key_conflicts'>>,
+    clearChapters = false
+  ): Promise<boolean> {
+    if (running.value) return false
+    const idx = volumeNumber - 1
+    const vol = state.value.volumes[idx]
+    if (!vol) return false
+    if (clearChapters && idx <= state.value.currentVolumeIndex && state.value.chapters.length > 0) return false
+    const next: LongVolume = { ...vol, ...patch }
+    if (clearChapters) next.chapters = undefined
+    const volumes = [...state.value.volumes]
+    volumes[idx] = next
+    state.value.volumes = volumes
+    await persistState()
+    pushLog(`第 ${volumeNumber} 卷卷纲已更新${clearChapters ? '（章纲将按新卷纲重新展开）' : ''}`)
+    return true
   }
 
   function pause() {
@@ -1940,6 +1995,9 @@ export function useAutoNovel() {
     addViewpoint,
     removeViewpoint,
     regenerateChapter,
+    approveVolume,
+    setVolumeReview,
+    updateVolume,
     pause,
     cancel,
     reset
