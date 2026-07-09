@@ -289,6 +289,9 @@ pub fn provider_for_role(
     if role_lower.contains("planner") || role_lower.contains("细纲师") {
         return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
     }
+    if role_lower.contains("concierge") || role_lower.contains("主理人") {
+        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
+    }
     if role_lower.contains("chronicler") || role_lower.contains("史官") || role_lower.contains("writer") {
         if thinking_disabled {
             return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
