@@ -401,7 +401,8 @@ onUnmounted(() => {
   transition: width 0.3s;
 }
 .progress-pct { font-family: var(--font-mono); font-size: 11px; }
-.task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+/* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
+.task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
 .assets-toggle-btn { display: none; }
 
 .btn {

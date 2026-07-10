@@ -91,7 +91,21 @@ function currentDigest(): string {
   })
   const skillCount = skills.value.filter(sk => sk.enabled).length
   const skillsBlock = formatSkillsForPrompt(skills.value)
-  return `${digest}\n庐中技能：${skillCount} 条生效${skillsBlock ? `\n\n${skillsBlock}` : ''}`
+  const libraryBlock = libraryCache.value.length
+    ? `\n藏本书库（delete_book 用这里的 id）：\n${libraryCache.value.map(b => `  - ${b.title || '未命名'}（id=${b.id}，${b.chapters || '?'} 章 / ${Math.round((b.words || 0) / 10000)} 万字）`).join('\n')}`
+    : ''
+  return `${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}`
+}
+
+// 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
+const libraryCache = ref<Array<{ id?: string; title?: string; chapters?: number; words?: number }>>([])
+
+async function refreshLibraryCache() {
+  try {
+    const raw = await readSharedFile('library_index.json')
+    const parsed = JSON.parse(raw)
+    libraryCache.value = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.books) ? parsed.books : []
+  } catch { libraryCache.value = [] }
 }
 
 async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
@@ -128,6 +142,19 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
 
   if (!turn.action) {
     push({ role: 'assistant', text: turn.reply, options: turn.options })
+    // 指令校验失败不许静默吞掉（实测坑：砚秋嘴上说"我来删"，action 缺 id 被拦，
+    // 用户和她自己都不知道没执行）——回填让她自纠一轮，纠不动就如实交代
+    if (turn.problems.length && depth === 0) {
+      push({ role: 'note', text: `指令未通过校验，未执行：${turn.problems.join('；')}` })
+      await runAgentTurn(1, `你上一轮想调用的工具未通过校验（${turn.problems.join('；')}），并没有执行。请修正参数重试；若缺少信息（如书的 id，见状态摘要的藏本书库），先向公子确认，不要假装已办妥。`)
+      return
+    }
+    // 空口应承检测（实测坑：M3 会在 reply 里宣称"发起删除，系统会让公子二次确认"
+    // 而 action 为 null——什么都没执行）。命中承诺句式就回填揭穿，让她带上 action 重来
+    if (depth === 0 && /二次确认|已发起|正在发起|这就去办|已办妥/.test(turn.reply)) {
+      push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
+      await runAgentTurn(1, '你上一轮宣称要执行操作，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；若参数不全就直接问公子。')
+    }
     return
   }
 
@@ -450,6 +477,7 @@ async function sendUserMessage(text: string) {
   const t = (text || '').trim()
   if (!t || busy.value) return
   await maybeCompressHistory()
+  await refreshLibraryCache()
   push({ role: 'user', text: t })
   busy.value = true
   try {
