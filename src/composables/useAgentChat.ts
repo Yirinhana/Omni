@@ -277,7 +277,8 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   remember: ['agent_memory.json'],
   forget: ['agent_memory.json'],
   switch_profile: ['agent_memory.json'],
-  draw_chapter: ['auto_novel_state.json', 'publishing_state.json']
+  draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
+  rename_book: ['auto_novel_state.json', 'library_index.json']
 }
 
 /** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
@@ -406,6 +407,8 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
     }
     case 'draw_chapter':
       return drawChapter(Number(a.number), a.count !== undefined ? Number(a.count) : undefined)
+    case 'rename_book':
+      return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -520,6 +523,33 @@ async function requestDeleteBook(id: string): Promise<ActionOutcome> {
       { label: '确认删除', send: `__confirm_delete_book:${id}__` },
       { label: '算了', send: '不删了' }
     ]
+  }
+}
+
+/** rename_book：无 id 或 id=当前书改当前书标题；id=归档书改 library_index.json 里该条 title。 */
+async function renameBook(title: string, id?: string): Promise<string> {
+  const t = title.trim()
+  if (!t) return 'rename_book 缺少 title'
+  const currentId = currentBookLibraryId()
+  const s = auto().state.value
+  if (!id || (s.startedAt && id === currentId)) {
+    if (!s.seed) return '当前没有在写的书，无从改名'
+    await auto().renameCurrentBook(t)
+    await refreshLibraryCache()
+    return `书名已改为《${t}》`
+  }
+  try {
+    let index: Array<{ id?: string; title?: string }> = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    if (!Array.isArray(index)) return '书库索引损坏，未能改名'
+    const at = index.findIndex(e => e?.id === id)
+    if (at < 0) return `未找到该藏本（id=${id}）`
+    index[at] = { ...index[at], title: t }
+    await writeSharedFile('library_index.json', JSON.stringify(index, null, 2))
+    await refreshLibraryCache()
+    return `藏本已改名为《${t}》`
+  } catch (e: any) {
+    return `改名失败：${e?.message || e}`
   }
 }
 
@@ -853,6 +883,11 @@ async function confirmSeed() {
   pendingSeed.value = null
   push({ role: 'note', text: `发车：《${seed.title || '未定名'}》 ${seed.genre} · ${seed.targetChapters} 章 · ${seed.targetWordsPerChapter} 字/章 · 风格档 ${seed.marketStyle}` })
   await auto().start(seed, { reviewCanon: true, volumeReview: true })
+  // start() 完成后 startedAt 才落定，新书 id 由它派生：把当前开书会话改绑到新书项目，
+  // 这样开书对话不再挂在"闲话"节点下，而是自动归入新书项目（用户投诉的根因）
+  const newBookId = currentBookLibraryId()
+  chatIndex.value = chatIndex.value.map(c => (c.id === activeChatId.value ? { ...c, bookId: newBookId } : c))
+  await persistChatIndex()
 }
 
 /** 切到另一个会话：先落盘当前会话，再加载目标会话的 messages/historySummary。 */
@@ -901,11 +936,6 @@ async function deleteConversation(id: string): Promise<void> {
   }
 }
 
-/** 开新书 = 新会话（兼容旧调用点，归属当前书）。 */
-async function startNewConversation(): Promise<void> {
-  await newConversation(auto().state.value.seed ? currentBookLibraryId() : null)
-}
-
 /** 抽卡弹窗：选用某一稿换上当前章，落盘 + 镜像，收尾清空 drawResult 并留痕。 */
 async function applyDrawnChapter(candidateIndex: number): Promise<void> {
   const dr = drawResult.value
@@ -940,7 +970,6 @@ export function useAgentChat() {
     sendUserMessage,
     clickOption,
     confirmSeed,
-    startNewConversation,
     switchConversation,
     newConversation,
     deleteConversation,

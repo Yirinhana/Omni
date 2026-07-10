@@ -37,7 +37,7 @@
         <div class="nav-section-label">项目</div>
         <button type="button" class="nav-item nav-item-new" @click="startNewBook">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          <span class="nav-label">新建</span>
+          <span class="nav-label">新建项目</span>
         </button>
 
         <div class="project-tree">
@@ -45,7 +45,22 @@
             <div class="project-row" @click="toggleProject(p.id)">
               <svg class="collapse-icon" :class="{ collapsed: !expandedProjects.has(projectKey(p.id)) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               <svg class="project-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
-              <span class="project-name">{{ p.title }}</span>
+              <input
+                v-if="p.id !== null && renamingProjectId === p.id"
+                class="project-rename-input"
+                v-model="renameDraft"
+                @click.stop
+                @keydown.enter.stop="confirmRename(p.id)"
+                @keydown.esc.stop="cancelRename"
+                @blur="confirmRename(p.id)"
+                ref="renameInputRef"
+              />
+              <span
+                v-else
+                class="project-name"
+                :class="{ renameable: p.id !== null }"
+                @dblclick.stop="p.id !== null && startRename(p.id, p.title)"
+              >{{ p.title }}</span>
               <span v-if="p.inProgress" class="nav-dot"></span>
               <button type="button" class="project-add-btn" title="在此项目新建会话" @click.stop="addChatToProject(p.id)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -112,12 +127,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
+import { computed, ref, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
-import { readSharedFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { relativeTime } from '@/utils/relativeTime'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
@@ -195,10 +210,10 @@ const projectTree = computed<ProjectNode[]>(() => {
     if (!b.id || b.id === curId) continue
     nodes.push({ id: b.id, title: b.title || '未命名', inProgress: false, chats: chatsByBook.get(b.id) || [] })
   }
-  // 没有归属任何书的会话（迁移遗留 / 杂谈）单独归一个"其它对话"节点
+  // 没有归属任何书的会话（迁移遗留 / 新建项目引导中 / 杂谈）单独归一个"闲话"节点
   const orphan = chatsByBook.get(null) || []
   if (orphan.length) {
-    nodes.push({ id: null, title: '其它对话', inProgress: false, chats: orphan })
+    nodes.push({ id: null, title: '闲话', inProgress: false, chats: orphan })
   }
   return nodes
 })
@@ -225,6 +240,53 @@ function addChatToProject(id: string | null) {
 
 function removeChat(id: string) {
   void chat.deleteConversation(id)
+}
+
+// 项目重命名：双击项目名进内联编辑，Enter 确认 / Esc 或 blur 取消。
+// 当前书走 useAutoNovel::renameCurrentBook；归档书直接读改写 library_index.json。
+const renamingProjectId = ref<string | null>(null)
+const renameDraft = ref('')
+const renameInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
+
+function startRename(id: string, currentTitle: string) {
+  renamingProjectId.value = id
+  renameDraft.value = currentTitle
+  void nextTick(() => {
+    const el = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : renameInputRef.value
+    el?.focus()
+    el?.select()
+  })
+}
+
+function cancelRename() {
+  renamingProjectId.value = null
+  renameDraft.value = ''
+}
+
+async function confirmRename(id: string) {
+  if (renamingProjectId.value !== id) return
+  const title = renameDraft.value.trim()
+  renamingProjectId.value = null
+  if (!title) return
+  const curId = currentBookId()
+  if (id === curId) {
+    await auto.renameCurrentBook(title)
+  } else {
+    try {
+      const raw = await readSharedFile('library_index.json')
+      const index = JSON.parse(raw)
+      if (Array.isArray(index)) {
+        const at = index.findIndex((e: any) => e?.id === id)
+        if (at >= 0) {
+          index[at] = { ...index[at], title }
+          await writeSharedFile('library_index.json', JSON.stringify(index, null, 2))
+        }
+      }
+    } catch (e) {
+      console.error('[App] rename archived book failed', e)
+    }
+    await refreshLibraryBooks()
+  }
 }
 
 // 当前书一旦有种子，自动展开它所在的项目节点（不用手动点一下才看见正在写的书）
@@ -602,6 +664,18 @@ code, pre, .mono { font-family: var(--font-mono); }
   text-overflow: ellipsis;
 }
 .project-row .nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: pulse-dot 2s ease-in-out infinite; }
+.project-row .project-name.renameable { cursor: text; }
+.project-rename-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 1px 4px;
+  outline: none;
+}
 .project-add-btn {
   width: 18px;
   height: 18px;

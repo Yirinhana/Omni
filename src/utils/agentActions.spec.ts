@@ -144,4 +144,12 @@ describe('validateAction', () => {
     expect(validateAction('draw_chapter', { number: 5, count: 0 })).toContain('count')
     expect(validateAction('draw_chapter', { number: 5, count: 1.5 })).toContain('count')
   })
+
+  it('rename_book 校验 title 必填，id 可选字符串', () => {
+    expect(validateAction('rename_book', { title: '新书名' })).toBeNull()
+    expect(validateAction('rename_book', { title: '新书名', id: 'book_123' })).toBeNull()
+    expect(validateAction('rename_book', {})).toContain('title')
+    expect(validateAction('rename_book', { title: '' })).toContain('title')
+    expect(validateAction('rename_book', { title: '新书名', id: 123 })).toContain('id')
+  })
 })

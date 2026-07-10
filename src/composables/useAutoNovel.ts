@@ -1943,6 +1943,17 @@ export function useAutoNovel() {
     await persistState()
   }
 
+  // 项目重命名（当前书）：outline 和 seed 的标题都要改，outline.title 是 UI/藏本显示的正源
+  async function renameCurrentBook(title: string) {
+    const t = (title || '').trim()
+    if (!t) return
+    if (state.value.outline) state.value.outline = { ...state.value.outline, title: t }
+    if (state.value.seed) state.value.seed = { ...state.value.seed, title: t }
+    await persistState()
+    try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截改名 */ }
+    pushLog(`书名已改为：${t}`)
+  }
+
   // 评审卡行内编辑：用编辑后的 canon 覆盖内存并落盘（在 approveCanon 之前调用）
   async function saveCanonEdits(edited: StoryCanon) {
     if (!edited || !Array.isArray(edited.cards)) return
@@ -2091,6 +2102,7 @@ export function useAutoNovel() {
     saveCanonEdits,
     addViewpoint,
     removeViewpoint,
+    renameCurrentBook,
     regenerateChapter,
     draftChapterCandidates,
     applyChapterDraft,

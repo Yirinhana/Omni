@@ -596,8 +596,10 @@ async function handleScroll() {
   }
 }
 
+// "新建项目"：不挂靠任何书（null）——新项目 = 开新书，砚秋引导发车后，
+// confirmSeed 会把这个会话改绑到新书 id，项目节点自然以新书出现
 function handleNewBookEvent() {
-  void chat.startNewConversation()
+  void chat.newConversation(null)
 }
 
 onMounted(async () => {
