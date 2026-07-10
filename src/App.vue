@@ -27,7 +27,10 @@
             <text x="16" y="22" text-anchor="middle" font-family="'Noto Serif SC', serif" font-size="18" font-weight="700" fill="currentColor">演</text>
           </svg>
         </span>
-        <span class="logo-text">NovGen</span>
+        <span class="logo-text-group">
+          <span class="logo-text">NovGen</span>
+          <span class="logo-subtext">听雪庐</span>
+        </span>
       </router-link>
 
       <nav class="sidebar-nav">
@@ -323,12 +326,24 @@ code, pre, .mono { font-family: var(--font-mono); }
   justify-content: center;
   flex-shrink: 0;
 }
+.logo-text-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .logo-text {
   font-family: var(--font-serif);
   font-size: 15px;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+.logo-subtext {
+  font-family: var(--font-serif);
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.3em;
   white-space: nowrap;
 }
 

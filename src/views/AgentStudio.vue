@@ -34,17 +34,9 @@
     <div class="body-row">
       <!-- Center: chat column -->
       <div class="chat-col">
-        <!-- Asset preview overlay -->
-        <div class="preview" v-if="previewTitle">
-          <div class="preview-head">
-            <strong>{{ previewTitle }}</strong>
-            <button class="btn" @click="previewTitle = ''; previewText = ''">关闭</button>
-          </div>
-          <pre class="preview-body">{{ previewText }}</pre>
-        </div>
-
-        <div class="chat-area" ref="messagesEl" v-show="!previewTitle">
-          <div v-for="m in chat.messages.value" :key="m.id" class="msg" :class="msgClass(m)">
+        <div class="chat-area" ref="messagesEl" @scroll="handleScroll">
+          <div class="load-more-hint" v-if="hasMoreMessages">上拉查看更早的对话</div>
+          <div v-for="m in visibleMessages" :key="m.id" class="msg" :class="msgClass(m)">
             <div class="msg-label" v-if="m.role === 'assistant'">
               <span class="label-dot"></span>
               砚秋
@@ -90,7 +82,7 @@
           </div>
         </div>
 
-        <div class="input-area" v-show="!previewTitle">
+        <div class="input-area">
           <div class="input-card">
             <textarea
               class="input-textarea"
@@ -112,6 +104,15 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- File preview panel (split view) -->
+      <div class="preview-col" v-if="previewTitle">
+        <div class="preview-head">
+          <strong>{{ previewTitle }}</strong>
+          <button class="btn" @click="closePreview">关闭</button>
+        </div>
+        <pre class="preview-body">{{ previewText }}</pre>
       </div>
 
       <!-- Right: assets panel -->
@@ -189,7 +190,7 @@
 
 <script setup lang="ts">
 defineOptions({ name: 'AgentHome' })
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, watch, nextTick } from 'vue'
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
@@ -214,6 +215,11 @@ const libraryBooks = ref<Array<{ id?: string; title?: string }>>([])
 const messagesEl = ref<HTMLElement | null>(null)
 const assetsOpen = ref(false)
 const volumesCollapsed = ref(false)
+
+const MESSAGE_WINDOW = 20
+const visibleCount = ref(MESSAGE_WINDOW)
+const visibleMessages = computed(() => chat.messages.value.slice(-visibleCount.value))
+const hasMoreMessages = computed(() => chat.messages.value.length > visibleCount.value)
 
 const PHASE_TEXT: Record<string, string> = {
   idle: '空闲', 'building-world': '构建世界', 'building-canon': '定稿圣经',
@@ -284,10 +290,34 @@ function openChapter(index: number) {
   previewText.value = c.content || '（本章生成失败，无正文）'
 }
 
+function closePreview() {
+  previewTitle.value = ''
+  previewText.value = ''
+}
+
+function scrollToBottom() {
+  messagesEl.value?.scrollTo({ top: messagesEl.value.scrollHeight })
+}
+
 watch(() => chat.messages.value.length, async () => {
   await nextTick()
-  messagesEl.value?.scrollTo({ top: messagesEl.value.scrollHeight })
+  scrollToBottom()
 })
+
+let loadingMore = false
+async function handleScroll() {
+  const el = messagesEl.value
+  if (!el || loadingMore) return
+  if (el.scrollTop < 40 && hasMoreMessages.value) {
+    loadingMore = true
+    const prevScrollHeight = el.scrollHeight
+    const prevScrollTop = el.scrollTop
+    visibleCount.value += MESSAGE_WINDOW
+    await nextTick()
+    el.scrollTop = el.scrollHeight - prevScrollHeight + prevScrollTop
+    loadingMore = false
+  }
+}
 
 function handleNewBookEvent() {
   startNewBook()
@@ -303,6 +333,13 @@ onMounted(async () => {
     else if (Array.isArray(parsed?.books)) libraryBooks.value = parsed.books
   } catch { /* 没有藏本索引是正常状态 */ }
   window.addEventListener('novgen:new-book', handleNewBookEvent)
+  await nextTick()
+  scrollToBottom()
+})
+
+onActivated(async () => {
+  await nextTick()
+  scrollToBottom()
 })
 
 onUnmounted(() => {
@@ -406,6 +443,14 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.load-more-hint {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 0 8px;
+  user-select: none;
 }
 
 .chat-area {
@@ -524,8 +569,16 @@ onUnmounted(() => {
   100% { opacity: 0.3; transform: translateY(2px) scale(0.8); }
 }
 
-/* Preview overlay (asset detail view) */
-.preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* Preview panel (asset detail view, split alongside chat) */
+.preview-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+}
 .preview-head {
   display: flex;
   justify-content: space-between;
