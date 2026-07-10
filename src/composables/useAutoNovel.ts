@@ -1905,7 +1905,11 @@ export function useAutoNovel() {
     patch: Partial<Pick<LongVolume, 'title' | 'opening' | 'midpoint' | 'climax' | 'hook_to_next' | 'key_characters' | 'key_conflicts'>>,
     clearChapters = false
   ): Promise<boolean> {
-    if (running.value) return false
+    // 会话内暂停（phase === 'paused'）时主循环还在 pause 的 busy-wait 里睡着，
+    // 未来卷是 lazy 展开、届时从 state 重读，此时改未开写的卷是安全的——
+    // 与 useAgentChat.ts::rewriteVolume 用 isRunning（跑批中才拒）口径对齐，
+    // 否则暂停时 LLM 白调一次、写回还被这里拒绝。
+    if (running.value && state.value.phase !== 'paused') return false
     const idx = volumeNumber - 1
     const vol = state.value.volumes[idx]
     if (!vol) return false
@@ -1925,11 +1929,20 @@ export function useAutoNovel() {
     // 立即反馈：黑盒实测点了暂停 UI 毫无动静，观感像按钮坏了
     pushLog('已请求暂停：当前章写完后停下（写一章约 1-2 分钟）')
   }
-  function cancel() {
+  async function cancel() {
     cancelRequested = true
     pauseRequested = false
     // 立刻掐断在途的流式调用，别等它把这一章跑完才响应取消
     streamClient.reset()
+    // 停靠态（awaiting-canon-review / awaiting-volume-review / insufficient-balance /
+    // error / 跨重启 paused）下主循环已经退出，没有人消费 cancelRequested 标志，
+    // 上面两行是空操作、phase 原地不动——直接把 phase 落回 idle。
+    // 章节与状态原样保留，canResume 的 idle-with-chapters 分支仍允许续跑。
+    if (!running.value && state.value.phase !== 'idle') {
+      state.value.phase = 'idle'
+      await persistState()
+      pushLog('已停止（停靠态直接落回空闲，进度保留可续）')
+    }
   }
 
   async function reset() {

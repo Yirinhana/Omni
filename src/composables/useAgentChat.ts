@@ -106,8 +106,10 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
   }
 
   const outcome = await executeAction(turn.action)
-  push({ role: 'assistant', text: turn.reply, options: outcome.options || turn.options, seedDraft: outcome.seedDraft })
+  // note 必须先于带 options 的 assistant 消息 push：AgentStudio 只在"最后一条"消息上渲染
+  // quick options 按钮，note 垫底会把按钮（比如 cancel 的〔确认停止〕）盖没，点不到。
   if (outcome.observation) push({ role: 'note', text: outcome.observation })
+  push({ role: 'assistant', text: turn.reply, options: outcome.options || turn.options, seedDraft: outcome.seedDraft })
   if (outcome.followUp && outcome.observation && depth === 0) {
     await runAgentTurn(1, outcome.observation)
   }
@@ -238,7 +240,7 @@ function startPhaseWatcher() {
       push({
         role: 'assistant',
         text: c
-          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest(c as any)}\n要改哪里直接说；没问题就放行。`
+          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}\n要改哪里直接说；没问题就放行。`
           : '故事圣经定稿了，停靠等你过目。没问题就放行。',
         options: [{ label: '通过，继续', send: '__approve_canon__' }]
       })
@@ -325,16 +327,24 @@ async function clickOption(opt: AgentQuickOption) {
     return
   }
   if (opt.send === '__confirm_cancel__') {
-    ctl.cancel()
-    push({ role: 'note', text: '已停止本书管线。已写章节与状态都在，可从藏本查看；想重开随时说' })
+    await ctl.cancel()
+    push({ role: 'note', text: '已停止：管线在当前章收尾后停下（停靠态则立即停止）。章节与进度都在，想续写或开新书随时说' })
     return
   }
   if (opt.send === '__approve_canon__') {
+    if (ctl.state.value.phase !== 'awaiting-canon-review') {
+      push({ role: 'note', text: '当前不在停靠态，这个按钮可能已过期' })
+      return
+    }
     await ctl.approveCanon()
     push({ role: 'note', text: '故事圣经已放行，管线继续' })
     return
   }
   if (opt.send === '__approve_volume__') {
+    if (ctl.state.value.phase !== 'awaiting-volume-review') {
+      push({ role: 'note', text: '当前不在停靠态，这个按钮可能已过期' })
+      return
+    }
     await ctl.approveVolume()
     push({ role: 'note', text: '已放行，开始写下一卷' })
     return
@@ -344,6 +354,10 @@ async function clickOption(opt: AgentQuickOption) {
 
 async function confirmSeed() {
   if (!pendingSeed.value) return
+  if (!auto().canStart.value) {
+    push({ role: 'note', text: '当前还有书在写作或暂停中，不能直接开新书：先说"停止"结束当前书，或等它完本' })
+    return
+  }
   let seed
   try {
     seed = finalizeSeed(pendingSeed.value)
