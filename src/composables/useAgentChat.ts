@@ -33,7 +33,7 @@ export interface ChatMessage {
   text: string
   options?: AgentQuickOption[]
   seedDraft?: SeedDraft
-  tool?: { name: string; status: 'ok' | 'rejected' | 'error'; detail: string }
+  tool?: { name: string; status: 'ok' | 'rejected' | 'error'; detail: string; files?: string[] }
   at: string
 }
 
@@ -175,7 +175,7 @@ function currentDigest(): string {
   if (!activeMeta?.bookId) {
     contextLine = '本会话未挂靠具体书项目（闲聊/开新书用）。'
   } else if (s.seed && activeMeta.bookId === currentBookLibraryId()) {
-    contextLine = `本会话属于当前书《${s.outline?.title || s.seed.title || '未定名'}》项目（正在创作，管线操作都作用于它）。`
+    contextLine = `本会话属于当前书《${s.outline?.title || s.seed.title || '未定名'}》项目（id=${currentBookLibraryId()}，正在创作，管线操作都作用于它；删这本书就用这个 id）。`
   } else {
     const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
     contextLine = `本会话属于藏本《${archived?.title || activeMeta.bookId}》项目（已归档只读：可读章、导出、删除，不能续写）。`
@@ -254,14 +254,41 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
   }
 }
 
+/** 各工具会写到哪些文件（声明式映射，给日志条呈现"改了什么"）。 */
+const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
+  set_seed: ['auto_novel_state.json'],
+  inject_viewpoint: ['auto_novel_state.json'],
+  remove_viewpoint: ['auto_novel_state.json'],
+  pause_pipeline: ['auto_novel_state.json'],
+  resume_pipeline: ['auto_novel_state.json'],
+  cancel_pipeline: ['auto_novel_state.json'],
+  approve_canon: ['auto_novel_state.json', 'story_canon.json'],
+  update_canon: ['story_canon.json', 'auto_novel_state.json'],
+  approve_volume: ['auto_novel_state.json'],
+  update_volume_outline: ['auto_novel_state.json'],
+  set_volume_review: ['auto_novel_state.json'],
+  add_skill: ['agent_skills.json'],
+  remove_skill: ['agent_skills.json'],
+  toggle_skill: ['agent_skills.json'],
+  update_role_config: ['factory_config.json'],
+  delete_book: ['library_index.json', 'library_book_*.json'],
+  archive_book: ['library_index.json', 'auto_novel_state.json', 'publishing_state.json'],
+  export_book: [],
+  remember: ['agent_memory.json'],
+  forget: ['agent_memory.json'],
+  switch_profile: ['agent_memory.json'],
+  draw_chapter: ['auto_novel_state.json', 'publishing_state.json']
+}
+
 /** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
 async function runToolAndLog(action: AgentAction): Promise<ActionOutcome & { tool: ChatMessage['tool'] }> {
+  const files = ACTION_TOUCHED_FILES[action.name]
   try {
     const outcome = await executeAction(action)
-    return { ...outcome, tool: { name: action.name, status: 'ok', detail: outcome.observation || '（无回填信息）' } }
+    return { ...outcome, tool: { name: action.name, status: 'ok', detail: outcome.observation || '（无回填信息）', files } }
   } catch (e: any) {
     const detail = e?.message || String(e)
-    return { observation: `工具执行出错：${detail}`, tool: { name: action.name, status: 'error', detail } }
+    return { observation: `工具执行出错：${detail}`, tool: { name: action.name, status: 'error', detail, files } }
   }
 }
 
@@ -744,6 +771,10 @@ async function sendUserMessage(text: string) {
 
 async function clickOption(opt: AgentQuickOption) {
   if (busy.value) return
+  // 用后即焚：确认类按钮点一次就该失效（实测坑：陈旧的〔确认停止〕被二连点，
+  // 重复执行出两条"已停止"、删除按钮点两次报"未找到"）
+  messages.value = messages.value.map(m => (m.options?.length ? { ...m, options: [] } : m))
+  void persistChat()
   const ctl = auto()
   if (opt.send === '__retry__') {
     busy.value = true

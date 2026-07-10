@@ -49,6 +49,9 @@
               <svg v-else class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span class="tool-log-name">{{ m.tool.name }}</span>
               <span class="tool-log-detail" :title="m.tool.detail">{{ m.tool.detail.length > 80 ? m.tool.detail.slice(0, 80) + '…' : m.tool.detail }}</span>
+              <span class="tool-log-files" v-if="m.tool.files?.length">
+                <span class="file-chip" v-for="f in m.tool.files" :key="f">{{ f }}</span>
+              </span>
               <button class="msg-delete-btn" title="删除这条" @click="chat.removeMessage(m.id)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
               </button>
@@ -925,6 +928,17 @@ onUnmounted(() => {
 .tool-log-name { font-family: var(--font-mono); flex-shrink: 0; color: var(--text-secondary); }
 .tool-log .msg-delete-btn { position: static; flex-shrink: 0; margin-left: auto; }
 .tool-log-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-log-files { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.file-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
 .tool-log--ok { border-left-color: var(--success); }
 .tool-log--ok .tool-log-icon { color: var(--success); }
 .tool-log--rejected { border-left-color: var(--warning); }
