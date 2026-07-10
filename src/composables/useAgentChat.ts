@@ -542,16 +542,6 @@ async function loadChatState() {
       }
     }
   } catch { /* 首次没有文件是正常状态 */ }
-  if (messages.value.length === 0) {
-    push({
-      role: 'assistant',
-      text: '小女子砚秋，执掌这间书斋。公子若有新书之念，一句话扔来便是；书在写着的时候，进境随时垂询，后文剧情有何高见也尽管吩咐，小女子自会安排。',
-      options: [
-        { label: '开新书', send: '我想开一本新书' },
-        { label: '看看进度', send: '现在写到哪了？' }
-      ]
-    })
-  }
 }
 
 /** 消息超阈值时把最旧一批压成摘要，控制 prompt 里的对话历史体量。失败静默跳过，下次再试。 */

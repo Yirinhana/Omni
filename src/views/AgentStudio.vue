@@ -35,39 +35,56 @@
       <!-- Center: chat column -->
       <div class="chat-col">
         <div class="chat-area" ref="messagesEl" @scroll="handleScroll">
+          <div class="empty-greeting" v-if="chat.messages.value.length === 0">
+            <div class="greeting-main">今日著何，公子。</div>
+            <div class="greeting-sub">一句话，成一部书。</div>
+          </div>
+          <template v-else>
           <div class="load-more-hint" v-if="hasMoreMessages">上拉查看更早的对话</div>
-          <div v-for="m in visibleMessages" :key="m.id" class="msg" :class="msgClass(m)">
-            <div class="msg-label" v-if="m.role === 'assistant'">
-              <span class="label-dot"></span>
-              砚秋
+          <template v-for="m in visibleMessages" :key="m.id">
+            <!-- 工具日志条：note + tool 字段，紧凑展示，不走普通气泡 -->
+            <div class="tool-log" :class="`tool-log--${m.tool!.status}`" v-if="m.role === 'note' && m.tool">
+              <svg v-if="m.tool.status === 'ok'" class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg v-else-if="m.tool.status === 'rejected'" class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="8" y1="16" x2="16" y2="8"/></svg>
+              <svg v-else class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span class="tool-log-name">{{ m.tool.name }}</span>
+              <span class="tool-log-detail" :title="m.tool.detail">{{ m.tool.detail.length > 80 ? m.tool.detail.slice(0, 80) + '…' : m.tool.detail }}</span>
             </div>
-            <div class="msg-bubble">
-              <span class="msg-text">{{ m.text }}</span>
 
-              <!-- seed 确认卡 -->
-              <div class="embed-card" v-if="m.seedDraft">
-                <div class="embed-card-header">种子确认</div>
-                <div class="embed-card-body">
-                  <div class="seed-grid">
-                    <span class="seed-label">种子句</span><span class="seed-value">{{ m.seedDraft.seedSentence }}</span>
-                    <span class="seed-label">题材</span><span class="seed-value highlight">{{ m.seedDraft.genre }}</span>
-                    <span class="seed-label">章数</span><span class="seed-value">{{ m.seedDraft.targetChapters }}</span>
-                    <span class="seed-label">每章字数</span><span class="seed-value">{{ m.seedDraft.targetWordsPerChapter || 2500 }}</span>
-                    <span class="seed-label">风格档</span><span class="seed-value highlight">{{ m.seedDraft.marketStyle || 'tomato' }}</span>
+            <div class="msg" :class="msgClass(m)" v-else>
+              <div class="msg-label" v-if="m.role === 'assistant'">
+                <span class="label-dot"></span>
+                砚秋
+              </div>
+              <div class="msg-bubble">
+                <span class="msg-text" v-if="m.role === 'assistant'" v-html="renderMdLite(m.text)"></span>
+                <span class="msg-text" v-else>{{ m.text }}</span>
+
+                <!-- seed 确认卡 -->
+                <div class="embed-card" v-if="m.seedDraft">
+                  <div class="embed-card-header">种子确认</div>
+                  <div class="embed-card-body">
+                    <div class="seed-grid">
+                      <span class="seed-label">种子句</span><span class="seed-value">{{ m.seedDraft.seedSentence }}</span>
+                      <span class="seed-label">题材</span><span class="seed-value highlight">{{ m.seedDraft.genre }}</span>
+                      <span class="seed-label">章数</span><span class="seed-value">{{ m.seedDraft.targetChapters }}</span>
+                      <span class="seed-label">每章字数</span><span class="seed-value">{{ m.seedDraft.targetWordsPerChapter || 2500 }}</span>
+                      <span class="seed-label">风格档</span><span class="seed-value highlight">{{ m.seedDraft.marketStyle || 'tomato' }}</span>
+                    </div>
+                  </div>
+                  <div class="embed-card-footer" v-if="chat.pendingSeed.value">
+                    <button class="btn" @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
+                    <button class="btn btn-primary" @click="chat.confirmSeed()">确认发车</button>
                   </div>
                 </div>
-                <div class="embed-card-footer" v-if="chat.pendingSeed.value">
-                  <button class="btn" @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
-                  <button class="btn btn-primary" @click="chat.confirmSeed()">确认发车</button>
+
+                <div class="opts" v-if="m.options?.length && m.id === lastAssistantId">
+                  <button v-for="o in m.options" :key="o.label" class="btn pill" @click="chat.clickOption(o)">{{ o.label }}</button>
                 </div>
               </div>
-
-              <div class="opts" v-if="m.options?.length && isLastMessage(m.id)">
-                <button v-for="o in m.options" :key="o.label" class="btn pill" @click="chat.clickOption(o)">{{ o.label }}</button>
-              </div>
+              <div class="msg-meta" v-if="m.role === 'user'">你</div>
             </div>
-            <div class="msg-meta" v-if="m.role === 'user'">你</div>
-          </div>
+          </template>
 
           <div class="msg msg--agent" v-if="chat.busy.value">
             <div class="msg-label"><span class="label-dot"></span>砚秋</div>
@@ -80,6 +97,7 @@
               </span>
             </div>
           </div>
+          </template>
         </div>
 
         <div class="input-area">
@@ -195,6 +213,7 @@ import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { readSharedFile } from '@/api/ipc'
+import { renderMdLite } from '@/utils/mdLite'
 
 const auto = useAutoNovel()
 const chat = useAgentChat()
@@ -247,10 +266,13 @@ function msgClass(m: { role: string }) {
   return 'msg--agent'
 }
 
-function isLastMessage(id: string): boolean {
+const lastAssistantId = computed(() => {
   const list = chat.messages.value
-  return list.length > 0 && list[list.length - 1].id === id
-}
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].role === 'assistant') return list[i].id
+  }
+  return ''
+})
 
 function send() {
   const t = draft.value.trim()
@@ -426,7 +448,15 @@ onUnmounted(() => {
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn-primary { background: var(--accent); color: var(--chat-user-text); border-color: var(--accent); }
 .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-.btn.pill { border-radius: var(--radius-full); font-size: 12px; padding: 4px 12px; }
+.btn.pill {
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  padding: 5px 14px;
+  background: transparent;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+.btn.pill:hover { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
 .btn svg { width: 14px; height: 14px; }
 
 /* Body row */
@@ -552,7 +582,99 @@ onUnmounted(() => {
   background: var(--bg-secondary);
 }
 
-.opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* mdLite 渲染内容：气泡内标题降级，别比界面标题还大 */
+.msg-text :deep(h4),
+.msg-text :deep(h5),
+.msg-text :deep(h6) {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  color: var(--text);
+  margin: 10px 0 4px;
+  line-height: 1.4;
+}
+.msg-text :deep(h4) { font-size: 15px; }
+.msg-text :deep(h5) { font-size: 14px; }
+.msg-text :deep(h6) { font-size: 13px; }
+.msg-text :deep(p) { margin: 0 0 8px; }
+.msg-text :deep(p:last-child) { margin-bottom: 0; }
+.msg-text :deep(strong) { font-weight: 700; color: var(--text); }
+.msg-text :deep(em) { font-style: italic; }
+.msg-text :deep(ul),
+.msg-text :deep(ol) { margin: 4px 0 8px; padding-left: 20px; }
+.msg-text :deep(li) { margin: 2px 0; }
+.msg-text :deep(code) {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius);
+  padding: 1px 5px;
+}
+.msg-text :deep(pre) {
+  background: var(--bg-tertiary);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 6px 0;
+  overflow-x: auto;
+}
+.msg-text :deep(pre) code {
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.msg-text :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
+
+/* 工具日志条：紧凑一行，不是气泡 */
+.tool-log {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-left: 2px solid var(--border);
+  align-self: flex-start;
+  animation: msg-appear 0.3s ease;
+}
+.tool-log-icon { width: 14px; height: 14px; flex-shrink: 0; }
+.tool-log-name { font-family: var(--font-mono); flex-shrink: 0; color: var(--text-secondary); }
+.tool-log-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-log--ok { border-left-color: var(--success); }
+.tool-log--ok .tool-log-icon { color: var(--success); }
+.tool-log--rejected { border-left-color: var(--warning); }
+.tool-log--rejected .tool-log-icon { color: var(--warning); }
+.tool-log--error { border-left-color: var(--danger); }
+.tool-log--error .tool-log-icon { color: var(--danger); }
+
+/* 空对话居中问候 */
+.empty-greeting {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  user-select: none;
+}
+.greeting-main {
+  font-family: var(--font-serif);
+  font-size: 28px;
+  color: var(--text);
+  letter-spacing: 0.15em;
+}
+.greeting-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 12px;
+}
 
 .typing-indicator { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
 .typing-dot {
