@@ -104,6 +104,37 @@ pub fn invoke_llm(
     Ok(task_id)
 }
 
+/// 从字节缓冲中取出所有完整 UTF-8 字符，尾部不完整的多字节残片留在缓冲里等下一个 chunk。
+/// 治流式乱码根因：TCP 分包把中文（3 字节）切在 chunk 边界，逐 chunk lossy 解码会让
+/// 两半各变一个 U+FFFD 永久写进正文。真正的坏字节（非残片）替换后跳过，避免卡死。
+fn drain_valid_utf8(buf: &mut Vec<u8>) -> String {
+    let mut decoded = String::new();
+    loop {
+        match std::str::from_utf8(buf) {
+            Ok(s) => {
+                decoded.push_str(s);
+                buf.clear();
+                break;
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                decoded.push_str(std::str::from_utf8(&buf[..valid]).expect("valid_up_to prefix"));
+                match e.error_len() {
+                    Some(bad) => {
+                        decoded.push('\u{FFFD}');
+                        buf.drain(..valid + bad);
+                    }
+                    None => {
+                        buf.drain(..valid);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    decoded
+}
+
 /// Clean MiniMax/DeepSeek structured output: extract only type=="text" blocks from JSON array.
 /// MiniMax returns: [{"type":"thinking","thinking":"..."},{"type":"text","text":"..."}]
 /// ★ 过滤责任分配：Rust 端是主要过滤层（流式层面清理），前端 filterThinkingContent 是兜底。
@@ -354,6 +385,10 @@ async fn call_minimax_stream(
     let mut full_content = String::new();
     let mut stream_aborted = false; // ★ 标记流是否异常中断
     let mut line_buffer = String::new(); // ★ 行缓冲：处理 TCP 分包导致的 SSE 行截断
+    // ★ 字节缓冲：TCP 分包会把多字节 UTF-8 字符（中文 3 字节）切在 chunk 边界上，
+    // 逐 chunk from_utf8_lossy 会让两半各变一个 U+FFFD 并永久写进正文（实测全库 190+ 处乱码的根因）。
+    // 只解码到最后一个完整字符，残尾字节留给下一个 chunk。
+    let mut byte_buffer: Vec<u8> = Vec::new();
     let mut usage: Option<serde_json::Value> = None; // ★ 解析流式 usage
 
     // ★ 每个 chunk 的读取超时：600秒无新数据则判定连接断开
@@ -365,7 +400,8 @@ async fn call_minimax_stream(
         let chunk_result = tokio::time::timeout(chunk_timeout, stream.next()).await;
         match chunk_result {
             Ok(Some(Ok(chunk_data))) => {
-                let text = String::from_utf8_lossy(&chunk_data);
+                byte_buffer.extend_from_slice(&chunk_data);
+                let text = drain_valid_utf8(&mut byte_buffer);
                 write_log(&log_path, &format!("[STREAM READ] {} bytes, {} lines", chunk_data.len(), text.lines().count()));
                 // ★ 行缓冲：TCP 分包可能导致 SSE 行被截断，累积到完整行再处理
                 line_buffer.push_str(&text);
@@ -517,13 +553,15 @@ async fn call_minimax_stream(
             let mut continue_content = String::new();
             let mut continue_aborted = false;
             let mut cont_line_buffer = String::new(); // ★ 行缓冲：处理 TCP 分包
+            let mut cont_byte_buffer: Vec<u8> = Vec::new(); // ★ 字节缓冲：防 UTF-8 字符被 chunk 边界切碎
             let cont_chunk_timeout = std::time::Duration::from_secs(600);
 
             loop {
                 let chunk_result = tokio::time::timeout(cont_chunk_timeout, continue_stream.next()).await;
                 match chunk_result {
                     Ok(Some(Ok(chunk_data))) => {
-                        let text = String::from_utf8_lossy(&chunk_data);
+                        cont_byte_buffer.extend_from_slice(&chunk_data);
+                        let text = drain_valid_utf8(&mut cont_byte_buffer);
                         cont_line_buffer.push_str(&text);
                         while let Some(newline_pos) = cont_line_buffer.find('\n') {
                             let line = cont_line_buffer[..newline_pos].trim().to_string();
@@ -1169,4 +1207,48 @@ pub async fn orchestrate_production(
     ).await.map_err(|e| format!("save state error: {}", e))?;
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drain_valid_utf8;
+
+    #[test]
+    fn chinese_char_split_across_chunks_reassembles() {
+        // "雪" = E9 9B AA，切成两半模拟 TCP 分包
+        let bytes = "落雪无声".as_bytes();
+        let (a, b) = bytes.split_at(4); // 切在"雪"的字节中间
+        let mut buf: Vec<u8> = Vec::new();
+        buf.extend_from_slice(a);
+        let first = drain_valid_utf8(&mut buf);
+        assert_eq!(first, "落");
+        assert!(!buf.is_empty(), "残尾字节应留在缓冲");
+        buf.extend_from_slice(b);
+        let second = drain_valid_utf8(&mut buf);
+        assert_eq!(second, "雪无声");
+        assert!(buf.is_empty());
+        assert!(!format!("{first}{second}").contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn pure_ascii_passes_through() {
+        let mut buf = b"data: hello\n".to_vec();
+        assert_eq!(drain_valid_utf8(&mut buf), "data: hello\n");
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn genuinely_bad_byte_replaced_not_stuck() {
+        let mut buf = vec![0xE9, 0x9B, 0xAA, 0xFF, 0xE5, 0xA5, 0xBD]; // 雪 + 坏字节 + 好
+        let out = drain_valid_utf8(&mut buf);
+        assert_eq!(out, "雪\u{FFFD}好");
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn empty_and_incomplete_only() {
+        let mut buf: Vec<u8> = vec![0xE9]; // 只有半个字
+        assert_eq!(drain_valid_utf8(&mut buf), "");
+        assert_eq!(buf, vec![0xE9]);
+    }
 }

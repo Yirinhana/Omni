@@ -26,13 +26,15 @@ export type AgentActionName =
   | 'remember'
   | 'forget'
   | 'switch_profile'
+  | 'archive_book'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
-  'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile'
+  'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
+  'archive_book'
 ]
 
 /** navigate_view 的 view 白名单（对齐 router/index.ts 的实际路由名） */

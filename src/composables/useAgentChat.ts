@@ -166,7 +166,18 @@ function currentDigest(): string {
   const libraryBlock = libraryCache.value.length
     ? `\n藏本书库（delete_book/export_book 用这里的 id）：\n${libraryCache.value.map(b => `  - ${b.title || '未命名'}（id=${b.id}，${b.chapters || '?'} 章 / ${Math.round((b.words || 0) / 10000)} 万字）`).join('\n')}`
     : ''
-  return `${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+  // 会话归属：让砚秋知道自己此刻在哪本书的项目里说话
+  const activeMeta = chatIndex.value.find(c => c.id === activeChatId.value)
+  let contextLine: string
+  if (!activeMeta?.bookId) {
+    contextLine = '本会话未挂靠具体书项目（闲聊/开新书用）。'
+  } else if (s.seed && activeMeta.bookId === currentBookLibraryId()) {
+    contextLine = `本会话属于当前书《${s.outline?.title || s.seed.title || '未定名'}》项目（正在创作，管线操作都作用于它）。`
+  } else {
+    const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
+    contextLine = `本会话属于藏本《${archived?.title || activeMeta.bookId}》项目（已归档只读：可读章、导出、删除，不能续写）。`
+  }
+  return `【会话归属】${contextLine}\n${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
 }
 
 // 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
@@ -351,6 +362,17 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       memoryStore.value = switchProfile(memoryStore.value, String(a.profile))
       await persistMemory()
       return { observation: `档案已切至：${a.profile}` }
+    }
+    case 'archive_book': {
+      const s = ctl.state.value
+      if (!s.seed) return { observation: '当前没有在写的书，无从归档' }
+      return {
+        observation: `等待确认归档：《${s.outline?.title || s.seed.title || '未定名'}》已写 ${s.chapters.length} 章，归档后进藏本、工作台清空，可随时开新书`,
+        options: [
+          { label: '确认归档', send: '__confirm_archive_current__' },
+          { label: '算了', send: '先不归档' }
+        ]
+      }
     }
     default:
       return { observation: `未实现的 action：${action.name}` }
@@ -743,6 +765,18 @@ async function clickOption(opt: AgentQuickOption) {
       role: 'note',
       text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回`,
       tool: { name: 'delete_book', status: 'ok', detail: '当前书删除' }
+    })
+    return
+  }
+  if (opt.send === '__confirm_archive_current__') {
+    const title = ctl.state.value.outline?.title || ctl.state.value.seed?.title || '未定名'
+    await ctl.cancel()
+    await ctl.reset() // 备份 + 归档进藏本 + 清空工作台（归档副本保留，与删除的区别就在这）
+    await refreshLibraryCache()
+    push({
+      role: 'note',
+      text: `《${title}》已归档进藏本，工作台已清空。随时可开新书；归档书可读、可导出、也可再删`,
+      tool: { name: 'archive_book', status: 'ok', detail: `归档《${title}》` }
     })
     return
   }

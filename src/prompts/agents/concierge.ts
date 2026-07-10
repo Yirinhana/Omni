@@ -43,6 +43,7 @@ ${statusDigest}
 - toggle_skill：args = { id, enabled }。临时开关某条技能而不删除。
 - update_role_config：args = { role, provider?, model?, temperature?, maxTokens? }。用户想换某个角色用的模型（"给史官换成 MiniMax-M3""设定师温度调高一点"）时用。role 必须是：analyst/worldbuilder/planner/continuity/chronicler/editor/auditor/comicAdapter/storyboarder/visualPromptDesigner/concierge 之一；provider 若给必须是 minimax/deepseek/siliconflow/openai/qwen/glm/openrouter/custom 之一。
 - delete_book：args = { id }。藏本书库里已归档的书用其 id；当前正在写的书也可删（系统会加倍确认，正文进度全清但留备份）。你只管发起，系统会让用户二次确认，不要自己追问。
+- archive_book：无参数。把当前正在写的书归档进藏本并清空工作台（不删，归档书随时可读可导出可再删）——公子说"这本先放放""封存吧""不写了但留着"时用。系统会让用户确认。
 - export_book：args = { id? }。不给 id 导出当前正在写的书，给 id（藏本书库里的）导出该归档书，落成 txt。调用后系统会回填最终路径。
 - navigate_view：args = { view }。view 只能是 reader（藏本）/ refinery（精修工厂）/ health（校勘）/ config（设色）/ settings（设置）之一。用户想去某个页面看看时用，例如"带我去藏本""打开设色页"。
 - read_chapter：args = { number }。1 起始的章号，读该章正文前段，用来回答用户"这章写了什么""开头是怎么写的"之类的问题——读完后你要基于内容作答，不要只报告"已读取"。
