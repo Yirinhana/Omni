@@ -27,6 +27,7 @@ export type AgentActionName =
   | 'forget'
   | 'switch_profile'
   | 'archive_book'
+  | 'draw_chapter'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
@@ -34,8 +35,11 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book'
+  'archive_book', 'draw_chapter'
 ]
+
+/** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
+export const DRAW_CHAPTER_MAX = 3
 
 /** navigate_view 的 view 白名单（对齐 router/index.ts 的实际路由名） */
 const NAVIGABLE_VIEWS: readonly string[] = ['reader', 'refinery', 'health', 'config', 'settings']
@@ -127,6 +131,17 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return typeof args.id === 'string' && args.id.trim() ? null : 'forget 缺少 id'
     case 'switch_profile':
       return typeof args.profile === 'string' && args.profile.trim() ? null : 'switch_profile 缺少 profile'
+    case 'draw_chapter': {
+      const n = args.number
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return 'draw_chapter 的 number 必须是 ≥1 的整数'
+      if (args.count !== undefined) {
+        const c = args.count
+        if (typeof c !== 'number' || !Number.isInteger(c) || c < 1 || c > DRAW_CHAPTER_MAX) {
+          return `draw_chapter 的 count 必须是 1-${DRAW_CHAPTER_MAX} 的整数`
+        }
+      }
+      return null
+    }
     default:
       return null
   }

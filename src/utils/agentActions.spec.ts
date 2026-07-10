@@ -133,4 +133,15 @@ describe('validateAction', () => {
     expect(validateAction('switch_profile', { profile: 'wife' })).toBeNull()
     expect(validateAction('switch_profile', {})).toContain('profile')
   })
+
+  it('draw_chapter 校验 number 与可选 count', () => {
+    expect(validateAction('draw_chapter', { number: 5 })).toBeNull()
+    expect(validateAction('draw_chapter', { number: 5, count: 3 })).toBeNull()
+    expect(validateAction('draw_chapter', { number: 0 })).toContain('number')
+    expect(validateAction('draw_chapter', { number: 1.5 })).toContain('number')
+    expect(validateAction('draw_chapter', {})).toContain('number')
+    expect(validateAction('draw_chapter', { number: 5, count: 4 })).toContain('count')
+    expect(validateAction('draw_chapter', { number: 5, count: 0 })).toContain('count')
+    expect(validateAction('draw_chapter', { number: 5, count: 1.5 })).toContain('count')
+  })
 })

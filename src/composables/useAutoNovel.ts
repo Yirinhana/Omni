@@ -1017,7 +1017,8 @@ async function callChronicler(
   targetWords: number,
   extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
   seed?: AutoNovelSeed,
-  directive?: string   // 批二：动机冲突返工等额外指令，追加在 user prompt 末尾
+  directive?: string,   // 批二：动机冲突返工等额外指令，追加在 user prompt 末尾
+  opts?: { client?: ReturnType<typeof useAgentStream>; temperature?: number }  // 抽卡模式注入独立 stream 客户端 + 微抖温度，不传则用管线单例
 ): Promise<{ body: string; summary: string }> {
   const min = Math.max(800, Math.round(targetWords * 0.8))
   const max = Math.max(min + 200, Math.round(targetWords * 1.2))
@@ -1037,12 +1038,13 @@ async function callChronicler(
   const userMsg = canonPromptBlock(relevantText) + vpBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
+  const client = opts?.client ?? streamClient
   const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
-    streamClient.reset()
-    const result = await streamClient.invokeStream('Chronicler', {
+    client.reset()
+    const result = await client.invokeStream('Chronicler', {
       system: systemMsg,
       messages: [{ role: 'user', content: rework ? `${userMsg}\n\n${rework}` : userMsg }],
-      temperature: 0.85,
+      temperature: opts?.temperature ?? 0.85,
       maxTokens: 16384
     }, 600_000, 'auto-chronicler')
     if (!result.success) {
@@ -1139,6 +1141,16 @@ function flattenLongOutline(
   }
 }
 
+/** 把一份写好的稿子（body/summary）写回第 index 章的 state + 持久化 + 镜像。canon 校正在调用前做过则不重复。 */
+async function applyChapterDraft(index: number, draft: { body: string; summary: string }, title: string) {
+  const st = state.value
+  const next = [...st.chapters]
+  next[index] = { index, title, content: draft.body, summary: draft.summary, wordCount: draft.body.length, writtenAt: new Date().toISOString() }
+  st.chapters = next
+  await persistState()
+  try { await mirrorToPublishingState() } catch { /* 忽略 */ }
+}
+
 /** 定向重生成一章（不置 running，供 UI 的 regenerateChapter 与续跑补占位章复用）。注入 canon 保证与全书一致。 */
 async function regenerateChapterCore(index: number) {
   const st = state.value
@@ -1155,12 +1167,66 @@ async function regenerateChapterCore(index: number) {
   pushLog(`重写第 ${index + 1} 章…`)
   const written = await callChronicler(chap, st.outline.acts[actIndex], actIndex, st.outline, prev, st.seed.targetWordsPerChapter, undefined, st.seed)
   if (st.canon) { const fix = correctChapterAgainstCanon(written.body, st.canon); written.body = fix.corrected }
-  const next = [...st.chapters]
-  next[index] = { index, title: chap.title, content: written.body, summary: written.summary, wordCount: written.body.length, writtenAt: new Date().toISOString() }
-  st.chapters = next
-  await persistState()
-  try { await mirrorToPublishingState() } catch { /* 忽略 */ }
+  await applyChapterDraft(index, written, chap.title)
   pushLog(`第 ${index + 1} 章已重写（${written.body.length} 字）`)
+}
+
+const DRAW_CANDIDATE_MAX = 3
+const DRAW_TEMPERATURES = [0.8, 0.85, 0.9]
+
+/**
+ * 抽卡模式：并行生成同一章的多份候选稿，不写入 state，供用户挑选后用 applyChapterDraft 换上。
+ * 复用 regenerateChapterCore 的上下文组装逻辑（act 定位 + 前情 3 章），但每份候选独立
+ * useAgentStream 实例（module 级 streamClient 是单例，并发调用会互相踩状态）+ 各自微抖温度。
+ * 要求管线空闲：running 期间占用会与主管线抢共享状态，直接拒绝。
+ */
+async function draftChapterCandidates(chapterIndex: number, count: number): Promise<Array<{ body: string; summary: string }>> {
+  if (running.value) throw new Error('管线正在跑，抽卡请等当前操作结束')
+  const st = state.value
+  const index = chapterIndex
+  if (index < 0 || index >= st.chapters.length || !st.seed || !st.outline) {
+    throw new Error(`没有第 ${chapterIndex + 1} 章可抽`)
+  }
+  const flat = flattenChapters(st.outline)
+  const chap = flat[index]
+  if (!chap) throw new Error(`没有第 ${chapterIndex + 1} 章可抽`)
+  let actIndex = 0, cum = 0
+  for (let a = 0; a < st.outline.acts.length; a++) {
+    if (index < cum + st.outline.acts[a].chapters.length) { actIndex = a; break }
+    cum += st.outline.acts[a].chapters.length
+  }
+  const act = st.outline.acts[actIndex]
+  const prev = st.chapters.slice(Math.max(0, index - 3), index)
+  const n = Math.max(1, Math.min(DRAW_CANDIDATE_MAX, Math.floor(count) || DRAW_CANDIDATE_MAX))
+
+  running.value = true
+  pushLog(`第 ${index + 1} 章抽卡：并行请 ${n} 位史官各写一稿…`)
+  try {
+    const results = await Promise.allSettled(
+      Array.from({ length: n }, (_, i) =>
+        callChronicler(
+          chap, act, actIndex, st.outline!, prev, st.seed!.targetWordsPerChapter,
+          undefined, st.seed!, undefined,
+          { client: useAgentStream(), temperature: DRAW_TEMPERATURES[i] ?? DRAW_TEMPERATURES[DRAW_TEMPERATURES.length - 1] }
+        )
+      )
+    )
+    const candidates = results
+      .filter((r): r is PromiseFulfilledResult<{ body: string; summary: string }> => r.status === 'fulfilled')
+      .map(r => {
+        const draft = r.value
+        if (st.canon) { const fix = correctChapterAgainstCanon(draft.body, st.canon); draft.body = fix.corrected }
+        return draft
+      })
+    if (!candidates.length) {
+      const firstError = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      throw new Error(`抽卡全部失败：${firstError?.reason?.message || firstError?.reason || '未知错误'}`)
+    }
+    pushLog(`第 ${index + 1} 章抽卡完成：${candidates.length}/${n} 稿成功`)
+    return candidates
+  } finally {
+    running.value = false
+  }
 }
 
 async function runPipeline() {
@@ -2026,6 +2092,8 @@ export function useAutoNovel() {
     addViewpoint,
     removeViewpoint,
     regenerateChapter,
+    draftChapterCandidates,
+    applyChapterDraft,
     approveVolume,
     setVolumeReview,
     updateVolume,

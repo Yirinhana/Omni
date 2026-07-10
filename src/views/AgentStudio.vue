@@ -110,13 +110,29 @@
         </div>
 
         <div class="input-area">
+          <div class="slash-menu" v-if="slashMenuOpen">
+            <div
+              class="slash-item"
+              v-for="(cmd, i) in filteredSlashCommands"
+              :key="cmd.key"
+              :class="{ active: i === slashActiveIndex }"
+              @mousedown.prevent="applySlashCommand(cmd)"
+              @mouseenter="slashActiveIndex = i"
+            >
+              <span class="slash-item-name">/{{ cmd.key }}</span>
+              <span class="slash-item-desc">{{ cmd.desc }}</span>
+            </div>
+            <div class="slash-item-empty" v-if="!filteredSlashCommands.length">没有匹配的命令</div>
+          </div>
           <div class="input-card">
             <textarea
               class="input-textarea"
               v-model="draft"
               rows="1"
-              placeholder="跟砚秋说点什么…（Enter 发送，Shift+Enter 换行）"
-              @keydown.enter.exact.prevent="send"
+              placeholder="跟砚秋说点什么…（Enter 发送，Shift+Enter 换行；输入 / 唤出快捷命令）"
+              @input="onDraftInput"
+              @keydown="onComposerKeydown"
+              @blur="slashMenuOpen = false"
             ></textarea>
             <div class="input-toolbar">
               <button class="new-book-btn" @click="startNewBook">
@@ -246,6 +262,14 @@
       </aside>
       <div class="assets-overlay" :class="{ open: assetsOpen }" @click="assetsOpen = false"></div>
     </div>
+
+    <ChapterDrawModal
+      :open="!!chat.drawResult.value"
+      :chapter-index="chat.drawResult.value?.chapterIndex ?? 0"
+      :candidates="chat.drawResult.value?.candidates ?? []"
+      @close="chat.discardDraw()"
+      @pick="chat.applyDrawnChapter($event)"
+    />
   </div>
 </template>
 
@@ -260,6 +284,7 @@ import { renderMdLite } from '@/utils/mdLite'
 import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
 import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type StoryStatus } from '@/utils/storyCanon'
 import { formatWorldStateForPrompt } from '@/prompts/agents/longform'
+import ChapterDrawModal from '@/components/ChapterDrawModal.vue'
 
 // 资产预览文本化：直接给公子看可读文本，不看 JSON（复用喂 prompt 的现成格式化）
 function bibleToText(bible: unknown): string {
@@ -352,7 +377,78 @@ function send() {
   const t = draft.value.trim()
   if (!t) return
   draft.value = ''
+  slashMenuOpen.value = false
   void chat.sendUserMessage(t)
+}
+
+// ─── 斜杠命令面板 ───────────────────────────────────────
+interface SlashCommand {
+  key: string
+  desc: string
+  /** fill：把 text 放进输入框光标处不发送；send：直接发送 text */
+  mode: 'fill' | 'send'
+  text: string
+}
+const SLASH_COMMANDS: SlashCommand[] = [
+  { key: '新书', desc: '开始聊一本新书的种子', mode: 'send', text: '我想开一本新书' },
+  { key: '抽卡', desc: '给某一章重新抽三稿任选', mode: 'fill', text: '把第 章重新抽三稿' },
+  { key: '归档', desc: '把当前书归档进藏本', mode: 'fill', text: '把这本书归档' },
+  { key: '导出', desc: '把当前书导出成 txt', mode: 'fill', text: '把这本书导出成 txt' },
+  { key: '进度', desc: '查看现在写到哪了', mode: 'send', text: '现在写到哪了？' },
+  { key: '技能', desc: '给砚秋记一条长期规矩', mode: 'fill', text: '记一条庐规：' },
+  { key: '记忆', desc: '看看砚秋记得哪些偏好', mode: 'send', text: '你都记得我哪些偏好？' },
+  { key: '帮助', desc: '介绍砚秋都能做什么', mode: 'send', text: '介绍一下你都能做什么' }
+]
+const slashMenuOpen = ref(false)
+const slashActiveIndex = ref(0)
+const filteredSlashCommands = computed(() => {
+  const q = draft.value.slice(1).trim()
+  if (!q) return SLASH_COMMANDS
+  return SLASH_COMMANDS.filter(c => c.key.includes(q))
+})
+
+function onDraftInput() {
+  slashMenuOpen.value = draft.value.startsWith('/')
+  slashActiveIndex.value = 0
+}
+
+function applySlashCommand(cmd: SlashCommand) {
+  slashMenuOpen.value = false
+  if (cmd.mode === 'send') {
+    draft.value = ''
+    void chat.sendUserMessage(cmd.text)
+  } else {
+    draft.value = cmd.text
+  }
+}
+
+function onComposerKeydown(e: KeyboardEvent) {
+  if (slashMenuOpen.value && filteredSlashCommands.value.length) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      slashActiveIndex.value = (slashActiveIndex.value + 1) % filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      slashActiveIndex.value = (slashActiveIndex.value - 1 + filteredSlashCommands.value.length) % filteredSlashCommands.value.length
+      return
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      applySlashCommand(filteredSlashCommands.value[slashActiveIndex.value])
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      slashMenuOpen.value = false
+      return
+    }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    send()
+  }
 }
 
 async function openBible() {
@@ -911,7 +1007,39 @@ onUnmounted(() => {
   flex-shrink: 0;
   padding: 0 24px 16px;
   background: transparent;
+  position: relative;
 }
+
+/* 斜杠命令面板：浮在输入卡上方 */
+.slash-menu {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 100%;
+  margin-bottom: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+  z-index: 20;
+}
+.slash-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+.slash-item:hover,
+.slash-item.active { background: var(--bg-tertiary); }
+.slash-item-name { color: var(--accent); font-size: 13px; font-weight: 500; flex-shrink: 0; }
+.slash-item-desc { color: var(--text-muted); font-size: 12px; }
+.slash-item-empty { padding: 10px 14px; color: var(--text-muted); font-size: 12px; font-family: var(--font-sans); }
+
 .input-card {
   border-radius: 16px;
   background: var(--surface);

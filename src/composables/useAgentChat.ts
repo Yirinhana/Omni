@@ -56,6 +56,9 @@ let loaded = false
 let watcherStarted = false
 const chatStream = useAgentStream()
 
+/** 抽卡结果：draw_chapter 执行成功后写入，AgentStudio 弹窗监听它非空即弹出。选用/放弃后调用方负责清空。 */
+export const drawResult = ref<{ chapterIndex: number; candidates: Array<{ body: string; summary: string }> } | null>(null)
+
 function mkId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
@@ -374,6 +377,8 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
         ]
       }
     }
+    case 'draw_chapter':
+      return drawChapter(Number(a.number), a.count !== undefined ? Number(a.count) : undefined)
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -420,6 +425,24 @@ function readChapter(number: number): ActionOutcome {
   return {
     observation: `第 ${number} 章《${chapter.title}》正文节选（前 ${preview.length} 字）：\n${preview}`,
     followUp: true
+  }
+}
+
+/** draw_chapter：并行抽 N 稿供公子挑选，不落盘。长操作（1-2 分钟）先垫一条 note 再等结果。 */
+async function drawChapter(number: number, count?: number): Promise<ActionOutcome> {
+  const ctl = auto()
+  const index = number - 1
+  const s = ctl.state.value
+  if (!s.chapters.find(c => c.index === index)) {
+    return { observation: `没有第 ${number} 章可抽（当前共 ${s.chapters.length} 章）` }
+  }
+  push({ role: 'note', text: `抽卡中，三位史官同时开笔，替公子把第 ${number} 章各写一稿…` })
+  try {
+    const candidates = await ctl.draftChapterCandidates(index, count ?? 3)
+    drawResult.value = { chapterIndex: index, candidates }
+    return { observation: `已抽 ${candidates.length} 稿，待公子挑选` }
+  } catch (e: any) {
+    return { observation: `抽卡失败：${e?.message || e}` }
   }
 }
 
@@ -852,6 +875,25 @@ async function startNewConversation(): Promise<void> {
   await newConversation(auto().state.value.seed ? currentBookLibraryId() : null)
 }
 
+/** 抽卡弹窗：选用某一稿换上当前章，落盘 + 镜像，收尾清空 drawResult 并留痕。 */
+async function applyDrawnChapter(candidateIndex: number): Promise<void> {
+  const dr = drawResult.value
+  if (!dr) return
+  const draft = dr.candidates[candidateIndex]
+  if (!draft) return
+  const ctl = auto()
+  const chapter = ctl.state.value.chapters.find(c => c.index === dr.chapterIndex)
+  const title = chapter?.title || `第${dr.chapterIndex + 1}章`
+  await ctl.applyChapterDraft(dr.chapterIndex, draft, title)
+  drawResult.value = null
+  push({ role: 'note', text: `第 ${dr.chapterIndex + 1} 章已换用第 ${candidateIndex + 1} 稿` })
+}
+
+/** 抽卡弹窗：都不要，直接关闭不落盘。 */
+function discardDraw(): void {
+  drawResult.value = null
+}
+
 export function useAgentChat() {
   return {
     messages: readonly(messages),
@@ -862,6 +904,7 @@ export function useAgentChat() {
     streamingText: readonly(streamingText),
     activeChatId: readonly(activeChatId),
     chatIndex: readonly(chatIndex),
+    drawResult: readonly(drawResult),
     loadChatState,
     sendUserMessage,
     clickOption,
@@ -870,6 +913,8 @@ export function useAgentChat() {
     switchConversation,
     newConversation,
     deleteConversation,
-    removeMessage
+    removeMessage,
+    applyDrawnChapter,
+    discardDraw
   }
 }
