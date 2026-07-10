@@ -162,12 +162,17 @@ async function saveSettings() {
 .settings {
   max-width: 600px;
   margin: 0 auto;
+  padding: 20px 24px 40px;
+  height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 .settings-form {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   padding: 24px;
   margin-top: 20px;
 }
@@ -220,6 +225,11 @@ button {
   color: var(--paper, #f6f1e6);
   cursor: pointer;
   font-family: var(--font-serif);
+  transition: background 0.15s;
+}
+
+button:hover {
+  background: var(--accent-hover);
 }
 
 .key-tag {

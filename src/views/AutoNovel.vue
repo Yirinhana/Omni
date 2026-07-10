@@ -548,6 +548,7 @@ async function onReset() {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   padding: 24px 28px;
   margin-bottom: 20px;
 }
@@ -599,6 +600,11 @@ async function onReset() {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.opt-check:hover {
+  background: var(--accent-subtle);
+  border-color: var(--border-strong);
 }
 .opt-check input[type="checkbox"] { flex-shrink: 0; margin-top: 3px; }
 .opt-check span { display: flex; flex-direction: column; gap: 4px; }
@@ -672,7 +678,7 @@ async function onReset() {
   margin: 20px 0 12px;
   height: 6px;
   background: var(--bg-tertiary);
-  border-radius: 2px;
+  border-radius: var(--radius-full);
   overflow: hidden;
 }
 .progress-bar-fill {
@@ -717,7 +723,7 @@ async function onReset() {
 .mini-regen:hover { color: var(--accent); }
 .mini-regen.bad { color: var(--danger); }
 
-.canon-card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px 28px; margin-bottom: 20px; }
+.canon-card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 24px 28px; margin-bottom: 20px; }
 .canon-card h2 { font-family: var(--font-serif); color: var(--text); margin: 0 0 6px; }
 .canon-hint { color: var(--text-secondary); font-size: 13px; line-height: 1.7; margin: 0 0 14px; }
 .canon-body { max-height: 52vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; background: var(--paper); }

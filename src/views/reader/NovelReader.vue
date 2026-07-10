@@ -491,7 +491,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #f0f0f0;
+  background: var(--bg);
 }
 
 /* 顶部导航 */
@@ -500,9 +500,9 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 20px;
-  background: white;
-  border-bottom: 1px solid #e0e0e0;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
 }
 
 .reader-header h1 {
@@ -514,15 +514,16 @@ onMounted(() => {
 
 .btn-back {
   background: none;
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   padding: 6px 12px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   cursor: pointer;
   font-size: 14px;
+  color: var(--text);
 }
 
 .btn-back:hover {
-  background: #f5f5f5;
+  background: var(--accent-subtle);
 }
 
 .header-actions {
@@ -548,7 +549,7 @@ onMounted(() => {
 .empty-bookshelf {
   text-align: center;
   padding: 100px 20px;
-  color: #999;
+  color: var(--text-muted);
 }
 
 .empty-bookshelf p:first-child {
@@ -558,7 +559,7 @@ onMounted(() => {
 
 .hint {
   font-size: 14px;
-  color: #bbb;
+  color: var(--text-muted);
 }
 
 .works-grid {
@@ -573,13 +574,14 @@ onMounted(() => {
   border-radius: var(--radius-lg);
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  box-shadow: var(--shadow-sm);
 }
 
 .work-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--border-strong);
 }
 
 .work-cover {
@@ -609,13 +611,13 @@ onMounted(() => {
 
 .work-meta {
   font-size: 12px;
-  color: #999;
+  color: var(--text-muted);
   margin: 0 0 4px 0;
 }
 
 .work-status {
   font-size: 12px;
-  color: #667eea;
+  color: var(--success);
   margin: 0;
 }
 
@@ -704,8 +706,8 @@ onMounted(() => {
 /* 章节侧边栏 */
 .chapter-sidebar {
   width: 280px;
-  background: white;
-  border-right: 1px solid #e0e0e0;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   transform: translateX(-100%);
@@ -726,12 +728,13 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid var(--border);
 }
 
 .sidebar-header h3 {
   margin: 0;
   font-size: 16px;
+  color: var(--text);
 }
 
 .btn-close-sidebar {
@@ -751,26 +754,28 @@ onMounted(() => {
 .chapter-item {
   padding: 10px 12px;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius);
   margin-bottom: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
   transition: background 0.2s;
+  color: var(--text-secondary);
 }
 
 .chapter-item:hover {
-  background: #f5f5f5;
+  background: var(--accent-subtle);
 }
 
 .chapter-item.active {
-  background: #e3f2fd;
+  background: var(--accent-subtle);
+  color: var(--text);
   font-weight: bold;
 }
 
 .chapter-num {
   font-size: 12px;
-  color: #999;
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
@@ -827,17 +832,18 @@ onMounted(() => {
 }
 
 .btn-page {
-  background: rgba(0,0,0,0.05);
-  border: 1px solid #ddd;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
   padding: 8px 16px;
-  border-radius: 4px;
+  border-radius: var(--radius);
   cursor: pointer;
   font-size: 14px;
   transition: all 0.2s;
+  color: var(--text);
 }
 
 .btn-page:hover:not(:disabled) {
-  background: rgba(0,0,0,0.1);
+  background: var(--accent-subtle);
 }
 
 .btn-page:disabled {
@@ -847,7 +853,7 @@ onMounted(() => {
 
 .page-indicator {
   font-size: 14px;
-  color: #999;
+  color: var(--text-muted);
 }
 
 /* 设置面板 */
@@ -857,8 +863,8 @@ onMounted(() => {
   top: 0;
   bottom: 0;
   width: 320px;
-  background: white;
-  box-shadow: -2px 0 8px rgba(0,0,0,0.1);
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-lg);
   z-index: 100;
 }
 
@@ -869,6 +875,7 @@ onMounted(() => {
 .settings-content h3 {
   margin: 0 0 20px 0;
   font-size: 18px;
+  color: var(--text);
 }
 
 .btn-close-settings {
@@ -888,7 +895,7 @@ onMounted(() => {
 .setting-item label {
   display: block;
   font-size: 14px;
-  color: #666;
+  color: var(--text-secondary);
   margin-bottom: 8px;
 }
 
@@ -899,8 +906,8 @@ onMounted(() => {
 .setting-item select {
   width: 100%;
   padding: 8px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .color-options {
@@ -911,14 +918,14 @@ onMounted(() => {
 .color-btn {
   width: 40px;
   height: 40px;
-  border: 2px solid #ddd;
-  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-full);
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .color-btn.active {
-  border-color: #667eea;
+  border-color: var(--accent);
   transform: scale(1.1);
 }
 </style>

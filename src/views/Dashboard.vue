@@ -261,14 +261,15 @@ async function openWorkspace() {
 .dashboard-header .subtitle { color: var(--text-secondary); font-size: 14px; }
 
 .dashboard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 20px; }
-.card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+.card { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 20px; transition: box-shadow 0.15s; }
+.card:hover { box-shadow: var(--shadow-md); }
 .card h3 { font-size: 14px; font-weight: 600; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
 
 .start-card p { color: var(--text-secondary); font-size: 13px; margin-bottom: 14px; }
-.btn-primary { padding: 10px 20px; background: var(--accent); color: white; border: none; border-radius: var(--radius); font-size: 14px; cursor: pointer; }
+.btn-primary { padding: 10px 20px; background: var(--accent); color: var(--paper, #f6f1e6); border: none; border-radius: var(--radius); font-size: 14px; cursor: pointer; transition: background 0.15s; }
 .btn-primary:hover { background: var(--accent-hover); }
-.btn-secondary { padding: 8px 16px; background: var(--bg-tertiary); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; cursor: pointer; margin-top: 12px; }
-.btn-secondary:hover { border-color: var(--accent); }
+.btn-secondary { padding: 8px 16px; background: var(--bg-tertiary); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; cursor: pointer; margin-top: 12px; transition: border-color 0.15s, background 0.15s; }
+.btn-secondary:hover { border-color: var(--accent); background: var(--accent-subtle); }
 .primary-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .primary-actions .btn-secondary { margin-top: 0; }
 
@@ -299,17 +300,17 @@ async function openWorkspace() {
   text-align: left;
   cursor: pointer;
 }
-.workflow-step:hover { border-color: var(--accent); }
-.workflow-step.active { border-color: var(--accent); background: rgba(59,130,246,0.12); }
-.workflow-step.done { border-color: var(--success); background: rgba(16,185,129,0.12); }
+.workflow-step:hover { border-color: var(--accent); background: var(--accent-subtle); }
+.workflow-step.active { border-color: var(--accent); background: var(--accent-subtle); }
+.workflow-step.done { border-color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
 .step-num {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255,255,255,0.08);
+  background: var(--bg-secondary);
   font-size: 11px;
   font-weight: 700;
   color: var(--accent);

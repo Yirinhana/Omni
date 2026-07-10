@@ -357,6 +357,7 @@ h2 {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   padding: 20px 24px;
   margin-bottom: 20px;
 }
@@ -388,6 +389,7 @@ h2 {
 
 .role-row:hover {
   border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .role-row.expanded {
@@ -573,7 +575,7 @@ h2 {
   width: 100%;
   height: 4px;
   background: var(--border);
-  border-radius: 2px;
+  border-radius: var(--radius);
   outline: none;
   cursor: pointer;
 }
@@ -820,7 +822,8 @@ h2 {
   left: 50%;
   transform: translateX(-50%);
   padding: 10px 24px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
   font-size: 13px;
   z-index: 9999;
   animation: toast-in 0.2s;

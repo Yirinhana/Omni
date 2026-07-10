@@ -15,10 +15,10 @@
         <button class="btn-console danger" @click="resetRefinery" :disabled="isRefining">
           🔄 重置
         </button>
-        <button class="btn-console" @click="exportRefined('all')" :disabled="refinedChapters.length === 0" style="background:rgba(59,130,246,0.15);color:#3b82f6;border-color:#3b82f6">
+        <button class="btn-console btn-export-docx" @click="exportRefined('all')" :disabled="refinedChapters.length === 0">
           📄 导出全部DOCX
         </button>
-        <button class="btn-console" @click="exportRefined('single')" :disabled="refinedChapters.length === 0" style="background:rgba(59,130,246,0.15);color:#3b82f6;border-color:#3b82f6">
+        <button class="btn-console btn-export-docx" @click="exportRefined('single')" :disabled="refinedChapters.length === 0">
           📄 导出单章DOCX
         </button>
       </div>
@@ -985,10 +985,11 @@ onMounted(() => {
 .btn-console:disabled { opacity: 0.4; cursor: not-allowed; }
 .btn-console.primary { background: var(--accent); color: white; border-color: var(--accent); }
 .btn-console.danger { border-color: var(--danger); color: var(--danger); }
+.btn-console.btn-export-docx { background: var(--accent-subtle); color: var(--accent); border-color: var(--accent); }
 .coverage-bar-mini { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .coverage-label { color: var(--text-muted); }
-.coverage-track { width: 80px; height: 6px; background: var(--bg-tertiary); border-radius: 3px; overflow: hidden; }
-.coverage-fill { height: 100%; background: var(--success); border-radius: 3px; transition: width 0.3s; }
+.coverage-track { width: 80px; height: 6px; background: var(--bg-tertiary); border-radius: var(--radius-full); overflow: hidden; }
+.coverage-fill { height: 100%; background: var(--success); border-radius: var(--radius-full); transition: width 0.3s; }
 .coverage-fill.done { background: var(--accent); }
 .coverage-pct { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
@@ -1015,7 +1016,7 @@ onMounted(() => {
   border-radius: var(--radius); cursor: pointer; font-size: 12px;
   border-bottom: 1px solid var(--border);
 }
-.chapter-item:hover { background: var(--bg-tertiary); }
+.chapter-item:hover { background: var(--accent-subtle); }
 .chapter-item.selected { background: var(--surface); }
 .chapter-item.refined .ch-num { color: var(--success); }
 .ch-num { font-weight: 600; color: var(--accent); min-width: 50px; }
@@ -1036,7 +1037,7 @@ onMounted(() => {
 .rule-detail label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); }
 .rule-detail input[type="number"] {
   background: var(--bg); color: var(--text); border: 1px solid var(--border);
-  border-radius: 4px; padding: 2px 4px; font-size: 11px;
+  border-radius: var(--radius); padding: 2px 4px; font-size: 11px;
 }
 
 /* ── 对照视图 ─────────────────────────────────────────────────────────────── */
