@@ -24,7 +24,7 @@
       <div class="task-header-actions">
         <button v-if="isRunning" class="btn" @click="auto.pause()">暂停</button>
         <button v-else-if="canResume" class="btn" @click="auto.resume()">继续</button>
-        <button class="btn assets-toggle-btn" @click="assetsOpen = !assetsOpen">
+        <button class="btn assets-toggle-btn" :class="{ 'is-active': assetsOpen }" :aria-pressed="assetsOpen" @click="assetsOpen = !assetsOpen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
           资产
         </button>
@@ -49,6 +49,9 @@
               <svg v-else class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span class="tool-log-name">{{ m.tool.name }}</span>
               <span class="tool-log-detail" :title="m.tool.detail">{{ m.tool.detail.length > 80 ? m.tool.detail.slice(0, 80) + '…' : m.tool.detail }}</span>
+              <button class="msg-delete-btn" title="删除这条" @click="chat.removeMessage(m.id)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
+              </button>
             </div>
 
             <div class="msg" :class="msgClass(m)" v-else>
@@ -57,6 +60,9 @@
                 砚秋
               </div>
               <div class="msg-bubble">
+                <button class="msg-delete-btn" title="删除这条" @click="chat.removeMessage(m.id)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
+                </button>
                 <span class="msg-text" v-if="m.role === 'assistant'" v-html="renderMdLite(m.text)"></span>
                 <span class="msg-text" v-else>{{ m.text }}</span>
 
@@ -88,7 +94,10 @@
 
           <div class="msg msg--agent" v-if="chat.busy.value">
             <div class="msg-label"><span class="label-dot"></span>砚秋</div>
-            <div class="msg-bubble">
+            <div class="msg-bubble" v-if="chat.streamingText.value">
+              <span class="msg-text" v-html="renderMdLite(chat.streamingText.value)"></span>
+            </div>
+            <div class="msg-bubble" v-else>
               思考中
               <span class="typing-indicator">
                 <span class="typing-dot"></span>
@@ -232,7 +241,7 @@ const previewTitle = ref('')
 const previewText = ref('')
 const libraryBooks = ref<Array<{ id?: string; title?: string }>>([])
 const messagesEl = ref<HTMLElement | null>(null)
-const assetsOpen = ref(false)
+const assetsOpen = ref(true)
 const volumesCollapsed = ref(false)
 
 const MESSAGE_WINDOW = 20
@@ -322,6 +331,11 @@ function scrollToBottom() {
 }
 
 watch(() => chat.messages.value.length, async () => {
+  await nextTick()
+  scrollToBottom()
+})
+
+watch(() => chat.streamingText.value, async () => {
   await nextTick()
   scrollToBottom()
 })
@@ -425,7 +439,7 @@ onUnmounted(() => {
 .progress-pct { font-family: var(--font-mono); font-size: 11px; }
 /* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
 .task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
-.assets-toggle-btn { display: none; }
+.assets-toggle-btn.is-active { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
 
 .btn {
   display: inline-flex;
@@ -512,12 +526,37 @@ onUnmounted(() => {
 .msg--system { align-self: flex-start; }
 
 .msg-bubble {
+  position: relative;
   padding: 10px 16px;
   font-size: 14px;
   line-height: 1.65;
   word-break: break-word;
   white-space: pre-wrap;
 }
+
+/* 单条消息删除：hover 才现身的小叉，单条删除是轻操作，不弹确认 */
+.msg-delete-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.msg-delete-btn svg { width: 12px; height: 12px; }
+.msg-bubble:hover .msg-delete-btn,
+.tool-log:hover .msg-delete-btn { opacity: 0.6; }
+.msg-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
 .msg--user .msg-bubble {
   background: var(--chat-user-bg);
   color: var(--chat-user-text);
@@ -646,6 +685,7 @@ onUnmounted(() => {
 }
 .tool-log-icon { width: 14px; height: 14px; flex-shrink: 0; }
 .tool-log-name { font-family: var(--font-mono); flex-shrink: 0; color: var(--text-secondary); }
+.tool-log .msg-delete-btn { position: static; flex-shrink: 0; margin-left: auto; }
 .tool-log-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-log--ok { border-left-color: var(--success); }
 .tool-log--ok .tool-log-icon { color: var(--success); }
@@ -812,7 +852,7 @@ onUnmounted(() => {
 .send-btn-round:disabled { opacity: 0.4; cursor: default; }
 .send-btn-round svg { width: 15px; height: 15px; }
 
-/* Assets panel */
+/* Assets panel — real open/close toggle at every width (not just narrow viewports) */
 .assets-panel {
   width: var(--assets-width);
   min-width: var(--assets-width);
@@ -821,7 +861,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   z-index: 10;
-  transition: transform 0.25s ease;
+  overflow: hidden;
+  transition: width 0.25s ease, min-width 0.25s ease, border-color 0.25s ease;
+}
+.assets-panel:not(.open) {
+  width: 0;
+  min-width: 0;
+  border-left-color: transparent;
 }
 .assets-header {
   padding: 16px 16px 12px;
@@ -930,12 +976,15 @@ onUnmounted(() => {
 .assets-overlay { display: none; }
 
 @media (max-width: 1023px) {
-  .assets-toggle-btn { display: inline-flex; }
-  .assets-panel {
+  .assets-panel,
+  .assets-panel:not(.open) {
     position: fixed;
     right: 0;
     top: 0;
     bottom: 0;
+    width: var(--assets-width);
+    min-width: var(--assets-width);
+    border-left-color: var(--border);
     transform: translateX(100%);
     box-shadow: var(--shadow-lg);
     z-index: 20;

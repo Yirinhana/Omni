@@ -1,7 +1,7 @@
 // src/composables/useAgentChat.ts
 // 主理人对话大脑：对话历史 + JSON action tool-loop。
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
-import { ref, readonly, watch } from 'vue'
+import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile, exportTextFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, type LongVolume } from './useAutoNovel'
@@ -14,6 +14,7 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
 import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, type MemoryStore } from '@/utils/agentMemory'
 import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
+import { extractReplySoFar } from '@/utils/streamingReply'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_SKILLS_FILE = 'agent_skills.json'
@@ -52,6 +53,17 @@ function push(msg: Omit<ChatMessage, 'id' | 'at'>): void {
   messages.value = [...messages.value, { ...msg, id: mkId(), at: new Date().toISOString() }]
   void persistChat()
 }
+
+function removeMessage(id: string): void {
+  messages.value = messages.value.filter(m => m.id !== id)
+  void persistChat()
+}
+
+// 打字机效果：管线在流式吐 JSON 时，从已到达的半截文本里抽取 reply 字段实时展示
+const streamingText = computed(() => {
+  if (!busy.value || !chatStream.isStreaming.value) return ''
+  return extractReplySoFar(chatStream.content.value)
+})
 
 async function persistChat() {
   try {
@@ -371,11 +383,18 @@ function currentBookLibraryId(): string {
   return 'book_' + (startedAt || 'unknown').replace(/[:.\-TZ]/g, '').slice(0, 14)
 }
 
-/** delete_book 走二次确认哨兵，这里只判断能不能删并给出确认按钮。 */
+/** delete_book 走二次确认哨兵，这里只判断能不能删并给出确认按钮。当前书走更重的专属确认（见 __confirm_delete_current__）。 */
 async function requestDeleteBook(id: string): Promise<ActionOutcome> {
   const currentId = currentBookLibraryId()
-  if (auto().state.value.startedAt && id === currentId) {
-    return { observation: '当前正在写的书不能直接删——想清空重来，先说"停止"结束当前书，再开新书' }
+  const s = auto().state.value
+  if (s.startedAt && id === currentId) {
+    return {
+      observation: `这本写到第 ${s.chapters.length} 章，删了就没了——正文、圣经、进度全清`,
+      options: [
+        { label: '确认删除当前书', send: '__confirm_delete_current__' },
+        { label: '算了', send: '不删了' }
+      ]
+    }
   }
   return {
     observation: '等待用户二次确认删除',
@@ -618,6 +637,18 @@ async function clickOption(opt: AgentQuickOption) {
     push({ role: 'note', text: result })
     return
   }
+  if (opt.send === '__confirm_delete_current__') {
+    const doomedId = currentBookLibraryId() // 先记 id：reset 会把它归档进藏本
+    await ctl.cancel()
+    await ctl.reset() // 自带备份 + 归档 + 清空全部状态文件
+    const cleanup = await deleteArchivedBook(doomedId)
+    push({
+      role: 'note',
+      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回`,
+      tool: { name: 'delete_book', status: 'ok', detail: '当前书删除' }
+    })
+    return
+  }
   await sendUserMessage(opt.send)
 }
 
@@ -664,10 +695,12 @@ export function useAgentChat() {
     pendingSeed: readonly(pendingSeed),
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),
+    streamingText: readonly(streamingText),
     loadChatState,
     sendUserMessage,
     clickOption,
     confirmSeed,
-    startNewConversation
+    startNewConversation,
+    removeMessage
   }
 }
