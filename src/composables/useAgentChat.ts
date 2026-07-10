@@ -297,7 +297,7 @@ async function loadChatState() {
   if (messages.value.length === 0) {
     push({
       role: 'assistant',
-      text: '我是砚秋，这间书斋的主理人。想开新书就把想法扔给我，一句话也行；书在写的时候，进度随时问，对后面剧情有想法也随时说，我来安排。',
+      text: '小女子砚秋，执掌这间书斋。公子若有新书之念，一句话扔来便是；书在写着的时候，进境随时垂询，后文剧情有何高见也尽管吩咐，小女子自会安排。',
       options: [
         { label: '开新书', send: '我想开一本新书' },
         { label: '看看进度', send: '现在写到哪了？' }

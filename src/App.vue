@@ -1,5 +1,18 @@
 <template>
   <div class="app-shell">
+    <!-- 无边框窗口：顶部隐形拖拽条 + 右上角窗口控制钮 -->
+    <div class="titlebar-drag" data-tauri-drag-region></div>
+    <div class="window-controls">
+      <button class="wc-btn" @click="winMinimize" title="最小化">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button class="wc-btn" @click="winToggleMaximize" title="最大化/还原">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
+      </button>
+      <button class="wc-btn wc-close" @click="winClose" title="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+      </button>
+    </div>
     <!-- Mobile hamburger -->
     <button class="hamburger-btn" @click="mobileNavOpen = !mobileNavOpen" aria-label="打开菜单">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
@@ -71,6 +84,12 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAutoNovel } from '@/composables/useAutoNovel'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+
+// 无边框窗口控制（浏览器 dev 环境下调用会失败，静默吞掉）
+function winMinimize() { try { void getCurrentWindow().minimize() } catch { /* 非 Tauri 环境 */ } }
+function winToggleMaximize() { try { void getCurrentWindow().toggleMaximize() } catch { /* 非 Tauri 环境 */ } }
+function winClose() { try { void getCurrentWindow().close() } catch { /* 非 Tauri 环境 */ } }
 // ★ 直连 MiniMax API 后不再需要 Gateway/Agent 管理
 
 const route = useRoute()
@@ -232,6 +251,38 @@ code, pre, .mono { font-family: var(--font-mono); }
   height: 100vh;
   width: 100vw;
 }
+
+/* ===== FRAMELESS WINDOW CHROME ===== */
+.titlebar-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 132px; /* 给窗口控制钮留出可点区域 */
+  height: 14px;
+  z-index: 900;
+}
+.window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  display: flex;
+  z-index: 901;
+}
+.wc-btn {
+  width: 40px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+.wc-btn svg { width: 14px; height: 14px; }
+.wc-btn:hover { background: var(--accent-subtle); color: var(--text); }
+.wc-btn.wc-close:hover { background: var(--danger); color: var(--chat-user-text); }
 
 /* ===== LEFT SIDEBAR ===== */
 .sidebar {
