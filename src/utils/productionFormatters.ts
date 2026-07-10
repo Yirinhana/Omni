@@ -14,7 +14,7 @@ export function getAgentDisplayName(agent: string): string {
     'Architect': '编剧',
     'Critic': '审稿',
     'Chronicler': '史官',
-    'concierge': '主理人'
+    'concierge': '砚秋'
   }
   return map[agent] || agent
 }

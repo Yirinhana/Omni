@@ -279,7 +279,8 @@ const ROLE_MAP: Record<string, string> = {
   漫剧改编: 'comicAdapter',
   分镜师: 'storyboarder',
   视觉提示词: 'visualPromptDesigner',
-  主理人: 'concierge'
+  主理人: 'concierge',
+  砚秋: 'concierge'
 }
 
 export const useFactoryConfigStore = defineStore('factoryConfig', () => {

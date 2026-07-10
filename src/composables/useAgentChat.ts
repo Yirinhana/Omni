@@ -91,7 +91,7 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     const kind = classifyErrorKind(result.error || '')
     push({
       role: 'note',
-      text: `主理人调用失败：${result.error || '未知错误'}${kind === 'insufficient-balance' ? '（API 余额不足）' : ''}`,
+      text: `砚秋掉线了：${result.error || '未知错误'}${kind === 'insufficient-balance' ? '（API 余额不足）' : ''}`,
       options: [{ label: '重试', send: '__retry__' }]
     })
     return
@@ -297,7 +297,7 @@ async function loadChatState() {
   if (messages.value.length === 0) {
     push({
       role: 'assistant',
-      text: '我是主理人。想开新书就把想法扔给我，一句话也行；也可以问当前书的进度，或随时对后面的剧情提要求。',
+      text: '我是砚秋，这间书斋的主理人。想开新书就把想法扔给我，一句话也行；书在写的时候，进度随时问，对后面剧情有想法也随时说，我来安排。',
       options: [
         { label: '开新书', send: '我想开一本新书' },
         { label: '看看进度', send: '现在写到哪了？' }

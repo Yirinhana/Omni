@@ -205,7 +205,7 @@ const roleList = [
   { key: 'comicAdapter' as const, cn: '漫剧改编' },
   { key: 'storyboarder' as const, cn: '分镜师' },
   { key: 'visualPromptDesigner' as const, cn: '视觉提示词' },
-  { key: 'concierge' as const, cn: '主理人' }
+  { key: 'concierge' as const, cn: '砚秋 · 主理人' }
 ]
 
 const providerList = Object.entries(PROVIDER_PRESETS).map(([key, v]) => ({ key, ...v }))
