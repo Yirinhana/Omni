@@ -87,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAutoNovel } from '@/composables/useAutoNovel'
@@ -111,6 +111,20 @@ function startNewBook() {
   router.push('/')
   window.dispatchEvent(new CustomEvent('novgen:new-book'))
 }
+
+// 砚秋 navigate_view 工具：带公子去指定页面（白名单同 utils/agentActions.ts::NAVIGABLE_VIEWS）
+function handleAgentNavigate(e: Event) {
+  const view = (e as CustomEvent<string>).detail
+  if (typeof view !== 'string' || !view) return
+  router.push(`/${view}`)
+}
+
+onMounted(() => {
+  window.addEventListener('novgen:navigate', handleAgentNavigate)
+})
+onUnmounted(() => {
+  window.removeEventListener('novgen:navigate', handleAgentNavigate)
+})
 
 const theme = ref<'light' | 'dark'>(
   (document.documentElement.getAttribute('data-theme') as 'light' | 'dark') || 'light'

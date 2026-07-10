@@ -3,7 +3,7 @@
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch } from 'vue'
 import { useAgentStream } from './useAgentStream'
-import { readSharedFile, writeSharedFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
@@ -12,14 +12,17 @@ import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
+import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, type MemoryStore } from '@/utils/agentMemory'
 import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_SKILLS_FILE = 'agent_skills.json'
+export const AGENT_MEMORY_FILE = 'agent_memory.json'
 const MAX_TURNS_IN_PROMPT = 24
 const COMPRESS_THRESHOLD = 60
 const COMPRESS_BATCH = 30
 const COMPRESS_MAX_CHARS = 500
+const READ_CHAPTER_PREVIEW_CHARS = 1500
 
 export interface ChatMessage {
   id: string
@@ -27,6 +30,7 @@ export interface ChatMessage {
   text: string
   options?: AgentQuickOption[]
   seedDraft?: SeedDraft
+  tool?: { name: string; status: 'ok' | 'rejected' | 'error'; detail: string }
   at: string
 }
 
@@ -35,6 +39,7 @@ const busy = ref(false)
 const pendingSeed = ref<SeedDraft | null>(null)
 const historySummary = ref('')
 const skills = ref<AgentSkill[]>([])
+const memoryStore = ref<MemoryStore>({ activeProfile: 'default', profiles: { default: [] } })
 let loaded = false
 let watcherStarted = false
 const chatStream = useAgentStream()
@@ -67,6 +72,14 @@ async function persistSkills() {
   }
 }
 
+async function persistMemory() {
+  try {
+    await writeSharedFile(AGENT_MEMORY_FILE, JSON.stringify(memoryStore.value, null, 2))
+  } catch (e) {
+    console.error('[useAgentChat] persist memory failed', e)
+  }
+}
+
 function auto() {
   return useAutoNovel()
 }
@@ -91,10 +104,11 @@ function currentDigest(): string {
   })
   const skillCount = skills.value.filter(sk => sk.enabled).length
   const skillsBlock = formatSkillsForPrompt(skills.value)
+  const memoryBlock = formatMemoryForPrompt(memoryStore.value)
   const libraryBlock = libraryCache.value.length
-    ? `\n藏本书库（delete_book 用这里的 id）：\n${libraryCache.value.map(b => `  - ${b.title || '未命名'}（id=${b.id}，${b.chapters || '?'} 章 / ${Math.round((b.words || 0) / 10000)} 万字）`).join('\n')}`
+    ? `\n藏本书库（delete_book/export_book 用这里的 id）：\n${libraryCache.value.map(b => `  - ${b.title || '未命名'}（id=${b.id}，${b.chapters || '?'} 章 / ${Math.round((b.words || 0) / 10000)} 万字）`).join('\n')}`
     : ''
-  return `${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}`
+  return `${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
 }
 
 // 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
@@ -158,13 +172,24 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     return
   }
 
-  const outcome = await executeAction(turn.action)
+  const outcome = await runToolAndLog(turn.action)
   // note 必须先于带 options 的 assistant 消息 push：AgentStudio 只在"最后一条"消息上渲染
   // quick options 按钮，note 垫底会把按钮（比如 cancel 的〔确认停止〕）盖没，点不到。
-  if (outcome.observation) push({ role: 'note', text: outcome.observation })
+  if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
   push({ role: 'assistant', text: turn.reply, options: outcome.options || turn.options, seedDraft: outcome.seedDraft })
   if (outcome.followUp && outcome.observation && depth === 0) {
     await runAgentTurn(1, outcome.observation)
+  }
+}
+
+/** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
+async function runToolAndLog(action: AgentAction): Promise<ActionOutcome & { tool: ChatMessage['tool'] }> {
+  try {
+    const outcome = await executeAction(action)
+    return { ...outcome, tool: { name: action.name, status: 'ok', detail: outcome.observation || '（无回填信息）' } }
+  } catch (e: any) {
+    const detail = e?.message || String(e)
+    return { observation: `工具执行出错：${detail}`, tool: { name: action.name, status: 'error', detail } }
   }
 }
 
@@ -243,8 +268,78 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return { observation: await applyRoleConfig(a) }
     case 'delete_book':
       return await requestDeleteBook(String(a.id))
+    case 'export_book':
+      return { observation: await exportBook(typeof a.id === 'string' ? a.id : undefined) }
+    case 'navigate_view':
+      window.dispatchEvent(new CustomEvent('novgen:navigate', { detail: a.view }))
+      return { observation: `已为公子引路至${String(a.view)}` }
+    case 'read_chapter':
+      return readChapter(Number(a.number))
+    case 'remember': {
+      const text = String(a.text).trim()
+      memoryStore.value = addMemory(memoryStore.value, memoryStore.value.activeProfile, text)
+      await persistMemory()
+      return { observation: `记下了：${text}` }
+    }
+    case 'forget': {
+      const before = memoryStore.value.profiles[memoryStore.value.activeProfile]?.length || 0
+      memoryStore.value = removeMemory(memoryStore.value, memoryStore.value.activeProfile, String(a.id))
+      const after = memoryStore.value.profiles[memoryStore.value.activeProfile]?.length || 0
+      if (after === before) return { observation: `未找到该记忆（id=${a.id}）` }
+      await persistMemory()
+      return { observation: '已忘却这一条' }
+    }
+    case 'switch_profile': {
+      memoryStore.value = switchProfile(memoryStore.value, String(a.profile))
+      await persistMemory()
+      return { observation: `档案已切至：${a.profile}` }
+    }
     default:
       return { observation: `未实现的 action：${action.name}` }
+  }
+}
+
+/** export_book：无 id 导出当前书；有 id 导出藏本归档书。文本格式照抄 NovelReader.vue::doExport 的 single 模式。 */
+async function exportBook(id?: string): Promise<string> {
+  let title: string
+  let chapters: Array<{ title: string; content: string }>
+  if (!id) {
+    const s = auto().state.value
+    if (!s.chapters.length) return '当前没有正文可导出'
+    title = s.outline?.title || s.seed?.title || '未命名'
+    chapters = s.chapters.map(c => ({ title: c.title, content: c.content }))
+  } else {
+    let index: Array<{ id?: string; file?: string; title?: string }> = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    if (!Array.isArray(index)) return '书库索引损坏，未能导出'
+    const entry = index.find(e => e?.id === id)
+    if (!entry || !entry.file) return `未找到该藏本（id=${id}）`
+    let raw: any
+    try { raw = JSON.parse(await readSharedFile(entry.file)) } catch { return '藏本存档读取失败，未能导出' }
+    if (!Array.isArray(raw?.chapters) || !raw.chapters.length) return '该藏本没有正文可导出'
+    title = raw.outlineDataSnapshot?.title || entry.title || '未命名'
+    chapters = raw.chapters.map((c: any) => ({ title: c.title || `第${(c.index ?? 0) + 1}章`, content: c.content || '' }))
+  }
+  const totalWords = chapters.reduce((sum, c) => sum + (c.content?.length || 0), 0)
+  const text = [
+    `《${title}》`,
+    `共 ${chapters.length} 章 · ${totalWords} 字`,
+    '',
+    ...chapters.map((c, i) => `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`)
+  ].join('\n')
+  const finalPath = await exportTextFile(`《${title}》.txt`, text)
+  return `已导出到：${finalPath}`
+}
+
+/** read_chapter：1-based 章号，回填正文前 1500 字供砚秋作答用。 */
+function readChapter(number: number): ActionOutcome {
+  const s = auto().state.value
+  const chapter = s.chapters.find(c => c.index === number - 1)
+  if (!chapter) return { observation: `没有第 ${number} 章（当前共 ${s.chapters.length} 章）` }
+  const preview = (chapter.content || '').slice(0, READ_CHAPTER_PREVIEW_CHARS)
+  return {
+    observation: `第 ${number} 章《${chapter.title}》正文节选（前 ${preview.length} 字）：\n${preview}`,
+    followUp: true
   }
 }
 
@@ -438,6 +533,15 @@ async function loadChatState() {
       if (Array.isArray(parsed)) skills.value = parsed
     }
   } catch { /* 首次没有文件是正常状态 */ }
+  try {
+    const raw = await readSharedFile(AGENT_MEMORY_FILE)
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed.activeProfile === 'string' && parsed.profiles && typeof parsed.profiles === 'object') {
+        memoryStore.value = parsed
+      }
+    }
+  } catch { /* 首次没有文件是正常状态 */ }
   if (messages.value.length === 0) {
     push({
       role: 'assistant',
@@ -545,15 +649,35 @@ async function confirmSeed() {
   await auto().start(seed, { reviewCanon: true, volumeReview: true })
 }
 
+/** 开新书 = 新会话：当前对话归档，清空 messages/摘要，不发欢迎语（居中问候由 UI 层做）。 */
+async function startNewConversation(): Promise<void> {
+  if (messages.value.length) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    try {
+      await writeSharedFile(`agent_chat_archive_${stamp}.json`, JSON.stringify({
+        messages: messages.value,
+        historySummary: historySummary.value
+      }, null, 2))
+    } catch (e) {
+      console.error('[useAgentChat] archive chat failed', e)
+    }
+  }
+  messages.value = []
+  historySummary.value = ''
+  await persistChat()
+}
+
 export function useAgentChat() {
   return {
     messages: readonly(messages),
     busy: readonly(busy),
     pendingSeed: readonly(pendingSeed),
     skills: readonly(skills),
+    memoryStore: readonly(memoryStore),
     loadChatState,
     sendUserMessage,
     clickOption,
-    confirmSeed
+    confirmSeed,
+    startNewConversation
   }
 }

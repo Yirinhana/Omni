@@ -99,4 +99,38 @@ describe('validateAction', () => {
     expect(validateAction('delete_book', { id: 'book_123' })).toBeNull()
     expect(validateAction('delete_book', {})).toContain('id')
   })
+
+  it('export_book 的 id 可选，给了必须是字符串', () => {
+    expect(validateAction('export_book', {})).toBeNull()
+    expect(validateAction('export_book', { id: 'book_123' })).toBeNull()
+    expect(validateAction('export_book', { id: 123 })).toContain('id')
+  })
+
+  it('navigate_view 校验 view 白名单', () => {
+    expect(validateAction('navigate_view', { view: 'reader' })).toBeNull()
+    expect(validateAction('navigate_view', { view: 'refinery' })).toBeNull()
+    expect(validateAction('navigate_view', { view: 'nope' })).toContain('view')
+  })
+
+  it('read_chapter 校验 number', () => {
+    expect(validateAction('read_chapter', { number: 1 })).toBeNull()
+    expect(validateAction('read_chapter', { number: 0 })).toContain('number')
+    expect(validateAction('read_chapter', { number: 1.5 })).toContain('number')
+    expect(validateAction('read_chapter', {})).toContain('number')
+  })
+
+  it('remember 校验 text', () => {
+    expect(validateAction('remember', { text: '公子喜欢西幻' })).toBeNull()
+    expect(validateAction('remember', { text: '' })).toContain('text')
+  })
+
+  it('forget 校验 id', () => {
+    expect(validateAction('forget', { id: 'mem-1' })).toBeNull()
+    expect(validateAction('forget', {})).toContain('id')
+  })
+
+  it('switch_profile 校验 profile', () => {
+    expect(validateAction('switch_profile', { profile: 'wife' })).toBeNull()
+    expect(validateAction('switch_profile', {})).toContain('profile')
+  })
 })

@@ -20,13 +20,23 @@ export type AgentActionName =
   | 'toggle_skill'
   | 'update_role_config'
   | 'delete_book'
+  | 'export_book'
+  | 'navigate_view'
+  | 'read_chapter'
+  | 'remember'
+  | 'forget'
+  | 'switch_profile'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
-  'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book'
+  'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
+  'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile'
 ]
+
+/** navigate_view 的 view 白名单（对齐 router/index.ts 的实际路由名） */
+const NAVIGABLE_VIEWS: readonly string[] = ['reader', 'refinery', 'health', 'config', 'settings']
 
 /** FactoryRoleKey 白名单（agentActions 不依赖 store，手动同步 stores/factoryConfig.ts） */
 const FACTORY_ROLE_KEYS: readonly string[] = [
@@ -99,6 +109,22 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'delete_book':
       return typeof args.id === 'string' && args.id.trim() ? null : 'delete_book 缺少 id'
+    case 'export_book':
+      return args.id !== undefined && typeof args.id !== 'string' ? 'export_book 的 id 必须是字符串' : null
+    case 'navigate_view':
+      return typeof args.view === 'string' && NAVIGABLE_VIEWS.includes(args.view)
+        ? null
+        : `navigate_view 的 view 必须是：${NAVIGABLE_VIEWS.join('/')}`
+    case 'read_chapter': {
+      const n = args.number
+      return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? null : 'read_chapter 的 number 必须是 ≥1 的整数'
+    }
+    case 'remember':
+      return typeof args.text === 'string' && args.text.trim() ? null : 'remember 缺少 text'
+    case 'forget':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'forget 缺少 id'
+    case 'switch_profile':
+      return typeof args.profile === 'string' && args.profile.trim() ? null : 'switch_profile 缺少 profile'
     default:
       return null
   }

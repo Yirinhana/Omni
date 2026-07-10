@@ -320,7 +320,7 @@ async function handleScroll() {
 }
 
 function handleNewBookEvent() {
-  startNewBook()
+  void chat.startNewConversation()
 }
 
 onMounted(async () => {
