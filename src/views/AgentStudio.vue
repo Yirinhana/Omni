@@ -154,11 +154,11 @@ function openVolume(i: number) {
   previewText.value = [
     `开篇：${v.opening}`, `中转：${v.midpoint}`, `高潮：${v.climax}`, `卷末钩子：${v.hook_to_next}`,
     `关键角色：${v.key_characters.join('、')}`, `核心冲突：${v.key_conflicts.join('、')}`,
-    v.chapters?.length ? `\n已展开 ${v.chapters.length} 章：\n${v.chapters.map((c: any) => `${c.number}. ${c.title}`).join('\n')}` : '\n（章纲未展开）'
+    v.chapters?.length ? `\n已展开 ${v.chapters.length} 章：\n${v.chapters.map(c => `${c.number}. ${c.title}`).join('\n')}` : '\n（章纲未展开）'
   ].join('\n')
 }
 function openChapter(index: number) {
-  const c = state.value.chapters.find((x: any) => x.index === index)
+  const c = state.value.chapters.find(x => x.index === index)
   if (!c) return
   previewTitle.value = `第 ${index + 1} 章《${c.title}》（${c.wordCount} 字）`
   previewText.value = c.content || '（本章生成失败，无正文）'
