@@ -61,4 +61,42 @@ describe('validateAction', () => {
     expect(validateAction('pause_pipeline', {})).toBeNull()
     expect(validateAction('approve_volume', {})).toBeNull()
   })
+
+  it('add_skill 校验 name 与 content', () => {
+    expect(validateAction('add_skill', { name: '无cp铁律', content: '全书不写恋爱线' })).toBeNull()
+    expect(validateAction('add_skill', { name: '', content: 'x' })).toContain('name')
+    expect(validateAction('add_skill', { name: 'x', content: '' })).toContain('content')
+  })
+
+  it('remove_skill 校验 id', () => {
+    expect(validateAction('remove_skill', { id: 'skill-1' })).toBeNull()
+    expect(validateAction('remove_skill', {})).toContain('id')
+  })
+
+  it('toggle_skill 校验 id 与 enabled', () => {
+    expect(validateAction('toggle_skill', { id: 'skill-1', enabled: false })).toBeNull()
+    expect(validateAction('toggle_skill', { id: '', enabled: false })).toContain('id')
+    expect(validateAction('toggle_skill', { id: 'skill-1', enabled: 'no' })).toContain('enabled')
+  })
+
+  it('update_role_config 校验 role 白名单', () => {
+    expect(validateAction('update_role_config', { role: 'chronicler', provider: 'minimax' })).toBeNull()
+    expect(validateAction('update_role_config', { role: 'not_a_role' })).toContain('role')
+  })
+
+  it('update_role_config 校验 provider 白名单', () => {
+    expect(validateAction('update_role_config', { role: 'chronicler', provider: 'not_a_provider' })).toContain('provider')
+    expect(validateAction('update_role_config', { role: 'chronicler' })).toBeNull()
+  })
+
+  it('update_role_config 校验 temperature/maxTokens 类型', () => {
+    expect(validateAction('update_role_config', { role: 'chronicler', temperature: 'hot' })).toContain('temperature')
+    expect(validateAction('update_role_config', { role: 'chronicler', maxTokens: '8k' })).toContain('maxTokens')
+    expect(validateAction('update_role_config', { role: 'chronicler', temperature: 0.7, maxTokens: 8192 })).toBeNull()
+  })
+
+  it('delete_book 校验 id', () => {
+    expect(validateAction('delete_book', { id: 'book_123' })).toBeNull()
+    expect(validateAction('delete_book', {})).toContain('id')
+  })
 })

@@ -247,7 +247,7 @@ function createDefaultConfig(): FactoryConfig {
       comicAdapter: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.65, maxTokens: 32768, thinking: false },
       storyboarder: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.55, maxTokens: 32768, thinking: false },
       visualPromptDesigner: { provider: 'siliconflow', model: 'Qwen/Qwen2.5-VL-72B-Instruct', temperature: 0.5, maxTokens: 32768, thinking: false },
-      concierge: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.4, maxTokens: 8192, thinking: false }
+      concierge: { provider: 'minimax', model: 'MiniMax-M3', temperature: 0.4, maxTokens: 65536, thinking: false }
     },
     approvalThreshold: 90,
     styleTemplate: DEFAULT_STYLE_TEMPLATE,

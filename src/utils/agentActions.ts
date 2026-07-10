@@ -15,11 +15,28 @@ export type AgentActionName =
   | 'approve_volume'
   | 'update_volume_outline'
   | 'set_volume_review'
+  | 'add_skill'
+  | 'remove_skill'
+  | 'toggle_skill'
+  | 'update_role_config'
+  | 'delete_book'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'approve_canon',
-  'approve_volume', 'update_volume_outline', 'set_volume_review'
+  'approve_volume', 'update_volume_outline', 'set_volume_review',
+  'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book'
+]
+
+/** FactoryRoleKey 白名单（agentActions 不依赖 store，手动同步 stores/factoryConfig.ts） */
+const FACTORY_ROLE_KEYS: readonly string[] = [
+  'analyst', 'worldbuilder', 'planner', 'continuity', 'chronicler', 'editor',
+  'auditor', 'comicAdapter', 'storyboarder', 'visualPromptDesigner', 'concierge'
+]
+
+/** ProviderType 白名单（同上，手动同步 stores/factoryConfig.ts） */
+const PROVIDER_TYPES: readonly string[] = [
+  'minimax', 'deepseek', 'siliconflow', 'openai', 'qwen', 'glm', 'openrouter', 'custom'
 ]
 
 export interface AgentQuickOption {
@@ -61,6 +78,27 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'set_volume_review':
       return typeof args.enabled === 'boolean' ? null : 'set_volume_review 的 enabled 必须是布尔值'
+    case 'add_skill': {
+      if (typeof args.name !== 'string' || !args.name.trim()) return 'add_skill 缺少 name'
+      if (typeof args.content !== 'string' || !args.content.trim()) return 'add_skill 缺少 content'
+      return null
+    }
+    case 'remove_skill':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'remove_skill 缺少 id'
+    case 'toggle_skill': {
+      if (typeof args.id !== 'string' || !args.id.trim()) return 'toggle_skill 缺少 id'
+      if (typeof args.enabled !== 'boolean') return 'toggle_skill 的 enabled 必须是布尔值'
+      return null
+    }
+    case 'update_role_config': {
+      if (typeof args.role !== 'string' || !FACTORY_ROLE_KEYS.includes(args.role)) return `update_role_config 的 role 必须是：${FACTORY_ROLE_KEYS.join('/')}`
+      if (args.provider !== undefined && !PROVIDER_TYPES.includes(String(args.provider))) return `update_role_config 的 provider 必须是：${PROVIDER_TYPES.join('/')}`
+      if (args.temperature !== undefined && typeof args.temperature !== 'number') return 'update_role_config 的 temperature 必须是数字'
+      if (args.maxTokens !== undefined && typeof args.maxTokens !== 'number') return 'update_role_config 的 maxTokens 必须是数字'
+      return null
+    }
+    case 'delete_book':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'delete_book 缺少 id'
     default:
       return null
   }

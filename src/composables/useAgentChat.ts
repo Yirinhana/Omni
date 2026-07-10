@@ -6,14 +6,20 @@ import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
-import { parseAgentTurn, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
+import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { filterThinkingContent } from '@/utils/productionParsers'
+import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
+import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
+export const AGENT_SKILLS_FILE = 'agent_skills.json'
 const MAX_TURNS_IN_PROMPT = 24
+const COMPRESS_THRESHOLD = 60
+const COMPRESS_BATCH = 30
+const COMPRESS_MAX_CHARS = 500
 
 export interface ChatMessage {
   id: string
@@ -27,6 +33,8 @@ export interface ChatMessage {
 const messages = ref<ChatMessage[]>([])
 const busy = ref(false)
 const pendingSeed = ref<SeedDraft | null>(null)
+const historySummary = ref('')
+const skills = ref<AgentSkill[]>([])
 let loaded = false
 let watcherStarted = false
 const chatStream = useAgentStream()
@@ -42,9 +50,20 @@ function push(msg: Omit<ChatMessage, 'id' | 'at'>): void {
 
 async function persistChat() {
   try {
-    await writeSharedFile(AGENT_CHAT_FILE, JSON.stringify({ messages: messages.value.slice(-200) }, null, 2))
+    await writeSharedFile(AGENT_CHAT_FILE, JSON.stringify({
+      messages: messages.value.slice(-200),
+      historySummary: historySummary.value
+    }, null, 2))
   } catch (e) {
     console.error('[useAgentChat] persist failed', e)
+  }
+}
+
+async function persistSkills() {
+  try {
+    await writeSharedFile(AGENT_SKILLS_FILE, JSON.stringify(skills.value, null, 2))
+  } catch (e) {
+    console.error('[useAgentChat] persist skills failed', e)
   }
 }
 
@@ -55,7 +74,7 @@ function auto() {
 function currentDigest(): string {
   const s = auto().state.value
   const vol = s.volumes[s.currentVolumeIndex]
-  return buildStatusDigest({
+  const digest = buildStatusDigest({
     phase: s.phase,
     mode: s.mode,
     currentChapter: s.currentChapter,
@@ -70,13 +89,20 @@ function currentDigest(): string {
     lastError: s.lastError,
     seedSentence: s.seed?.seedSentence
   })
+  const skillCount = skills.value.filter(sk => sk.enabled).length
+  const skillsBlock = formatSkillsForPrompt(skills.value)
+  return `${digest}\n庐中技能：${skillCount} 条生效${skillsBlock ? `\n\n${skillsBlock}` : ''}`
 }
 
 async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
-  const history = messages.value.slice(-MAX_TURNS_IN_PROMPT).map(m => ({
+  const history: Array<{ role: string; content: string }> = []
+  if (historySummary.value) {
+    history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
+  }
+  history.push(...messages.value.slice(-MAX_TURNS_IN_PROMPT).map(m => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: m.role === 'note' ? `【系统观察】${m.text}` : m.text
-  }))
+  })))
   if (observation) history.push({ role: 'user', content: `【系统观察】${observation}` })
 
   chatStream.reset()
@@ -84,7 +110,7 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     system: buildConciergeSystemPrompt(currentDigest()),
     messages: history,
     temperature: 0.4,
-    maxTokens: 4096
+    maxTokens: 16384
   }, 300_000, 'agent-chat')
 
   if (!result.success) {
@@ -166,8 +192,91 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return { observation: await rewriteCanon(String(a.instruction)), followUp: true }
     case 'update_volume_outline':
       return { observation: await rewriteVolume(Number(a.volumeNumber), String(a.instruction)), followUp: true }
+    case 'add_skill': {
+      const skill = createSkill(String(a.name), String(a.content))
+      skills.value = [...skills.value, skill]
+      await persistSkills()
+      return { observation: `技能已纳：${skill.name}。此后每轮都会带上这条规矩` }
+    }
+    case 'remove_skill': {
+      const before = skills.value.length
+      skills.value = removeSkill(skills.value, String(a.id))
+      if (skills.value.length === before) return { observation: `未找到该技能（id=${a.id}）` }
+      await persistSkills()
+      return { observation: '技能已撤下' }
+    }
+    case 'toggle_skill': {
+      const before = skills.value
+      skills.value = toggleSkill(skills.value, String(a.id), Boolean(a.enabled))
+      if (skills.value === before) return { observation: `未找到该技能（id=${a.id}）` }
+      await persistSkills()
+      return { observation: `技能已${a.enabled ? '开启' : '关闭'}` }
+    }
+    case 'update_role_config':
+      return { observation: await applyRoleConfig(a) }
+    case 'delete_book':
+      return await requestDeleteBook(String(a.id))
     default:
       return { observation: `未实现的 action：${action.name}` }
+  }
+}
+
+/** 校验并应用某角色的模型路由改动，落盘到 factory_config.json。 */
+async function applyRoleConfig(a: Record<string, any>): Promise<string> {
+  const problem = validateAction('update_role_config', a)
+  if (problem) return problem
+  const store = useFactoryConfigStore()
+  const role = a.role as FactoryRoleKey
+  const roleConfig = store.config.roles[role]
+  if (!roleConfig) return `未知角色：${role}`
+  const changes: string[] = []
+  if (a.provider !== undefined) { roleConfig.provider = a.provider as ProviderType; changes.push(`厂商=${a.provider}`) }
+  if (a.model !== undefined) { roleConfig.model = String(a.model); changes.push(`模型=${a.model}`) }
+  if (a.temperature !== undefined) { roleConfig.temperature = Number(a.temperature); changes.push(`温度=${a.temperature}`) }
+  if (a.maxTokens !== undefined) { roleConfig.maxTokens = Number(a.maxTokens); changes.push(`maxTokens=${a.maxTokens}`) }
+  if (!changes.length) return `${role} 未指定任何改动字段`
+  try {
+    await store.saveConfig()
+    return `已改：${role} → ${changes.join('、')}`
+  } catch (e: any) {
+    return `配置保存失败：${e?.message || e}`
+  }
+}
+
+/** 当前书的书库 id（照抄 useAutoNovel.ts::libraryIdOfCurrent 的推导公式，该函数未对外导出）。 */
+function currentBookLibraryId(): string {
+  const startedAt = auto().state.value.startedAt
+  return 'book_' + (startedAt || 'unknown').replace(/[:.\-TZ]/g, '').slice(0, 14)
+}
+
+/** delete_book 走二次确认哨兵，这里只判断能不能删并给出确认按钮。 */
+async function requestDeleteBook(id: string): Promise<ActionOutcome> {
+  const currentId = currentBookLibraryId()
+  if (auto().state.value.startedAt && id === currentId) {
+    return { observation: '当前正在写的书不能直接删——想清空重来，先说"停止"结束当前书，再开新书' }
+  }
+  return {
+    observation: '等待用户二次确认删除',
+    options: [
+      { label: '确认删除', send: `__confirm_delete_book:${id}__` },
+      { label: '算了', send: '不删了' }
+    ]
+  }
+}
+
+/** 归档书真删：出 library_index.json + 清空存档文件（照抄 NovelReader.vue::deleteWork）。 */
+async function deleteArchivedBook(id: string): Promise<string> {
+  try {
+    let index: Array<{ id?: string; file?: string }> = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    if (!Array.isArray(index)) return '书库索引损坏，未能删除'
+    const entry = index.find(e => e?.id === id)
+    if (!entry) return `未找到该藏本（id=${id}）`
+    await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== id), null, 2))
+    if (entry.file) await writeSharedFile(entry.file, '{}')
+    return '藏本已删除'
+  } catch (e: any) {
+    return `删除失败：${e?.message || e}`
   }
 }
 
@@ -292,6 +401,14 @@ async function loadChatState() {
     if (raw && raw.trim() && raw.trim() !== '{}') {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed.messages)) messages.value = parsed.messages
+      if (typeof parsed.historySummary === 'string') historySummary.value = parsed.historySummary
+    }
+  } catch { /* 首次没有文件是正常状态 */ }
+  try {
+    const raw = await readSharedFile(AGENT_SKILLS_FILE)
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) skills.value = parsed
     }
   } catch { /* 首次没有文件是正常状态 */ }
   if (messages.value.length === 0) {
@@ -306,9 +423,33 @@ async function loadChatState() {
   }
 }
 
+/** 消息超阈值时把最旧一批压成摘要，控制 prompt 里的对话历史体量。失败静默跳过，下次再试。 */
+async function maybeCompressHistory(): Promise<void> {
+  if (busy.value) return
+  if (messages.value.length <= COMPRESS_THRESHOLD) return
+  const batch = messages.value.slice(0, COMPRESS_BATCH)
+  const batchText = batch.map(m => `[${m.role === 'assistant' ? '砚秋' : m.role === 'note' ? '系统' : '东家'}] ${m.text}`).join('\n')
+  const priorSummary = historySummary.value ? `【已有摘要】\n${historySummary.value}\n\n` : ''
+  chatStream.reset()
+  const r = await chatStream.invokeStream('concierge', {
+    system: `把下面这段对话（含已有摘要）压缩成不超过 ${COMPRESS_MAX_CHARS} 字的第三人称摘要，只保留对后续对话有用的事实（开书决定、剧情要求、已处理的问题），不要复述寒暄。直接输出摘要正文，不要任何前缀说明。`,
+    messages: [{ role: 'user', content: `${priorSummary}【待压缩对话】\n${batchText}` }],
+    temperature: 0.2,
+    maxTokens: 2048
+  }, 300_000, 'agent-compress')
+  if (!r.success || !filterThinkingContent(r.content).trim()) {
+    console.warn('[useAgentChat] history compress failed, will retry next time', r.error)
+    return
+  }
+  historySummary.value = filterThinkingContent(r.content).trim()
+  messages.value = messages.value.slice(COMPRESS_BATCH)
+  await persistChat()
+}
+
 async function sendUserMessage(text: string) {
   const t = (text || '').trim()
   if (!t || busy.value) return
+  await maybeCompressHistory()
   push({ role: 'user', text: t })
   busy.value = true
   try {
@@ -349,6 +490,12 @@ async function clickOption(opt: AgentQuickOption) {
     push({ role: 'note', text: '已放行，开始写下一卷' })
     return
   }
+  if (opt.send.startsWith('__confirm_delete_book:')) {
+    const id = opt.send.slice('__confirm_delete_book:'.length, -2)
+    const result = await deleteArchivedBook(id)
+    push({ role: 'note', text: result })
+    return
+  }
   await sendUserMessage(opt.send)
 }
 
@@ -375,6 +522,7 @@ export function useAgentChat() {
     messages: readonly(messages),
     busy: readonly(busy),
     pendingSeed: readonly(pendingSeed),
+    skills: readonly(skills),
     loadChatState,
     sendUserMessage,
     clickOption,

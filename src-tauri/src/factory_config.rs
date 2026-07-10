@@ -132,10 +132,10 @@ pub fn default_factory_config() -> FactoryConfig {
         base_url: None,
     });
     roles.insert("concierge".to_string(), RoleConfig {
-        provider: "deepseek".to_string(),
-        model: DEEPSEEK_FLASH_MODEL.to_string(),
+        provider: "minimax".to_string(),
+        model: "MiniMax-M3".to_string(),
         temperature: 0.4,
-        max_tokens: 8192,
+        max_tokens: 65536,
         thinking: false,
         api_key: None,
         base_url: None,
@@ -290,7 +290,7 @@ pub fn provider_for_role(
         return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
     }
     if role_lower.contains("concierge") || role_lower.contains("主理人") {
-        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
+        return (MINIMAX_BASE_URL.to_string(), minimax_key.to_string(), "MiniMax-M3".to_string(), false);
     }
     if role_lower.contains("chronicler") || role_lower.contains("史官") || role_lower.contains("writer") {
         if thinking_disabled {
