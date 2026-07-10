@@ -1,0 +1,1391 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NovGen — 主理人</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=Noto+Serif+SC:wght@400;600;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ===== TOKEN SYSTEM — 文人书斋 · MODERNIZED ===== */
+:root, [data-theme='light'] {
+  --bg:            #f5f0e8;
+  --bg-secondary:  #ede6d6;
+  --bg-tertiary:   #e2d9c4;
+  --surface:       #eae2cc;
+  --border:        #c8bc9e;
+  --border-strong: #a89a78;
+  --text:          #1c1815;
+  --text-secondary:#4a3f32;
+  --text-muted:    #8a7e6a;
+  --accent:        #8c2a1a;
+  --accent-hover:  #a83c2a;
+  --accent-subtle: rgba(140,42,26,0.08);
+  --success:       #4a6b5c;
+  --warning:       #a86a20;
+  --danger:        #7a2118;
+  --radius:        6px;
+  --radius-lg:     10px;
+  --radius-full:   9999px;
+  --font-serif:    'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', serif;
+  --font-sans:     'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono:     'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  --shadow-sm:  0 1px 3px rgba(26,22,19,0.06);
+  --shadow-md:  0 2px 8px rgba(26,22,19,0.08);
+  --shadow-lg:  0 8px 24px rgba(26,22,19,0.10);
+  --chat-user-bg: var(--accent);
+  --chat-user-text: #f5f0e8;
+  --chat-agent-bg: #ffffff;
+  --chat-agent-border: var(--border);
+  --input-bg: var(--bg-tertiary);
+  --sidebar-width: 200px;
+  --assets-width: 260px;
+}
+
+[data-theme='dark'] {
+  --bg:            #1a1712;
+  --bg-secondary:  #221d17;
+  --bg-tertiary:   #151210;
+  --surface:       #2a241c;
+  --border:        #3d3529;
+  --border-strong: #5b4f3d;
+  --text:          #ede4d0;
+  --text-secondary:#b8a884;
+  --text-muted:    #6e6250;
+  --accent:        #c14028;
+  --accent-hover:  #d55238;
+  --accent-subtle: rgba(193,64,40,0.12);
+  --success:       #7a9b8a;
+  --warning:       #d19244;
+  --danger:        #b8402f;
+  --shadow-sm:  0 1px 3px rgba(0,0,0,0.15);
+  --shadow-md:  0 2px 8px rgba(0,0,0,0.2);
+  --shadow-lg:  0 8px 24px rgba(0,0,0,0.25);
+  --chat-user-bg: var(--accent);
+  --chat-user-text: #ede4d0;
+  --chat-agent-bg: var(--surface);
+  --chat-agent-border: var(--border);
+  --input-bg: var(--bg-tertiary);
+}
+
+/* ===== RESET ===== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ===== LAYOUT ===== */
+.app-shell {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+}
+
+/* ===== LEFT SIDEBAR ===== */
+.sidebar {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  transition: transform 0.25s ease;
+}
+
+.sidebar-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 16px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-logo .logo-seal {
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sidebar-logo .logo-text {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+.sidebar-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.nav-section-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 16px 16px 6px;
+  user-select: none;
+}
+
+.nav-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 8px 12px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  border-left: 3px solid transparent;
+  font-size: 13px;
+  user-select: none;
+  position: relative;
+}
+
+.nav-item:hover {
+  background: var(--accent-subtle);
+  color: var(--text);
+}
+
+.nav-item.active {
+  background: var(--accent-subtle);
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.nav-item .nav-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.nav-item.active .nav-icon {
+  opacity: 1;
+}
+
+.nav-item .nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: auto;
+  flex-shrink: 0;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+.nav-item .nav-badge {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.7); }
+}
+
+.sidebar-footer {
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.theme-toggle {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.theme-toggle:hover {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.theme-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ===== MOBILE HAMBURGER ===== */
+.hamburger-btn {
+  display: none;
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text);
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+
+.hamburger-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.3);
+  z-index: 9;
+}
+
+/* ===== CENTER PANEL ===== */
+.main-workspace {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+
+/* Task Header */
+.task-header {
+  display: flex;
+  align-items: center;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.task-header-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-subtitle .progress-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-progress-bar {
+  width: 80px;
+  height: 4px;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.mini-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  width: 30.9%;
+  transition: width 0.3s;
+}
+
+.task-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.btn:hover {
+  background: var(--accent-subtle);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--chat-user-text);
+  border-color: var(--accent);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Chat Area */
+.chat-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.chat-area::-webkit-scrollbar {
+  width: 6px;
+}
+.chat-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-area::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-full);
+}
+
+/* Messages */
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  animation: msg-appear 0.3s ease;
+}
+
+@keyframes msg-appear {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.msg--user {
+  align-self: flex-end;
+}
+
+.msg--agent {
+  align-self: flex-start;
+}
+
+.msg--system {
+  align-self: flex-start;
+}
+
+.msg-bubble {
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.msg--user .msg-bubble {
+  background: var(--chat-user-bg);
+  color: var(--chat-user-text);
+  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
+}
+
+.msg--agent .msg-bubble {
+  background: var(--chat-agent-bg);
+  color: var(--text);
+  border: 1px solid var(--chat-agent-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.msg--system .msg-bubble {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  font-size: 13px;
+  font-style: italic;
+  font-family: var(--font-serif);
+}
+
+.msg-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+.msg--user .msg-meta {
+  text-align: right;
+}
+
+.msg-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  padding-left: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.msg-label .label-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Embedded Cards */
+.embed-card {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.embed-card-header {
+  padding: 10px 14px;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.embed-card-body {
+  padding: 14px;
+}
+
+.seed-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+
+.seed-grid .seed-label {
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.seed-grid .seed-value {
+  color: var(--text);
+}
+
+.seed-grid .seed-value.highlight {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.embed-card-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  background: var(--bg-secondary);
+}
+
+/* Status message */
+.status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.status-check {
+  width: 14px;
+  height: 14px;
+  color: var(--success);
+}
+
+.status-link {
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  margin-left: 4px;
+}
+
+.volume-stats-card {
+  margin-top: 10px;
+  display: flex;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.volume-stats-card .stat-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.volume-stats-card .stat-num {
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+/* Typing indicator */
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  animation: ink-drop 1.4s ease-in-out infinite;
+}
+
+.typing-dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-dot:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes ink-drop {
+  0% { opacity: 0.3; transform: translateY(-2px) scale(0.8); }
+  40% { opacity: 1; transform: translateY(1px) scale(1.1); }
+  100% { opacity: 0.3; transform: translateY(2px) scale(0.8); }
+}
+
+/* ===== INPUT AREA ===== */
+.input-area {
+  flex-shrink: 0;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.input-textarea {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  font-size: 14px;
+  font-family: var(--font-sans);
+  color: var(--text);
+  background: var(--input-bg);
+  line-height: 1.5;
+  min-height: 42px;
+  max-height: 120px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  outline: none;
+}
+
+.input-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.input-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+.send-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-lg);
+  border: none;
+  background: var(--accent);
+  color: var(--chat-user-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+
+.send-btn:hover {
+  background: var(--accent-hover);
+}
+
+.send-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.input-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 6px;
+  padding-left: 2px;
+}
+
+/* ===== RIGHT PANEL — ASSETS ===== */
+.assets-panel {
+  width: var(--assets-width);
+  min-width: var(--assets-width);
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  transition: transform 0.25s ease;
+}
+
+.assets-header {
+  padding: 16px 16px 12px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.assets-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.assets-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.assets-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-full);
+}
+
+.asset-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  padding: 10px 16px 6px;
+  user-select: none;
+}
+
+.asset-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+  font-size: 13px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.asset-item:hover {
+  background: var(--accent-subtle);
+  color: var(--text);
+}
+
+.asset-item.highlight {
+  border-left: 3px solid var(--accent);
+  padding-left: 13px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.asset-item .asset-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.asset-item .asset-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.asset-item .asset-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.badge-success {
+  background: rgba(74,107,92,0.12);
+  color: var(--success);
+}
+
+[data-theme='dark'] .badge-success {
+  background: rgba(122,155,138,0.15);
+}
+
+.badge-count {
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
+.badge-info {
+  background: rgba(80,110,150,0.12);
+  color: #5a7a9e;
+}
+
+[data-theme='dark'] .badge-info {
+  background: rgba(100,140,190,0.15);
+  color: #8aafcc;
+}
+
+.badge-muted {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.asset-item .asset-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.4;
+}
+
+.asset-item .asset-check {
+  width: 14px;
+  height: 14px;
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+.asset-item .asset-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+.asset-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 12px;
+}
+
+.volume-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.volume-section-header .collapse-icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.2s;
+}
+
+.volume-section-header.collapsed .collapse-icon {
+  transform: rotate(-90deg);
+}
+
+.volume-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px 6px 28px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.volume-item:hover {
+  background: var(--accent-subtle);
+}
+
+.volume-item .vol-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.volume-item .vol-chapters {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.view-all-link {
+  display: block;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.view-all-link:hover {
+  color: var(--accent);
+}
+
+.assets-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.assets-footer .footer-stat {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 1023px) {
+  .assets-panel {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    transform: translateX(100%);
+    box-shadow: var(--shadow-lg);
+    z-index: 20;
+  }
+  .assets-panel.open {
+    transform: translateX(0);
+  }
+  .assets-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.3);
+    z-index: 19;
+  }
+  .assets-overlay.open {
+    display: block;
+  }
+}
+
+@media (max-width: 767px) {
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+    z-index: 20;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-overlay.open {
+    display: block;
+  }
+  .hamburger-btn {
+    display: flex;
+  }
+  .task-header {
+    padding-left: 56px;
+  }
+  .chat-area {
+    padding: 16px;
+  }
+  .input-area {
+    padding: 10px 16px 14px;
+  }
+  .msg {
+    max-width: 100%;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- Mobile hamburger -->
+<button class="hamburger-btn" onclick="toggleSidebar()" aria-label="打开菜单">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+</button>
+
+<!-- Sidebar overlay (mobile) -->
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+
+<!-- Assets overlay (tablet) -->
+<div class="assets-overlay" id="assetsOverlay" onclick="toggleAssets()"></div>
+
+<div class="app-shell">
+
+  <!-- ===== LEFT SIDEBAR ===== -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <span class="logo-seal">
+        <svg viewBox="0 0 32 32" width="22" height="22">
+          <rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2.5"/>
+          <text x="16" y="22" text-anchor="middle" font-family="'Noto Serif SC', serif" font-size="18" font-weight="700" fill="currentColor">演</text>
+        </svg>
+      </span>
+      <span class="logo-text">NovGen</span>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">任务</div>
+
+      <div class="nav-item" onclick="activateNav(this)" data-action="new">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        新建任务
+      </div>
+
+      <div class="nav-item active" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        西幻大女主
+        <span class="nav-dot"></span>
+      </div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
+        已完成
+        <span class="nav-badge">3</span>
+      </div>
+
+      <div class="nav-divider"></div>
+      <div class="nav-section-label">工具</div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
+        阅读器
+      </div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
+        精修工厂
+      </div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+        校勘
+      </div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13.5" cy="6.5" r="0.5" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.5" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.5" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 011.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+        设色
+      </div>
+
+      <div class="nav-item" onclick="activateNav(this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        设置
+      </div>
+    </nav>
+
+    <div class="sidebar-footer">
+      <button class="theme-toggle" onclick="toggleTheme()" aria-label="切换主题" id="themeBtn">
+        <!-- Sun icon (shown in light mode) -->
+        <svg id="sunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+        <!-- Moon icon (shown in dark mode) -->
+        <svg id="moonIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none;">
+          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+        </svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===== CENTER PANEL ===== -->
+  <main class="main-workspace">
+    <!-- Task Header -->
+    <div class="task-header">
+      <div class="task-header-info">
+        <div class="task-title">西幻大女主</div>
+        <div class="task-subtitle">
+          <span>247 / 800 章</span>
+          <span>·</span>
+          <span>史官撰写中</span>
+          <span>·</span>
+          <span>第二卷</span>
+          <span class="progress-inline">
+            <span class="mini-progress-bar"><span class="mini-progress-fill"></span></span>
+            <span style="font-family:var(--font-mono);font-size:11px;">30.9%</span>
+          </span>
+        </div>
+      </div>
+      <div class="task-header-actions">
+        <button class="btn" onclick="toggleAssets()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          资产
+        </button>
+        <button class="btn-primary btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+          发布
+        </button>
+      </div>
+    </div>
+
+    <!-- Chat Area -->
+    <div class="chat-area" id="chatArea">
+
+      <!-- System welcome -->
+      <div class="msg msg--system">
+        <div class="msg-bubble">你好。告诉我你想写什么样的故事，我来安排一切。</div>
+        <div class="msg-meta">主理人</div>
+      </div>
+
+      <!-- User message -->
+      <div class="msg msg--user">
+        <div class="msg-bubble">写一个西幻大女主文，独狼，无cp，从底层爬到顶层的爽文，800章</div>
+        <div class="msg-meta">你 · 14:23</div>
+      </div>
+
+      <!-- Agent response — seed confirmation -->
+      <div class="msg msg--agent">
+        <div class="msg-label">
+          <span class="label-dot"></span>
+          主理人 · 14:23
+        </div>
+        <div class="msg-bubble">
+          种子已解析，请确认以下参数：
+          <div class="embed-card">
+            <div class="embed-card-header">种子确认</div>
+            <div class="embed-card-body">
+              <div class="seed-grid">
+                <span class="seed-label">种子句</span>
+                <span class="seed-value">西幻大女主文，独狼，无cp，从底层爬到顶层的爽文</span>
+                <span class="seed-label">题材</span>
+                <span class="seed-value highlight">西幻</span>
+                <span class="seed-label">章数</span>
+                <span class="seed-value">800</span>
+                <span class="seed-label">每章字数</span>
+                <span class="seed-value">2,500</span>
+                <span class="seed-label">风格档</span>
+                <span class="seed-value highlight">番茄爆款</span>
+                <span class="seed-label">创作契约</span>
+                <span class="seed-value">无cp · 独狼</span>
+              </div>
+            </div>
+            <div class="embed-card-footer">
+              <button class="btn" style="font-size:12px;">还要改</button>
+              <button class="btn btn-primary" style="font-size:12px;">确认发车</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- World builder done -->
+      <div class="msg msg--agent">
+        <div class="msg-label">
+          <span class="label-dot"></span>
+          主理人 · 14:25
+        </div>
+        <div class="msg-bubble">
+          <span class="status-inline">
+            <svg class="status-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            世界构建师已完成设定圣经（6 段结构）
+          </span>
+          <span class="status-link" onclick="void(0)">查看</span>
+        </div>
+      </div>
+
+      <!-- Volume completion -->
+      <div class="msg msg--agent">
+        <div class="msg-label">
+          <span class="label-dot"></span>
+          主理人 · 18:47
+        </div>
+        <div class="msg-bubble">
+          第二卷《暗流涌动》已完成。
+          <div class="volume-stats-card">
+            <div class="stat-item">
+              <span class="stat-num">82</span> 章
+            </div>
+            <div class="stat-item">
+              <span class="stat-num">20.5</span> 万字
+            </div>
+            <div class="stat-item">
+              <span class="stat-num">¥1.82</span>
+            </div>
+            <div class="stat-item" style="color:var(--success);">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+              卷纲覆盖 100%
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Current status — typing -->
+      <div class="msg msg--agent">
+        <div class="msg-label">
+          <span class="label-dot"></span>
+          主理人 · 刚刚
+        </div>
+        <div class="msg-bubble">
+          正在撰写第 247 章《破局之策》...
+          <span class="typing-indicator">
+            <span class="typing-dot"></span>
+            <span class="typing-dot"></span>
+            <span class="typing-dot"></span>
+          </span>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Input Area -->
+    <div class="input-area">
+      <div class="input-row">
+        <textarea class="input-textarea" rows="1" placeholder="跟主理人说点什么..." oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
+        <button class="send-btn" aria-label="发送">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+      <div class="input-hint">Enter 发送 · Shift+Enter 换行</div>
+    </div>
+  </main>
+
+  <!-- ===== RIGHT PANEL — ASSETS ===== -->
+  <aside class="assets-panel" id="assetsPanel">
+    <div class="assets-header">作品资产</div>
+    <div class="assets-scroll">
+
+      <!-- Core assets -->
+      <div class="asset-item" onclick="void(0)">
+        <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+        <span class="asset-name">设定圣经</span>
+        <span class="asset-badge badge-success">已生成</span>
+        <svg class="asset-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </div>
+
+      <div class="asset-item" onclick="void(0)">
+        <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        <span class="asset-name">故事圣经</span>
+        <span class="asset-badge badge-count">42 卡</span>
+        <svg class="asset-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </div>
+
+      <div class="asset-item" onclick="void(0)">
+        <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+        <span class="asset-name">世界状态</span>
+        <span class="asset-badge badge-info">已更新</span>
+        <svg class="asset-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </div>
+
+      <div class="asset-divider"></div>
+
+      <!-- Volume section -->
+      <div class="volume-section-header" onclick="toggleVolumes()" id="volumeToggle">
+        <svg class="collapse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        卷纲
+      </div>
+
+      <div id="volumeList">
+        <div class="volume-item" onclick="void(0)">
+          <svg class="asset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span class="vol-name">第 1 卷 初入江湖</span>
+          <span class="vol-chapters">82 章</span>
+        </div>
+        <div class="volume-item" onclick="void(0)">
+          <svg class="asset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span class="vol-name">第 2 卷 暗流涌动</span>
+          <span class="vol-chapters">65 章</span>
+        </div>
+        <div class="volume-item" onclick="void(0)">
+          <span class="asset-dot"></span>
+          <span class="vol-name">第 3 卷 风起云涌</span>
+          <span class="vol-chapters">60 章</span>
+        </div>
+        <div class="volume-item" onclick="void(0)">
+          <span class="badge-muted" style="font-size:11px;">--</span>
+          <span class="vol-name" style="color:var(--text-muted);">第 4 卷</span>
+          <span class="badge-muted">未展开</span>
+        </div>
+        <div class="volume-item" onclick="void(0)">
+          <span class="badge-muted" style="font-size:11px;">--</span>
+          <span class="vol-name" style="color:var(--text-muted);">第 5 卷</span>
+          <span class="badge-muted">未展开</span>
+        </div>
+      </div>
+
+      <div class="asset-divider"></div>
+
+      <!-- Recent chapters -->
+      <div class="asset-section-title">最近章节</div>
+
+      <div class="asset-item highlight" onclick="void(0)">
+        <span class="asset-name">第 247 章 破局之策</span>
+      </div>
+      <div class="asset-item" onclick="void(0)">
+        <span class="asset-name">第 246 章 暗夜追踪</span>
+      </div>
+      <div class="asset-item" onclick="void(0)">
+        <span class="asset-name">第 245 章 旧友重逢</span>
+      </div>
+      <div class="asset-item" onclick="void(0)">
+        <span class="asset-name">第 244 章 山雨欲来</span>
+      </div>
+      <div class="asset-item" onclick="void(0)">
+        <span class="asset-name">第 243 章 独行千里</span>
+      </div>
+
+      <div class="view-all-link" onclick="void(0)">查看全部 247 章 &rarr;</div>
+    </div>
+
+    <div class="assets-footer">
+      <span class="footer-stat">155 万字</span>
+      <span class="footer-stat" style="color:var(--accent);">¥23.47</span>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+// Theme toggle
+function toggleTheme() {
+  const html = document.documentElement;
+  const isDark = html.getAttribute('data-theme') === 'dark';
+  html.setAttribute('data-theme', isDark ? 'light' : 'dark');
+  document.getElementById('sunIcon').style.display = isDark ? 'block' : 'none';
+  document.getElementById('moonIcon').style.display = isDark ? 'none' : 'block';
+}
+
+// Sidebar navigation highlight
+function activateNav(el) {
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  el.classList.add('active');
+  // Close sidebar on mobile after selection
+  if (window.innerWidth < 768) {
+    toggleSidebar();
+  }
+}
+
+// Sidebar toggle (mobile)
+function toggleSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  const overlay = document.getElementById('sidebarOverlay');
+  sidebar.classList.toggle('open');
+  overlay.classList.toggle('open');
+}
+
+// Assets panel toggle (tablet)
+function toggleAssets() {
+  const panel = document.getElementById('assetsPanel');
+  const overlay = document.getElementById('assetsOverlay');
+  panel.classList.toggle('open');
+  overlay.classList.toggle('open');
+}
+
+// Volume list collapse
+function toggleVolumes() {
+  const list = document.getElementById('volumeList');
+  const toggle = document.getElementById('volumeToggle');
+  if (list.style.display === 'none') {
+    list.style.display = 'block';
+    toggle.classList.remove('collapsed');
+  } else {
+    list.style.display = 'none';
+    toggle.classList.add('collapsed');
+  }
+}
+
+// Textarea auto-grow
+function autoGrow(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+// Enter to send, Shift+Enter for newline
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    // In a real app, send message here
+  }
+}
+
+// Scroll chat to bottom on load
+document.addEventListener('DOMContentLoaded', function() {
+  const chat = document.getElementById('chatArea');
+  chat.scrollTop = chat.scrollHeight;
+});
+</script>
+
+</body>
+</html>
