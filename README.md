@@ -155,8 +155,8 @@ npm run build
 
 ## 版本
 
-当前版本：0.5.0  
-构建产物：`NovGen_0.5.0_x64-setup.exe`
+当前版本：0.6.0  
+构建产物：`NovGen_0.6.0_x64-setup.exe`
 
 ### 0.5.0 主要变更
 
