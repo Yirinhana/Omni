@@ -32,6 +32,10 @@
 
       <nav class="sidebar-nav">
         <div class="nav-section-label">任务</div>
+        <button type="button" class="nav-item nav-item-new" @click="startNewBook">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span class="nav-label">新建</span>
+        </button>
         <router-link to="/" class="nav-item" :class="{ active: route.path === '/' }" @click="mobileNavOpen = false">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <span class="nav-label">{{ currentTaskTitle }}</span>
@@ -81,7 +85,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -93,10 +97,17 @@ function winClose() { try { void getCurrentWindow().close() } catch { /* 非 Tau
 // ★ 直连 MiniMax API 后不再需要 Gateway/Agent 管理
 
 const route = useRoute()
+const router = useRouter()
 const projectStore = useProjectStore()
 const auto = useAutoNovel()
 
 const mobileNavOpen = ref(false)
+
+function startNewBook() {
+  mobileNavOpen.value = false
+  router.push('/')
+  window.dispatchEvent(new CustomEvent('novgen:new-book'))
+}
 
 const theme = ref<'light' | 'dark'>(
   (document.documentElement.getAttribute('data-theme') as 'light' | 'dark') || 'light'
@@ -348,20 +359,35 @@ code, pre, .mono { font-family: var(--font-mono); }
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 7px 16px;
+  margin: 0;
   color: var(--text-secondary);
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
+  border: none;
   border-left: 3px solid transparent;
+  background: transparent;
+  font-family: var(--font-sans);
   font-size: 13px;
   user-select: none;
   position: relative;
   text-decoration: none;
+  text-align: left;
 }
 
 .nav-item:hover {
   background: var(--accent-subtle);
   color: var(--text);
+}
+
+.nav-item-new {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.nav-item-new:hover {
+  color: var(--accent-hover);
 }
 
 .nav-item.active {

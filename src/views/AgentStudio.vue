@@ -91,19 +91,26 @@
         </div>
 
         <div class="input-area" v-show="!previewTitle">
-          <div class="input-row">
+          <div class="input-card">
             <textarea
               class="input-textarea"
               v-model="draft"
               rows="1"
-              placeholder="跟砚秋说点什么...（Enter 发送，Shift+Enter 换行）"
+              placeholder="跟砚秋说点什么…（Enter 发送，Shift+Enter 换行）"
               @keydown.enter.exact.prevent="send"
             ></textarea>
-            <button class="send-btn" :disabled="chat.busy.value || !draft.trim()" @click="send" aria-label="发送">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
+            <div class="input-toolbar">
+              <button class="new-book-btn" @click="startNewBook">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                新书
+              </button>
+              <div class="toolbar-spacer"></div>
+              <router-link class="model-tag" to="/config">{{ conciergeModel }}</router-link>
+              <button class="send-btn-round" :disabled="chat.busy.value || !draft.trim()" @click="send" aria-label="发送">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
           </div>
-          <div class="input-hint">Enter 发送 · Shift+Enter 换行</div>
         </div>
       </div>
 
@@ -182,16 +189,23 @@
 
 <script setup lang="ts">
 defineOptions({ name: 'AgentHome' })
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
+import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { readSharedFile } from '@/api/ipc'
 
 const auto = useAutoNovel()
 const chat = useAgentChat()
+const factoryConfig = useFactoryConfigStore()
 const state = auto.state
 const isRunning = auto.isRunning
 const canResume = auto.canResume
+const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
+
+function startNewBook() {
+  void chat.sendUserMessage('我想开一本新书')
+}
 
 const draft = ref('')
 const previewTitle = ref('')
@@ -275,6 +289,10 @@ watch(() => chat.messages.value.length, async () => {
   messagesEl.value?.scrollTo({ top: messagesEl.value.scrollHeight })
 })
 
+function handleNewBookEvent() {
+  startNewBook()
+}
+
 onMounted(async () => {
   await auto.loadPersistedState()
   await chat.loadChatState()
@@ -284,6 +302,11 @@ onMounted(async () => {
     if (Array.isArray(parsed)) libraryBooks.value = parsed
     else if (Array.isArray(parsed?.books)) libraryBooks.value = parsed.books
   } catch { /* 没有藏本索引是正常状态 */ }
+  window.addEventListener('novgen:new-book', handleNewBookEvent)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('novgen:new-book', handleNewBookEvent)
 })
 </script>
 
@@ -389,7 +412,7 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 20px 24px 32px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -525,39 +548,80 @@ onMounted(async () => {
   white-space: pre-wrap;
 }
 
-/* Input area */
+/* Input area — floating capsule card */
 .input-area {
   flex-shrink: 0;
-  padding: 12px 24px 16px;
-  border-top: 1px solid var(--border);
-  background: var(--bg);
+  padding: 0 24px 16px;
+  background: transparent;
 }
-.input-row { display: flex; gap: 8px; align-items: flex-end; }
-.input-textarea {
-  flex: 1;
-  resize: none;
+.input-card {
+  border-radius: 16px;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 10px 14px;
+  box-shadow: var(--shadow-md);
+  padding: 12px 14px 10px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md), 0 0 0 2px var(--accent-subtle);
+}
+.input-textarea {
+  width: 100%;
+  resize: none;
+  border: none;
+  padding: 2px 2px 8px;
   font-size: 14px;
   font-family: var(--font-sans);
   color: var(--text);
-  background: var(--input-bg);
+  background: transparent;
   line-height: 1.5;
-  min-height: 42px;
-  max-height: 120px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  min-height: 24px;
+  max-height: 160px;
   outline: none;
+  display: block;
 }
 .input-textarea::placeholder { color: var(--text-muted); }
-.input-textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-subtle);
+
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.send-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-lg);
+.toolbar-spacer { flex: 1; }
+.new-book-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.new-book-btn:hover { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
+.new-book-btn svg { width: 12px; height: 12px; }
+.model-tag {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  text-decoration: none;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.model-tag:hover { background: var(--accent-subtle); color: var(--text); }
+.send-btn-round {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
   border: none;
   background: var(--accent);
   color: var(--chat-user-text);
@@ -568,10 +632,9 @@ onMounted(async () => {
   transition: background 0.15s;
   flex-shrink: 0;
 }
-.send-btn:hover { background: var(--accent-hover); }
-.send-btn:disabled { opacity: 0.4; cursor: default; }
-.send-btn svg { width: 18px; height: 18px; }
-.input-hint { font-size: 11px; color: var(--text-muted); margin-top: 6px; padding-left: 2px; }
+.send-btn-round:hover { background: var(--accent-hover); }
+.send-btn-round:disabled { opacity: 0.4; cursor: default; }
+.send-btn-round svg { width: 15px; height: 15px; }
 
 /* Assets panel */
 .assets-panel {
