@@ -34,16 +34,41 @@
       </router-link>
 
       <nav class="sidebar-nav">
-        <div class="nav-section-label">任务</div>
+        <div class="nav-section-label">项目</div>
         <button type="button" class="nav-item nav-item-new" @click="startNewBook">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           <span class="nav-label">新建</span>
         </button>
-        <router-link to="/" class="nav-item" :class="{ active: route.path === '/' }" @click="mobileNavOpen = false">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-          <span class="nav-label">{{ currentTaskTitle }}</span>
-          <span v-if="taskInProgress" class="nav-dot"></span>
-        </router-link>
+
+        <div class="project-tree">
+          <div class="project-node" v-for="p in projectTree" :key="p.id ?? '__current__'">
+            <div class="project-row" @click="toggleProject(p.id)">
+              <svg class="collapse-icon" :class="{ collapsed: !expandedProjects.has(projectKey(p.id)) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              <svg class="project-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+              <span class="project-name">{{ p.title }}</span>
+              <span v-if="p.inProgress" class="nav-dot"></span>
+              <button type="button" class="project-add-btn" title="在此项目新建会话" @click.stop="addChatToProject(p.id)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            </div>
+            <div class="chat-list" v-show="expandedProjects.has(projectKey(p.id))">
+              <div
+                class="chat-row"
+                v-for="c in p.chats"
+                :key="c.id"
+                :class="{ active: c.id === chat.activeChatId.value }"
+                @click="openChat(c.id)"
+              >
+                <span class="chat-title">{{ c.title }}</span>
+                <span class="chat-time">{{ relativeTime(c.updatedAt) }}</span>
+                <button type="button" class="chat-delete-btn" title="删除对话" @click.stop="removeChat(c.id)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
+                </button>
+              </div>
+              <div class="chat-row-empty" v-if="!p.chats.length">暂无对话</div>
+            </div>
+          </div>
+        </div>
 
         <div class="nav-divider"></div>
         <div class="nav-section-label">工具</div>
@@ -87,10 +112,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useAutoNovel } from '@/composables/useAutoNovel'
+import { useAgentChat } from '@/composables/useAgentChat'
+import { readSharedFile } from '@/api/ipc'
+import { relativeTime } from '@/utils/relativeTime'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 // 无边框窗口控制（浏览器 dev 环境下调用会失败，静默吞掉）
@@ -103,6 +131,7 @@ const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
 const auto = useAutoNovel()
+const chat = useAgentChat()
 
 const mobileNavOpen = ref(false)
 
@@ -111,6 +140,101 @@ function startNewBook() {
   router.push('/')
   window.dispatchEvent(new CustomEvent('novgen:new-book'))
 }
+
+// 项目树：当前书（置顶）+ 藏本归档书，各自挂着 useAgentChat 的会话列表（按 bookId 分组）
+interface LibraryBookEntry { id?: string; title?: string }
+interface ProjectNode {
+  id: string | null
+  title: string
+  inProgress: boolean
+  chats: Array<{ id: string; title: string; updatedAt: string }>
+}
+
+const libraryBooks = ref<LibraryBookEntry[]>([])
+const expandedProjects = ref<Set<string>>(new Set())
+
+function projectKey(id: string | null): string {
+  return id ?? '__current__'
+}
+
+async function refreshLibraryBooks() {
+  try {
+    const raw = await readSharedFile('library_index.json')
+    const parsed = JSON.parse(raw)
+    libraryBooks.value = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.books) ? parsed.books : []
+  } catch { libraryBooks.value = [] }
+}
+
+function currentBookId(): string | null {
+  const startedAt = auto.state.value.startedAt
+  if (!startedAt) return null
+  return 'book_' + startedAt.replace(/[:.\-TZ]/g, '').slice(0, 14)
+}
+
+const projectTree = computed<ProjectNode[]>(() => {
+  const chatsByBook = new Map<string | null, Array<{ id: string; title: string; updatedAt: string }>>()
+  for (const c of chat.chatIndex.value) {
+    const list = chatsByBook.get(c.bookId) || []
+    list.push({ id: c.id, title: c.title, updatedAt: c.updatedAt })
+    chatsByBook.set(c.bookId, list)
+  }
+  for (const list of chatsByBook.values()) list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+  const nodes: ProjectNode[] = []
+  const curId = currentBookId()
+  const s = auto.state.value
+  if (s.seed) {
+    nodes.push({
+      id: curId,
+      title: s.outline?.title || s.seed.title || s.seed.seedSentence?.slice(0, 12) || '进行中',
+      inProgress: s.phase !== 'idle' && s.phase !== 'completed',
+      chats: chatsByBook.get(curId) || []
+    })
+  }
+  for (const b of libraryBooks.value) {
+    if (!b.id || b.id === curId) continue
+    nodes.push({ id: b.id, title: b.title || '未命名', inProgress: false, chats: chatsByBook.get(b.id) || [] })
+  }
+  // 没有归属任何书的会话（迁移遗留 / 杂谈）单独归一个"其它对话"节点
+  const orphan = chatsByBook.get(null) || []
+  if (orphan.length) {
+    nodes.push({ id: null, title: '其它对话', inProgress: false, chats: orphan })
+  }
+  return nodes
+})
+
+function toggleProject(id: string | null) {
+  const key = projectKey(id)
+  const next = new Set(expandedProjects.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedProjects.value = next
+}
+
+function openChat(id: string) {
+  mobileNavOpen.value = false
+  void chat.switchConversation(id)
+  router.push('/')
+}
+
+function addChatToProject(id: string | null) {
+  mobileNavOpen.value = false
+  void chat.newConversation(id)
+  router.push('/')
+}
+
+function removeChat(id: string) {
+  void chat.deleteConversation(id)
+}
+
+// 当前书一旦有种子，自动展开它所在的项目节点（不用手动点一下才看见正在写的书）
+watch(() => auto.state.value.seed, (seed) => {
+  if (seed) expandedProjects.value = new Set([...expandedProjects.value, projectKey(currentBookId())])
+}, { immediate: true })
+
+watch(() => route.path, () => {
+  void refreshLibraryBooks()
+})
 
 // 砚秋 navigate_view 工具：带公子去指定页面（白名单同 utils/agentActions.ts::NAVIGABLE_VIEWS）
 function handleAgentNavigate(e: Event) {
@@ -121,6 +245,7 @@ function handleAgentNavigate(e: Event) {
 
 onMounted(() => {
   window.addEventListener('novgen:navigate', handleAgentNavigate)
+  void refreshLibraryBooks()
 })
 onUnmounted(() => {
   window.removeEventListener('novgen:navigate', handleAgentNavigate)
@@ -135,17 +260,6 @@ function toggleTheme() {
   document.documentElement.setAttribute('data-theme', theme.value)
   try { localStorage.setItem('omni-theme', theme.value) } catch (e) { /* ignore */ }
 }
-
-const currentTaskTitle = computed(() => {
-  const s = auto.state.value
-  if (!s.seed) return '新建任务'
-  return s.outline?.title || s.seed.title || s.seed.seedSentence?.slice(0, 12) || '进行中'
-})
-
-const taskInProgress = computed(() => {
-  const p = auto.state.value.phase
-  return p !== 'idle' && p !== 'completed'
-})
 
 const toolNav = [
   {
@@ -459,6 +573,102 @@ code, pre, .mono { font-family: var(--font-mono); }
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.5; transform: scale(0.7); }
 }
+
+/* Project tree — 项目（书） > 会话 两级结构 */
+.project-tree { display: flex; flex-direction: column; }
+.project-node { display: flex; flex-direction: column; }
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 16px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+.project-row:hover { background: var(--accent-subtle); color: var(--text); }
+.project-row .collapse-icon { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.2s; opacity: 0.7; }
+.project-row .collapse-icon.collapsed { transform: rotate(-90deg); }
+.project-row .project-icon { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.7; }
+.project-row .project-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-row .nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: pulse-dot 2s ease-in-out infinite; }
+.project-add-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+  flex-shrink: 0;
+}
+.project-add-btn svg { width: 12px; height: 12px; }
+.project-row:hover .project-add-btn { opacity: 0.7; }
+.project-add-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--accent); }
+
+.chat-list { display: flex; flex-direction: column; padding-left: 8px; }
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px 6px 32px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-left: 2px solid transparent;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.chat-row:hover { background: var(--accent-subtle); color: var(--text); }
+.chat-row.active {
+  background: var(--accent-subtle);
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+.chat-row .chat-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-row .chat-time { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
+.chat-delete-btn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+  flex-shrink: 0;
+}
+.chat-delete-btn svg { width: 10px; height: 10px; }
+.chat-row:hover .chat-delete-btn { opacity: 0.6; }
+.chat-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
+.chat-row-empty { padding: 6px 16px 6px 32px; font-size: 12px; color: var(--text-muted); font-style: italic; }
 
 .sidebar-cost {
   padding: 8px 16px;

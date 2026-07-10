@@ -17,6 +17,7 @@ import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@
 import { extractReplySoFar } from '@/utils/streamingReply'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
+export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
 export const AGENT_SKILLS_FILE = 'agent_skills.json'
 export const AGENT_MEMORY_FILE = 'agent_memory.json'
 const MAX_TURNS_IN_PROMPT = 24
@@ -24,6 +25,7 @@ const COMPRESS_THRESHOLD = 60
 const COMPRESS_BATCH = 30
 const COMPRESS_MAX_CHARS = 500
 const READ_CHAPTER_PREVIEW_CHARS = 1500
+const DEFAULT_CHAT_TITLE = '新对话'
 
 export interface ChatMessage {
   id: string
@@ -35,12 +37,21 @@ export interface ChatMessage {
   at: string
 }
 
+export interface ChatIndexEntry {
+  id: string
+  bookId: string | null
+  title: string
+  updatedAt: string
+}
+
 const messages = ref<ChatMessage[]>([])
 const busy = ref(false)
 const pendingSeed = ref<SeedDraft | null>(null)
 const historySummary = ref('')
 const skills = ref<AgentSkill[]>([])
 const memoryStore = ref<MemoryStore>({ activeProfile: 'default', profiles: { default: [] } })
+const activeChatId = ref<string>('')
+const chatIndex = ref<ChatIndexEntry[]>([])
 let loaded = false
 let watcherStarted = false
 const chatStream = useAgentStream()
@@ -49,9 +60,35 @@ function mkId(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+function mkChatId(): string {
+  return `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+}
+
+function chatFileName(id: string): string {
+  return `agent_chat_${id}.json`
+}
+
+async function persistChatIndex() {
+  try {
+    await writeSharedFile(AGENT_CHATS_INDEX_FILE, JSON.stringify(chatIndex.value, null, 2))
+  } catch (e) {
+    console.error('[useAgentChat] persist chat index failed', e)
+  }
+}
+
 function push(msg: Omit<ChatMessage, 'id' | 'at'>): void {
   messages.value = [...messages.value, { ...msg, id: mkId(), at: new Date().toISOString() }]
+  if (msg.role === 'user') maybeAutoTitle(msg.text)
   void persistChat()
+}
+
+/** 会话标题自动：首条用户消息前 12 字，仅当索引里还是默认标题时才覆写。 */
+function maybeAutoTitle(text: string): void {
+  const entry = chatIndex.value.find(c => c.id === activeChatId.value)
+  if (!entry || entry.title !== DEFAULT_CHAT_TITLE) return
+  const title = text.trim().slice(0, 12)
+  if (!title) return
+  chatIndex.value = chatIndex.value.map(c => (c.id === activeChatId.value ? { ...c, title } : c))
 }
 
 function removeMessage(id: string): void {
@@ -66,11 +103,20 @@ const streamingText = computed(() => {
 })
 
 async function persistChat() {
+  if (!activeChatId.value) return
   try {
-    await writeSharedFile(AGENT_CHAT_FILE, JSON.stringify({
+    await writeSharedFile(chatFileName(activeChatId.value), JSON.stringify({
       messages: messages.value.slice(-200),
       historySummary: historySummary.value
     }, null, 2))
+    const now = new Date().toISOString()
+    const at = chatIndex.value.findIndex(c => c.id === activeChatId.value)
+    if (at >= 0) {
+      chatIndex.value = chatIndex.value.map((c, i) => (i === at ? { ...c, updatedAt: now } : c))
+    } else {
+      chatIndex.value = [...chatIndex.value, { id: activeChatId.value, bookId: null, title: DEFAULT_CHAT_TITLE, updatedAt: now }]
+    }
+    await persistChatIndex()
   } catch (e) {
     console.error('[useAgentChat] persist failed', e)
   }
@@ -533,18 +579,69 @@ function startPhaseWatcher() {
   })
 }
 
+/** 读某个会话文件的 { messages, historySummary }，无内容/损坏都视为空会话。 */
+async function readChatFile(file: string): Promise<{ messages: ChatMessage[]; historySummary: string }> {
+  try {
+    const raw = await readSharedFile(file)
+    if (raw && raw.trim() && raw.trim() !== '{}') {
+      const parsed = JSON.parse(raw)
+      return {
+        messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+        historySummary: typeof parsed.historySummary === 'string' ? parsed.historySummary : ''
+      }
+    }
+  } catch { /* 首次没有文件是正常状态 */ }
+  return { messages: [], historySummary: '' }
+}
+
+/** 旧版单会话迁移：agent_chat_state.json 有内容且索引为空时，转成当前书下的第一个会话。 */
+async function migrateLegacyChatIfNeeded(): Promise<boolean> {
+  if (chatIndex.value.length) return false
+  const legacy = await readChatFile(AGENT_CHAT_FILE)
+  if (!legacy.messages.length && !legacy.historySummary) return false
+  const id = mkChatId()
+  const bookId = auto().state.value.seed ? currentBookLibraryId() : null
+  const title = legacy.messages.find(m => m.role === 'user')?.text.trim().slice(0, 12) || DEFAULT_CHAT_TITLE
+  activeChatId.value = id
+  messages.value = legacy.messages
+  historySummary.value = legacy.historySummary
+  chatIndex.value = [{ id, bookId, title, updatedAt: new Date().toISOString() }]
+  await writeSharedFile(chatFileName(id), JSON.stringify({ messages: legacy.messages, historySummary: legacy.historySummary }, null, 2))
+  await persistChatIndex()
+  try { await writeSharedFile(AGENT_CHAT_FILE, '{}') } catch (e) { console.error('[useAgentChat] clear legacy chat file failed', e) }
+  return true
+}
+
 async function loadChatState() {
   startPhaseWatcher()
   if (loaded) return
   loaded = true
   try {
-    const raw = await readSharedFile(AGENT_CHAT_FILE)
+    const raw = await readSharedFile(AGENT_CHATS_INDEX_FILE)
     if (raw && raw.trim() && raw.trim() !== '{}') {
       const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed.messages)) messages.value = parsed.messages
-      if (typeof parsed.historySummary === 'string') historySummary.value = parsed.historySummary
+      if (Array.isArray(parsed)) chatIndex.value = parsed
     }
-  } catch { /* 首次没有文件是正常状态 */ }
+  } catch { /* 首次没有索引文件是正常状态 */ }
+
+  const migrated = await migrateLegacyChatIfNeeded()
+  if (!migrated) {
+    if (chatIndex.value.length) {
+      const mostRecent = [...chatIndex.value].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+      activeChatId.value = mostRecent.id
+      const loaded_ = await readChatFile(chatFileName(mostRecent.id))
+      messages.value = loaded_.messages
+      historySummary.value = loaded_.historySummary
+    } else {
+      // 全新装机：没有旧文件也没有索引，直接开一个空会话
+      const id = mkChatId()
+      const bookId = auto().state.value.seed ? currentBookLibraryId() : null
+      activeChatId.value = id
+      chatIndex.value = [{ id, bookId, title: DEFAULT_CHAT_TITLE, updatedAt: new Date().toISOString() }]
+      await persistChatIndex()
+    }
+  }
+
   try {
     const raw = await readSharedFile(AGENT_SKILLS_FILE)
     if (raw && raw.trim() && raw.trim() !== '{}') {
@@ -670,22 +767,55 @@ async function confirmSeed() {
   await auto().start(seed, { reviewCanon: true, volumeReview: true })
 }
 
-/** 开新书 = 新会话：当前对话归档，清空 messages/摘要，不发欢迎语（居中问候由 UI 层做）。 */
-async function startNewConversation(): Promise<void> {
-  if (messages.value.length) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    try {
-      await writeSharedFile(`agent_chat_archive_${stamp}.json`, JSON.stringify({
-        messages: messages.value,
-        historySummary: historySummary.value
-      }, null, 2))
-    } catch (e) {
-      console.error('[useAgentChat] archive chat failed', e)
-    }
-  }
+/** 切到另一个会话：先落盘当前会话，再加载目标会话的 messages/historySummary。 */
+async function switchConversation(id: string): Promise<void> {
+  if (id === activeChatId.value) return
+  await persistChat()
+  const entry = chatIndex.value.find(c => c.id === id)
+  if (!entry) return
+  const loaded_ = await readChatFile(chatFileName(id))
+  activeChatId.value = id
+  messages.value = loaded_.messages
+  historySummary.value = loaded_.historySummary
+  pendingSeed.value = null
+}
+
+/** 新建空会话，归属某个项目（当前书 = currentBookLibraryId()，藏本书传其 id，独立杂谈传 null）。 */
+async function newConversation(bookId: string | null): Promise<void> {
+  await persistChat()
+  const id = mkChatId()
+  activeChatId.value = id
   messages.value = []
   historySummary.value = ''
-  await persistChat()
+  pendingSeed.value = null
+  chatIndex.value = [...chatIndex.value, { id, bookId, title: DEFAULT_CHAT_TITLE, updatedAt: new Date().toISOString() }]
+  await persistChatIndex()
+}
+
+/** 删除会话：索引移除 + 覆写该会话文件。删的是当前会话则切到同项目最近会话，没有就新建空会话。 */
+async function deleteConversation(id: string): Promise<void> {
+  const target = chatIndex.value.find(c => c.id === id)
+  chatIndex.value = chatIndex.value.filter(c => c.id !== id)
+  await persistChatIndex()
+  try { await writeSharedFile(chatFileName(id), '{}') } catch (e) { console.error('[useAgentChat] delete chat file failed', e) }
+  if (id !== activeChatId.value) return
+  const sameBook = chatIndex.value
+    .filter(c => c.bookId === (target?.bookId ?? null))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  if (sameBook.length) {
+    activeChatId.value = sameBook[0].id
+    const loaded_ = await readChatFile(chatFileName(sameBook[0].id))
+    messages.value = loaded_.messages
+    historySummary.value = loaded_.historySummary
+    pendingSeed.value = null
+  } else {
+    await newConversation(target?.bookId ?? null)
+  }
+}
+
+/** 开新书 = 新会话（兼容旧调用点，归属当前书）。 */
+async function startNewConversation(): Promise<void> {
+  await newConversation(auto().state.value.seed ? currentBookLibraryId() : null)
 }
 
 export function useAgentChat() {
@@ -696,11 +826,16 @@ export function useAgentChat() {
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),
     streamingText: readonly(streamingText),
+    activeChatId: readonly(activeChatId),
+    chatIndex: readonly(chatIndex),
     loadChatState,
     sendUserMessage,
     clickOption,
     confirmSeed,
     startNewConversation,
+    switchConversation,
+    newConversation,
+    deleteConversation,
     removeMessage
   }
 }

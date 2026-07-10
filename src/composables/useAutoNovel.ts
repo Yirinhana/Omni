@@ -371,6 +371,23 @@ async function mirrorToPublishingState() {
   }
 }
 
+/** 归档快照资产：圣经/故事圣经/世界状态原文，读失败各自置 null，不 throw（资产是锦上添花，不能挡住归档）。 */
+async function readArchiveAssets(): Promise<{ bible: any; canon: any; worldState: any }> {
+  async function readJsonOrNull(file: string): Promise<any> {
+    try {
+      const raw = await readSharedFile(file)
+      if (!raw || !raw.trim() || raw.trim() === '{}') return null
+      return JSON.parse(raw)
+    } catch { return null }
+  }
+  const [bible, canon, worldState] = await Promise.all([
+    readJsonOrNull('studio_bible.json'),
+    readJsonOrNull('story_canon.json'),
+    readJsonOrNull('world_state.json')
+  ])
+  return { bible, canon, worldState }
+}
+
 /**
  * 书库归档：把当前书快照存为 library_<id>.json 并登记进 library_index.json。
  * 同 id 重复归档 = 更新同一条（完本后补写章节再归档不会出现两本）。
@@ -379,7 +396,8 @@ async function mirrorToPublishingState() {
 async function archiveToLibrary(reason: string): Promise<void> {
   if (!state.value.outline || state.value.chapters.length === 0) return
   const id = libraryIdOfCurrent()
-  const payload = buildPublishingPayload()
+  const assets = await readArchiveAssets()
+  const payload = { ...buildPublishingPayload(), assets }
   const file = `library_${id}.json`
   try {
     await writeSharedFile(file, JSON.stringify(payload, null, 2))

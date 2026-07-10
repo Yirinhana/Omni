@@ -144,8 +144,42 @@
 
       <!-- Right: assets panel -->
       <aside class="assets-panel" :class="{ open: assetsOpen }">
-        <div class="assets-header">作品资产</div>
-        <div class="assets-scroll">
+        <div class="assets-header">{{ isArchivedBookActive ? '藏本资产（只读）' : '作品资产' }}</div>
+
+        <!-- 归档书：读快照资产，旧归档没有 assets 字段就提示一句 -->
+        <div class="assets-scroll" v-if="isArchivedBookActive">
+          <template v-if="archivedAssetsLoading">
+            <div class="asset-empty-hint">加载中…</div>
+          </template>
+          <template v-else-if="!archivedAssetsSupported">
+            <div class="asset-empty-hint">该书归档于旧版本，无资产快照</div>
+          </template>
+          <template v-else>
+            <div class="asset-item" v-if="archivedAssets.bible" @click="openArchivedBible">
+              <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+              <span class="asset-name">设定圣经</span>
+            </div>
+            <div class="asset-item" v-if="archivedAssets.canon" @click="openArchivedCanon">
+              <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+              <span class="asset-name">故事圣经</span>
+            </div>
+            <div class="asset-item" v-if="archivedAssets.worldState" @click="openArchivedWorldState">
+              <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+              <span class="asset-name">世界状态</span>
+            </div>
+
+            <div class="asset-divider" v-if="archivedChapters.length"></div>
+            <template v-if="archivedChapters.length">
+              <div class="asset-section-title">章节（{{ archivedChapters.length }}）</div>
+              <div class="asset-item" v-for="c in archivedChapters" :key="c.index" @click="openArchivedChapter(c.index)">
+                <span class="asset-name">第 {{ c.index + 1 }} 章 {{ c.title }}</span>
+              </div>
+            </template>
+          </template>
+        </div>
+
+        <!-- 当前书：行为不变 -->
+        <div class="assets-scroll" v-else>
           <div class="asset-item" @click="openBible">
             <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
             <span class="asset-name">设定圣经</span>
@@ -205,7 +239,7 @@
           </template>
         </div>
 
-        <div class="assets-footer" v-if="state.chapters.length">
+        <div class="assets-footer" v-if="!isArchivedBookActive && state.chapters.length">
           <span class="footer-stat">{{ totalWordsDisplay }}</span>
           <span class="footer-stat cost">¥{{ state.costEstimate.toFixed(2) }}</span>
         </div>
@@ -324,6 +358,82 @@ function openChapter(index: number) {
 function closePreview() {
   previewTitle.value = ''
   previewText.value = ''
+}
+
+// 归档书资产浏览：activeChat 的 bookId 若是藏本（非当前书），资产面板改读 library_<id>.json 快照
+function currentBookId(): string | null {
+  const startedAt = state.value.startedAt
+  if (!startedAt) return null
+  return 'book_' + startedAt.replace(/[:.\-TZ]/g, '').slice(0, 14)
+}
+
+const activeChatBookId = computed(() => {
+  const entry = chat.chatIndex.value.find(c => c.id === chat.activeChatId.value)
+  return entry?.bookId ?? null
+})
+const isArchivedBookActive = computed(() => activeChatBookId.value !== null && activeChatBookId.value !== currentBookId())
+
+const archivedAssetsLoading = ref(false)
+const archivedAssetsSupported = ref(false)
+const archivedAssets = ref<{ bible: any; canon: any; worldState: any }>({ bible: null, canon: null, worldState: null })
+const archivedChapters = ref<Array<{ index: number; title: string; content: string }>>([])
+const archivedBookTitle = ref('')
+
+async function loadArchivedBookAssets(bookId: string) {
+  archivedAssetsLoading.value = true
+  archivedAssetsSupported.value = false
+  archivedAssets.value = { bible: null, canon: null, worldState: null }
+  archivedChapters.value = []
+  try {
+    let index: Array<{ id?: string; file?: string; title?: string }> = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    const entry = Array.isArray(index) ? index.find(e => e?.id === bookId) : undefined
+    if (!entry?.file) return
+    const raw = JSON.parse(await readSharedFile(entry.file))
+    archivedBookTitle.value = raw?.outlineDataSnapshot?.title || entry.title || '未命名'
+    if (Array.isArray(raw?.chapters)) {
+      archivedChapters.value = raw.chapters.map((c: any, i: number) => ({
+        index: typeof c.index === 'number' ? c.index : i,
+        title: c.title || `第${i + 1}章`,
+        content: c.content || ''
+      }))
+    }
+    if (raw?.assets && typeof raw.assets === 'object') {
+      archivedAssetsSupported.value = true
+      archivedAssets.value = {
+        bible: raw.assets.bible ?? null,
+        canon: raw.assets.canon ?? null,
+        worldState: raw.assets.worldState ?? null
+      }
+    }
+  } catch (e) {
+    console.error('[AgentStudio] load archived book assets failed', e)
+  } finally {
+    archivedAssetsLoading.value = false
+  }
+}
+
+watch(activeChatBookId, (id) => {
+  if (id && isArchivedBookActive.value) void loadArchivedBookAssets(id)
+}, { immediate: true })
+
+function openArchivedBible() {
+  previewTitle.value = '设定圣经'
+  previewText.value = JSON.stringify(archivedAssets.value.bible, null, 2)
+}
+function openArchivedCanon() {
+  previewTitle.value = '故事圣经'
+  previewText.value = JSON.stringify(archivedAssets.value.canon, null, 2)
+}
+function openArchivedWorldState() {
+  previewTitle.value = '世界状态'
+  previewText.value = JSON.stringify(archivedAssets.value.worldState, null, 2)
+}
+function openArchivedChapter(index: number) {
+  const c = archivedChapters.value.find(x => x.index === index)
+  if (!c) return
+  previewTitle.value = `第 ${index + 1} 章《${c.title}》`
+  previewText.value = c.content || '（本章无正文）'
 }
 
 function scrollToBottom() {
@@ -889,6 +999,13 @@ onUnmounted(() => {
   letter-spacing: 0.05em;
   padding: 10px 16px 6px;
   user-select: none;
+}
+.asset-empty-hint {
+  padding: 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+  line-height: 1.6;
 }
 .asset-item {
   display: flex;
