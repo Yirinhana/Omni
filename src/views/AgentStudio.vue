@@ -1,98 +1,187 @@
 <template>
-  <div class="agent-studio">
-    <!-- 左栏：书架 -->
-    <aside class="shelf">
-      <h3>书架</h3>
-      <div class="book current" v-if="state.seed">
-        <div class="book-title">{{ state.outline?.title || state.seed.title || '进行中' }}</div>
-        <div class="book-meta">{{ state.chapters.length }}/{{ state.totalChapters || '?' }} 章 · {{ phaseText }}</div>
-      </div>
-      <div class="book empty" v-else>还没开书 · 跟主理人说一句话就行</div>
-      <div class="book archived" v-for="b in libraryBooks" :key="b.id || b.title" @click="$router.push('/reader')">
-        <div class="book-title">{{ b.title || '未命名' }}</div>
-        <div class="book-meta">藏本 · 点击去阅读器</div>
-      </div>
-    </aside>
-
-    <!-- 中栏：对话流 -->
-    <main class="chat">
-      <!-- 跑批常驻进度条 -->
-      <div class="progress-strip" v-if="showProgress">
-        <span class="phase">{{ phaseText }}</span>
-        <div class="bar"><div class="fill" :style="{ width: Math.round(state.progress * 100) + '%' }"></div></div>
-        <span class="nums">{{ state.chapters.length }}/{{ state.totalChapters }} 章</span>
-        <button v-if="isRunning" @click="auto.pause()">暂停</button>
-        <button v-else-if="canResume" @click="auto.resume()">继续</button>
-      </div>
-
-      <!-- 资产预览覆盖层 -->
-      <div class="preview" v-if="previewTitle">
-        <div class="preview-head">
-          <strong>{{ previewTitle }}</strong>
-          <button @click="previewTitle = ''; previewText = ''">关闭</button>
+  <div class="agent-home">
+    <!-- Task Header -->
+    <div class="task-header">
+      <div class="task-header-info">
+        <div class="task-title">{{ taskTitle }}</div>
+        <div class="task-subtitle">
+          <template v-if="state.seed">
+            <span>{{ state.chapters.length }} / {{ state.totalChapters || '?' }} 章</span>
+            <span>·</span>
+            <span>{{ phaseText }}</span>
+            <span v-if="currentVolume">·</span>
+            <span v-if="currentVolume">{{ currentVolume }}</span>
+            <span class="progress-inline" v-if="showProgress">
+              <span class="mini-progress-bar"><span class="mini-progress-fill" :style="{ width: Math.round(state.progress * 100) + '%' }"></span></span>
+              <span class="progress-pct">{{ Math.round(state.progress * 100) }}%</span>
+            </span>
+          </template>
+          <template v-else>
+            <span>还没开书 · 跟砚秋说一句话就行</span>
+          </template>
         </div>
-        <pre class="preview-body">{{ previewText }}</pre>
       </div>
+      <div class="task-header-actions">
+        <button v-if="isRunning" class="btn" @click="auto.pause()">暂停</button>
+        <button v-else-if="canResume" class="btn" @click="auto.resume()">继续</button>
+        <button class="btn assets-toggle-btn" @click="assetsOpen = !assetsOpen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          资产
+        </button>
+      </div>
+    </div>
 
-      <div class="messages" ref="messagesEl" v-show="!previewTitle">
-        <div v-for="m in chat.messages.value" :key="m.id" class="msg" :class="m.role">
-          <div class="bubble">
-            <div class="text">{{ m.text }}</div>
-            <!-- seed 确认卡 -->
-            <div class="seed-card" v-if="m.seedDraft">
-              <div class="seed-row"><span>种子句</span><b>{{ m.seedDraft.seedSentence }}</b></div>
-              <div class="seed-row"><span>题材</span><b>{{ m.seedDraft.genre }}</b></div>
-              <div class="seed-row"><span>章数</span><b>{{ m.seedDraft.targetChapters }}</b></div>
-              <div class="seed-row"><span>每章字数</span><b>{{ m.seedDraft.targetWordsPerChapter || 2500 }}</b></div>
-              <div class="seed-row"><span>风格档</span><b>{{ m.seedDraft.marketStyle || 'tomato' }}</b></div>
-              <div class="seed-actions" v-if="chat.pendingSeed.value">
-                <button class="primary" @click="chat.confirmSeed()">确认发车</button>
-                <button @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
+    <div class="body-row">
+      <!-- Center: chat column -->
+      <div class="chat-col">
+        <!-- Asset preview overlay -->
+        <div class="preview" v-if="previewTitle">
+          <div class="preview-head">
+            <strong>{{ previewTitle }}</strong>
+            <button class="btn" @click="previewTitle = ''; previewText = ''">关闭</button>
+          </div>
+          <pre class="preview-body">{{ previewText }}</pre>
+        </div>
+
+        <div class="chat-area" ref="messagesEl" v-show="!previewTitle">
+          <div v-for="m in chat.messages.value" :key="m.id" class="msg" :class="msgClass(m)">
+            <div class="msg-label" v-if="m.role === 'assistant'">
+              <span class="label-dot"></span>
+              砚秋
+            </div>
+            <div class="msg-bubble">
+              <span class="msg-text">{{ m.text }}</span>
+
+              <!-- seed 确认卡 -->
+              <div class="embed-card" v-if="m.seedDraft">
+                <div class="embed-card-header">种子确认</div>
+                <div class="embed-card-body">
+                  <div class="seed-grid">
+                    <span class="seed-label">种子句</span><span class="seed-value">{{ m.seedDraft.seedSentence }}</span>
+                    <span class="seed-label">题材</span><span class="seed-value highlight">{{ m.seedDraft.genre }}</span>
+                    <span class="seed-label">章数</span><span class="seed-value">{{ m.seedDraft.targetChapters }}</span>
+                    <span class="seed-label">每章字数</span><span class="seed-value">{{ m.seedDraft.targetWordsPerChapter || 2500 }}</span>
+                    <span class="seed-label">风格档</span><span class="seed-value highlight">{{ m.seedDraft.marketStyle || 'tomato' }}</span>
+                  </div>
+                </div>
+                <div class="embed-card-footer" v-if="chat.pendingSeed.value">
+                  <button class="btn" @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
+                  <button class="btn btn-primary" @click="chat.confirmSeed()">确认发车</button>
+                </div>
+              </div>
+
+              <div class="opts" v-if="m.options?.length && isLastMessage(m.id)">
+                <button v-for="o in m.options" :key="o.label" class="btn pill" @click="chat.clickOption(o)">{{ o.label }}</button>
               </div>
             </div>
-            <div class="opts" v-if="m.options?.length && isLastMessage(m.id)">
-              <button v-for="o in m.options" :key="o.label" @click="chat.clickOption(o)">{{ o.label }}</button>
+            <div class="msg-meta" v-if="m.role === 'user'">你</div>
+          </div>
+
+          <div class="msg msg--agent" v-if="chat.busy.value">
+            <div class="msg-label"><span class="label-dot"></span>砚秋</div>
+            <div class="msg-bubble">
+              思考中
+              <span class="typing-indicator">
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+              </span>
             </div>
           </div>
         </div>
-        <div class="msg assistant" v-if="chat.busy.value"><div class="bubble thinking">主理人思考中…</div></div>
+
+        <div class="input-area" v-show="!previewTitle">
+          <div class="input-row">
+            <textarea
+              class="input-textarea"
+              v-model="draft"
+              rows="1"
+              placeholder="跟砚秋说点什么...（Enter 发送，Shift+Enter 换行）"
+              @keydown.enter.exact.prevent="send"
+            ></textarea>
+            <button class="send-btn" :disabled="chat.busy.value || !draft.trim()" @click="send" aria-label="发送">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+          <div class="input-hint">Enter 发送 · Shift+Enter 换行</div>
+        </div>
       </div>
 
-      <div class="composer" v-show="!previewTitle">
-        <textarea
-          v-model="draft"
-          rows="2"
-          placeholder="跟主理人说点什么…（Enter 发送，Shift+Enter 换行）"
-          @keydown.enter.exact.prevent="send"
-        ></textarea>
-        <button class="send" :disabled="chat.busy.value || !draft.trim()" @click="send">发送</button>
-      </div>
-    </main>
+      <!-- Right: assets panel -->
+      <aside class="assets-panel" :class="{ open: assetsOpen }">
+        <div class="assets-header">作品资产</div>
+        <div class="assets-scroll">
+          <div class="asset-item" @click="openBible">
+            <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+            <span class="asset-name">设定圣经</span>
+          </div>
+          <div class="asset-item" v-if="state.canon" @click="openCanon">
+            <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span class="asset-name">故事圣经</span>
+            <span class="asset-badge badge-count">{{ state.canon.cards.length }} 卡</span>
+          </div>
+          <div class="asset-item" v-if="state.worldState" @click="openWorldState">
+            <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+            <span class="asset-name">世界状态</span>
+            <span class="asset-badge badge-info">已更新</span>
+          </div>
 
-    <!-- 右栏：作品资产 -->
-    <aside class="assets">
-      <h3>作品资产</h3>
-      <div class="asset" @click="openBible">设定圣经</div>
-      <div class="asset" v-if="state.canon" @click="openCanon">故事圣经（{{ state.canon.cards.length }} 卡）</div>
-      <div class="asset" v-if="state.worldState" @click="openWorldState">世界状态</div>
-      <details v-if="state.volumes.length" open>
-        <summary>卷纲（{{ state.volumes.length }} 卷）</summary>
-        <div class="asset sub" v-for="(v, i) in state.volumes" :key="v.number" @click="openVolume(i)">
-          第 {{ v.number }} 卷 {{ v.title }}{{ v.chapters?.length ? '' : ' · 未展开' }}
+          <div class="asset-divider" v-if="state.volumes.length"></div>
+
+          <template v-if="state.volumes.length">
+            <div class="volume-section-header" :class="{ collapsed: volumesCollapsed }" @click="volumesCollapsed = !volumesCollapsed">
+              <svg class="collapse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              卷纲（{{ state.volumes.length }} 卷）
+            </div>
+            <div v-show="!volumesCollapsed">
+              <div class="volume-item" v-for="(v, i) in state.volumes" :key="v.number" @click="openVolume(i)">
+                <svg v-if="v.chapters?.length && i < state.currentVolumeIndex" class="asset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                <span v-else-if="i === state.currentVolumeIndex" class="asset-dot"></span>
+                <span v-else class="badge-muted" style="font-size:11px;">--</span>
+                <span class="vol-name">第 {{ v.number }} 卷 {{ v.title }}</span>
+                <span class="vol-chapters" v-if="v.chapters?.length">{{ v.chapters.length }} 章</span>
+                <span class="badge-muted" v-else>未展开</span>
+              </div>
+            </div>
+          </template>
+
+          <div class="asset-divider" v-if="state.chapters.length"></div>
+
+          <template v-if="state.chapters.length">
+            <div class="asset-section-title">最近章节</div>
+            <div
+              class="asset-item"
+              :class="{ highlight: c.index === recentChapters[recentChapters.length - 1]?.index }"
+              v-for="c in recentChapters"
+              :key="c.index"
+              @click="openChapter(c.index)"
+            >
+              <span class="asset-name">第 {{ c.index + 1 }} 章 {{ c.title }}</span>
+            </div>
+            <div class="view-all-link" v-if="state.chapters.length > 5" @click="$router.push('/reader')">查看全部 {{ state.chapters.length }} 章 &rarr;</div>
+          </template>
+
+          <div class="asset-divider" v-if="libraryBooks.length"></div>
+          <template v-if="libraryBooks.length">
+            <div class="asset-section-title">藏本</div>
+            <div class="asset-item" v-for="b in libraryBooks" :key="b.id || b.title" @click="$router.push('/reader')">
+              <span class="asset-name">{{ b.title || '未命名' }}</span>
+            </div>
+          </template>
         </div>
-      </details>
-      <details v-if="state.chapters.length">
-        <summary>章节（{{ state.chapters.length }}）</summary>
-        <div class="asset sub" v-for="c in recentChapters" :key="c.index" @click="openChapter(c.index)">
-          第 {{ c.index + 1 }} 章 {{ c.title }}
+
+        <div class="assets-footer" v-if="state.chapters.length">
+          <span class="footer-stat">{{ totalWordsDisplay }}</span>
+          <span class="footer-stat cost">¥{{ state.costEstimate.toFixed(2) }}</span>
         </div>
-        <div class="asset sub hint" v-if="state.chapters.length > 30" @click="$router.push('/reader')">全部章节去藏本看…</div>
-      </details>
-    </aside>
+      </aside>
+      <div class="assets-overlay" :class="{ open: assetsOpen }" @click="assetsOpen = false"></div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'AgentHome' })
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
@@ -109,6 +198,8 @@ const previewTitle = ref('')
 const previewText = ref('')
 const libraryBooks = ref<Array<{ id?: string; title?: string }>>([])
 const messagesEl = ref<HTMLElement | null>(null)
+const assetsOpen = ref(false)
+const volumesCollapsed = ref(false)
 
 const PHASE_TEXT: Record<string, string> = {
   idle: '空闲', 'building-world': '构建世界', 'building-canon': '定稿圣经',
@@ -119,7 +210,22 @@ const PHASE_TEXT: Record<string, string> = {
 }
 const phaseText = computed(() => PHASE_TEXT[state.value.phase] || state.value.phase)
 const showProgress = computed(() => state.value.phase !== 'idle' && state.value.phase !== 'completed')
-const recentChapters = computed(() => state.value.chapters.slice(-30))
+const recentChapters = computed(() => state.value.chapters.slice(-5))
+const taskTitle = computed(() => state.value.outline?.title || state.value.seed?.title || '砚秋 · 主理人')
+const currentVolume = computed(() => {
+  const v = state.value.volumes[state.value.currentVolumeIndex]
+  return v ? `第${state.value.currentVolumeIndex + 1}卷` : ''
+})
+const totalWordsDisplay = computed(() => {
+  const totalChars = state.value.chapters.reduce((sum, c) => sum + (c.wordCount || 0), 0)
+  return totalChars >= 10000 ? `${(totalChars / 10000).toFixed(1)} 万字` : `${totalChars} 字`
+})
+
+function msgClass(m: { role: string }) {
+  if (m.role === 'user') return 'msg--user'
+  if (m.role === 'note') return 'msg--system'
+  return 'msg--agent'
+}
 
 function isLastMessage(id: string): boolean {
   const list = chat.messages.value
@@ -182,183 +288,434 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.agent-studio {
-  display: grid;
-  grid-template-columns: 200px 1fr 240px;
-  gap: 12px;
-  height: calc(100vh - 90px);
-  padding: 12px;
-}
-.shelf, .assets {
-  background: var(--paper, var(--bg));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 12px;
-  overflow-y: auto;
-}
-.shelf h3, .assets h3 {
-  margin: 0 0 10px;
-  font-family: var(--font-serif);
-  font-size: 14px;
-  color: var(--ink, var(--text));
-}
-.book {
-  padding: 8px;
-  border-radius: var(--radius);
-  margin-bottom: 8px;
-  border: 1px solid transparent;
-}
-.book.current { border-color: var(--accent); }
-.book.archived { cursor: pointer; opacity: 0.8; }
-.book.empty { color: var(--ink-muted, var(--text-muted)); font-size: 12px; opacity: 0.7; }
-.book-title { font-size: 13px; color: var(--ink, var(--text)); }
-.book-meta { font-size: 11px; color: var(--ink-muted, var(--text-muted)); opacity: 0.7; margin-top: 2px; }
-.chat {
+.agent-home {
+  height: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--paper, var(--bg));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+  background: var(--bg);
 }
-.progress-strip {
+
+/* Task Header */
+.task-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  padding: 14px 24px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--ink, var(--text));
+  background: var(--bg);
+  gap: 16px;
+  flex-shrink: 0;
 }
-.progress-strip .bar {
-  flex: 1;
+.task-header-info { flex: 1; min-width: 0; }
+.task-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.progress-inline { display: inline-flex; align-items: center; gap: 6px; }
+.mini-progress-bar {
+  width: 80px;
   height: 4px;
-  background: var(--paper-deep, var(--bg-tertiary));
-  border-radius: var(--radius);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
   overflow: hidden;
 }
-.progress-strip .fill { height: 100%; background: var(--accent); }
-.progress-strip button {
-  font-size: 12px;
-  padding: 2px 10px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
+.mini-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  transition: width 0.3s;
 }
-.messages { flex: 1; overflow-y: auto; padding: 16px; }
-.msg { display: flex; margin-bottom: 12px; }
-.msg.user { justify-content: flex-end; }
-.msg .bubble {
-  max-width: 78%;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--ink, var(--text));
-  background: var(--paper-deep, var(--bg-tertiary));
+.progress-pct { font-family: var(--font-mono); font-size: 11px; }
+.task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.assets-toggle-btn { display: none; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+  user-select: none;
+}
+.btn:hover { background: var(--accent-subtle); border-color: var(--border-strong); color: var(--text); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn-primary { background: var(--accent); color: var(--chat-user-text); border-color: var(--accent); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.pill { border-radius: var(--radius-full); font-size: 12px; padding: 4px 12px; }
+.btn svg { width: 14px; height: 14px; }
+
+/* Body row */
+.body-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Chat column */
+.chat-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.chat-area::-webkit-scrollbar { width: 6px; }
+.chat-area::-webkit-scrollbar-track { background: transparent; }
+.chat-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-full); }
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  animation: msg-appear 0.3s ease;
+}
+@keyframes msg-appear {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg--user { align-self: flex-end; }
+.msg--agent { align-self: flex-start; }
+.msg--system { align-self: flex-start; }
+
+.msg-bubble {
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 1.65;
+  word-break: break-word;
   white-space: pre-wrap;
 }
-.msg.user .bubble { background: var(--accent); color: var(--paper, var(--bg)); border-color: var(--accent); }
-.msg.note .bubble { font-size: 12px; opacity: 0.75; border-style: dashed; }
-.bubble.thinking { opacity: 0.6; font-style: italic; }
-.opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.opts button, .seed-actions button {
-  font-size: 12px;
-  padding: 4px 12px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
+.msg--user .msg-bubble {
+  background: var(--chat-user-bg);
+  color: var(--chat-user-text);
+  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
 }
-.seed-actions button.primary { background: var(--accent); color: var(--paper, var(--bg)); }
-.seed-card {
-  margin-top: 8px;
-  padding: 8px;
+.msg--agent .msg-bubble {
+  background: var(--chat-agent-bg);
+  color: var(--text);
+  border: 1px solid var(--chat-agent-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.msg--system .msg-bubble {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  font-size: 13px;
+  font-style: italic;
+  font-family: var(--font-serif);
+}
+.msg-meta { font-size: 11px; color: var(--text-muted); margin-top: 4px; padding: 0 4px; text-align: right; }
+.msg-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  padding-left: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.msg-label .label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+.embed-card {
+  margin-top: 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 12px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--bg);
 }
-.seed-row { display: flex; gap: 8px; margin-bottom: 4px; }
-.seed-row span { opacity: 0.6; min-width: 60px; }
-.seed-actions { display: flex; gap: 8px; margin-top: 8px; }
-.composer {
+.embed-card-header {
+  padding: 10px 14px;
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.embed-card-body { padding: 14px; }
+.seed-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13px; }
+.seed-grid .seed-label { color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+.seed-grid .seed-value { color: var(--text); }
+.seed-grid .seed-value.highlight { color: var(--accent); font-weight: 600; }
+.embed-card-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
   display: flex;
   gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+  background: var(--bg-secondary);
 }
-.composer textarea {
-  flex: 1;
-  resize: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--paper, var(--bg));
-  color: var(--ink, var(--text));
-  font-family: var(--font-sans);
-  font-size: 14px;
-  padding: 8px;
+
+.opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.typing-indicator { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  animation: ink-drop 1.4s ease-in-out infinite;
 }
-.composer .send {
-  align-self: flex-end;
-  padding: 8px 18px;
-  border: none;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--paper, var(--bg));
-  cursor: pointer;
+.typing-dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ink-drop {
+  0% { opacity: 0.3; transform: translateY(-2px) scale(0.8); }
+  40% { opacity: 1; transform: translateY(1px) scale(1.1); }
+  100% { opacity: 0.3; transform: translateY(2px) scale(0.8); }
 }
-.composer .send:disabled { opacity: 0.4; cursor: default; }
-.preview { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+/* Preview overlay (asset detail view) */
+.preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .preview-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 12px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
-  color: var(--ink, var(--text));
-}
-.preview-head button {
-  font-size: 12px;
-  padding: 2px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--ink, var(--text));
-  cursor: pointer;
+  color: var(--text);
+  flex-shrink: 0;
 }
 .preview-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   margin: 0;
-  padding: 12px;
+  padding: 16px 24px;
   font-family: var(--font-serif);
   font-size: 13px;
   line-height: 1.8;
-  color: var(--ink, var(--text));
+  color: var(--text);
   white-space: pre-wrap;
 }
-.asset {
-  padding: 6px 8px;
-  font-size: 13px;
-  color: var(--ink, var(--text));
-  border-radius: var(--radius);
-  cursor: pointer;
+
+/* Input area */
+.input-area {
+  flex-shrink: 0;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
 }
-.asset:hover { background: var(--paper-deep, var(--bg-tertiary)); }
-.asset.sub { font-size: 12px; padding-left: 16px; }
-.asset.hint { opacity: 0.6; }
-.assets details summary {
-  font-size: 13px;
-  color: var(--ink, var(--text));
-  cursor: pointer;
-  padding: 6px 8px;
+.input-row { display: flex; gap: 8px; align-items: flex-end; }
+.input-textarea {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  font-size: 14px;
+  font-family: var(--font-sans);
+  color: var(--text);
+  background: var(--input-bg);
+  line-height: 1.5;
+  min-height: 42px;
+  max-height: 120px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  outline: none;
 }
-@media (max-width: 1100px) {
-  .agent-studio { grid-template-columns: 1fr; }
-  .shelf, .assets { display: none; }
+.input-textarea::placeholder { color: var(--text-muted); }
+.input-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+.send-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-lg);
+  border: none;
+  background: var(--accent);
+  color: var(--chat-user-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+.send-btn:hover { background: var(--accent-hover); }
+.send-btn:disabled { opacity: 0.4; cursor: default; }
+.send-btn svg { width: 18px; height: 18px; }
+.input-hint { font-size: 11px; color: var(--text-muted); margin-top: 6px; padding-left: 2px; }
+
+/* Assets panel */
+.assets-panel {
+  width: var(--assets-width);
+  min-width: var(--assets-width);
+  background: var(--bg-secondary);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  transition: transform 0.25s ease;
+}
+.assets-header {
+  padding: 16px 16px 12px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.assets-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0; }
+.assets-scroll::-webkit-scrollbar { width: 4px; }
+.assets-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-full); }
+
+.asset-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  padding: 10px 16px 6px;
+  user-select: none;
+}
+.asset-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+  font-size: 13px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.asset-item:hover { background: var(--accent-subtle); color: var(--text); }
+.asset-item.highlight {
+  border-left: 3px solid var(--accent);
+  padding-left: 13px;
+  color: var(--text);
+  font-weight: 500;
+}
+.asset-item .asset-icon { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.6; }
+.asset-item .asset-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asset-item .asset-badge { font-size: 11px; padding: 1px 6px; border-radius: var(--radius-full); white-space: nowrap; flex-shrink: 0; }
+.badge-success { background: rgba(74,107,92,0.12); color: var(--success); }
+.badge-count { background: var(--bg-tertiary); color: var(--text-muted); }
+.badge-info { background: rgba(80,110,150,0.12); color: #5a7a9e; }
+.badge-muted { color: var(--text-muted); font-size: 11px; }
+.asset-check { width: 14px; height: 14px; color: var(--success); flex-shrink: 0; }
+.asset-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.7); }
+}
+.asset-divider { height: 1px; background: var(--border); margin: 6px 12px; }
+
+.volume-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.volume-section-header .collapse-icon { width: 12px; height: 12px; transition: transform 0.2s; }
+.volume-section-header.collapsed .collapse-icon { transform: rotate(-90deg); }
+.volume-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px 6px 28px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.volume-item:hover { background: var(--accent-subtle); }
+.volume-item .vol-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.volume-item .vol-chapters { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; flex-shrink: 0; }
+
+.view-all-link { display: block; padding: 8px 16px; font-size: 12px; color: var(--text-muted); cursor: pointer; transition: color 0.15s; }
+.view-all-link:hover { color: var(--accent); }
+
+.assets-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.assets-footer .footer-stat { font-family: var(--font-mono); color: var(--text-secondary); font-weight: 500; }
+.assets-footer .footer-stat.cost { color: var(--accent); }
+
+.assets-overlay { display: none; }
+
+@media (max-width: 1023px) {
+  .assets-toggle-btn { display: inline-flex; }
+  .assets-panel {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    transform: translateX(100%);
+    box-shadow: var(--shadow-lg);
+    z-index: 20;
+  }
+  .assets-panel.open { transform: translateX(0); }
+  .assets-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.3);
+    z-index: 19;
+  }
+  .assets-overlay.open { display: block; }
+}
+
+@media (max-width: 767px) {
+  .task-header { padding-left: 24px; }
+  .chat-area { padding: 16px; }
+  .input-area { padding: 10px 16px 14px; }
+  .msg { max-width: 100%; }
 }
 </style>

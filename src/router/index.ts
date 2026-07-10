@@ -3,9 +3,10 @@ import { createRouter, createWebHistory } from 'vue-router'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', name: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '仪表盘', icon: '🏠' } },
+    { path: '/', name: 'agent-home', component: () => import('@/views/AgentStudio.vue'), meta: { title: '主理人', icon: '◈' } },
+    { path: '/agent', redirect: '/' },
+    { path: '/desk', name: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '案头', icon: '🏠' } },
     { path: '/auto', name: 'auto', component: () => import('@/views/AutoNovel.vue'), meta: { title: '一键生成', icon: '⚡' } },
-    { path: '/agent', name: 'agent', component: () => import('@/views/AgentStudio.vue'), meta: { title: '主理人', icon: '◈' } },
     { path: '/studio', name: 'studio', component: () => import('@/views/NovelStudio.vue'), meta: { title: '创作中台', icon: '🧩' } },
     { path: '/script', name: 'script', component: () => import('@/views/phase1/AdversarialReview.vue'), meta: { title: '剧本工厂', icon: '📜' } },
     { path: '/production', name: 'production', component: () => import('@/views/phase3/DirectorControl.vue'), meta: { title: '演绎工厂', icon: '🎬' } },
