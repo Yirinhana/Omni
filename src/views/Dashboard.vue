@@ -5,8 +5,8 @@
       <p class="subtitle">从灵感、设定、长纲、章节正文到漫剧提示词的桌面生产台</p>
     </div>
 
-    <!-- ★ 一键入口：跳到 /auto，让新用户能立刻扔一句话看结果 -->
-    <div class="quick-start-card" @click="$router.push('/auto')">
+    <!-- ★ 主入口：跳到 /agent，让新用户扔一句话给主理人开书 -->
+    <div class="quick-start-card" @click="$router.push('/agent')">
       <div class="quick-left">
         <div class="quick-eyebrow">最快的开始方式</div>
         <h2>写一句话 · 让它自己长成小说</h2>

@@ -88,19 +88,14 @@ function toggleTheme() {
 let pollInterval: ReturnType<typeof setInterval> | null = null
 
 const mainRoutes = computed(() => {
-  const routes = [
+  return [
     { path: '/', meta: { title: '案头' }, locked: false },
-    { path: '/auto', meta: { title: '一键' }, locked: false },
-    { path: '/studio', meta: { title: '一 · 立意' }, locked: false },
-    { path: '/script', meta: { title: '二 · 剧本' }, locked: !projectStore.phaseUnlocked.script },
-    { path: '/production', meta: { title: '三 · 演绎' }, locked: !projectStore.phaseUnlocked.production },
-    { path: '/publishing', meta: { title: '四 · 成书' }, locked: !projectStore.phaseUnlocked.publishing },
-    { path: '/refinery', meta: { title: '五 · 精修' }, locked: false },
+    { path: '/agent', meta: { title: '主理人' }, locked: false },
+    { path: '/refinery', meta: { title: '精修' }, locked: false },
     { path: '/reader', meta: { title: '藏本' }, locked: false },
     { path: '/health', meta: { title: '校勘' }, locked: false },
     { path: '/config', meta: { title: '设色' }, locked: false }
   ]
-  return routes
 })
 
 // 判断当前页面是否使用水平布局（三栏/两栏）
