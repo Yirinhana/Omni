@@ -1,4 +1,4 @@
-# CLAUDE.md — Omni-Factory 项目 Claude Code 记忆
+# CLAUDE.md — NovGen 项目 Claude Code 记忆
 
 这个文件面向未来的 Claude Code 会话（也包括我自己继续跑这个项目时）。
 读完你应该在 5 分钟内知道：这个 app 是什么、代码住在哪里、按什么规矩改、
@@ -72,7 +72,7 @@ worldbuilder JSON）**早已全部修复**，别再当待办。
 ### 你被授权做的事
 
 - 直接改任何 P0/P1/P2 相关代码，不用挨个问
-- **每次改完代码，直接 `taskkill //IM omni-factory.exe //F` → `vite build` →
+- **每次改完代码，直接 `taskkill //IM novgen.exe //F` → `vite build` →
   `cargo build --release` → `Start-Process` 新 exe**（用户明确授权，见 memory
   `feedback_kill_rebuild_relaunch.md`）—— 就算用户正在用，checkpoint 会救进度
 - 加新的 utils / composables / views 大胆加
@@ -124,7 +124,7 @@ CLAUDE.md 别处提到的 `npm run check` 一律用下面的等价命令替代�
 
 ## 1. 项目是什么
 
-**Omni-Factory** 是一个 Tauri 2 + Vue 3 桌面应用，把一句话故事种子扩成
+**NovGen** 是一个 Tauri 2 + Vue 3 桌面应用，把一句话故事种子扩成
 完整长篇网文的**自动生成器**（v0.4.0+ 起是自动模式为主，精控为辅）。
 
 **两种模式并存**：
@@ -313,7 +313,7 @@ npm run dev
 # 3. 前端 + Rust release build：
 "node_modules/.bin/vite.cmd" build
 cd src-tauri && cargo build --release
-# 4. exe 在 src-tauri/target/release/omni-factory.exe（~16 MB）
+# 4. exe 在 src-tauri/target/release/novgen.exe（~16 MB）
 # 5. git commit + git tag -a v0.x.y -m "..."
 ```
 

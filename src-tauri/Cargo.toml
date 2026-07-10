@@ -7,6 +7,10 @@ license = "MIT"
 edition = "2021"
 rust-version = "1.77.2"
 
+[[bin]]
+name = "novgen"
+path = "src/main.rs"
+
 [lib]
 name = "omni_factory_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

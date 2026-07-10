@@ -1,15 +1,16 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Omni-Factory",
+  "productName": "NovGen",
   "version": "0.5.0",
   "identifier": "com.omni-factory.app",
+  "mainBinaryName": "novgen",
   "build": {
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Omni-Factory | 网文自动化编写系统",
+        "title": "NovGen | 网文自动化编写系统",
         "width": 1920,
         "height": 1080,
         "minWidth": 1400,

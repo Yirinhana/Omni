@@ -1,4 +1,4 @@
-# Omni-Factory-UI 演绎工厂
+# NovGen 演绎工厂
 
 基于 Tauri + Vue 3 的 AI 多智能体小说工厂。
 
@@ -51,7 +51,7 @@ E:\Omni-Factory-UI\
 │   ├── src/
 │   │   └── lib.rs            # 模型路由 + SSE 流式 + 状态持久化
 │   └── target/release/
-│       └── omni-factory.exe  # 编译产物
+│       └── novgen.exe        # 编译产物
 ├── docs/                     # 工程维护与用户缺口记录
 ├── api_keys.example.json     # API 密钥模板
 └── api_keys.json             # API 密钥配置（本地文件，不提交）
@@ -85,7 +85,7 @@ npm run build
 cargo build --release
 
 # 启动
-Start-Process E:\Omni-Factory-UI\src-tauri\target\release\omni-factory.exe
+Start-Process E:\Omni-Factory-UI\src-tauri\target\release\novgen.exe
 ```
 
 ### 3. 快速演示
@@ -156,7 +156,7 @@ npm run build
 ## 版本
 
 当前版本：0.5.0  
-构建产物：`Omni-Factory_0.5.0_x64-setup.exe`
+构建产物：`NovGen_0.5.0_x64-setup.exe`
 
 ### 0.5.0 主要变更
 
