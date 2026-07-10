@@ -257,6 +257,37 @@ import { useAgentChat } from '@/composables/useAgentChat'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
 import { readSharedFile } from '@/api/ipc'
 import { renderMdLite } from '@/utils/mdLite'
+import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
+import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type StoryStatus } from '@/utils/storyCanon'
+import { formatWorldStateForPrompt } from '@/prompts/agents/longform'
+
+// 资产预览文本化：直接给公子看可读文本，不看 JSON（复用喂 prompt 的现成格式化）
+function bibleToText(bible: unknown): string {
+  if (!bible) return '（还没有设定圣经）'
+  const text = formatStudioBibleForPrompt(bible as any)
+  return text?.trim() ? text : '（设定圣经为空）'
+}
+function canonToText(canon: unknown, status?: unknown): string {
+  if (!canon) return '（还没有故事圣经）'
+  const c = canon as StoryCanon
+  const parts: string[] = []
+  if (c.protagonist) parts.push(`主角：${c.protagonist}`)
+  if ((c as any).endingDirection) parts.push(`结局走向：${(c as any).endingDirection}`)
+  const mysteries = (c as any).mysteries
+  if (Array.isArray(mysteries) && mysteries.length) {
+    parts.push(`核心谜底：\n${mysteries.map((m: any) => `- ${m.question} → ${m.answer}`).join('\n')}`)
+  }
+  parts.push(formatCardsForPrompt(c))
+  if (status && typeof status === 'object' && Object.keys(status).length) {
+    parts.push(formatStatusForPrompt(status as StoryStatus))
+  }
+  return parts.filter(Boolean).join('\n\n')
+}
+function worldStateToText(ws: unknown): string {
+  if (!ws) return '（还没有世界状态）'
+  const text = formatWorldStateForPrompt(ws)
+  return text?.trim() ? text : '（世界状态为空）'
+}
 
 const auto = useAutoNovel()
 const chat = useAgentChat()
@@ -325,19 +356,20 @@ function send() {
 }
 
 async function openBible() {
+  previewTitle.value = '设定圣经'
   try {
     const raw = await readSharedFile('studio_bible.json')
-    previewTitle.value = '设定圣经'
-    previewText.value = raw && raw.trim() !== '{}' ? raw : '（还没有设定圣经）'
-  } catch { previewTitle.value = '设定圣经'; previewText.value = '（读取失败）' }
+    if (!raw || !raw.trim() || raw.trim() === '{}') { previewText.value = '（还没有设定圣经）'; return }
+    previewText.value = bibleToText(JSON.parse(raw))
+  } catch { previewText.value = '（读取失败）' }
 }
 function openCanon() {
   previewTitle.value = '故事圣经'
-  previewText.value = JSON.stringify(state.value.canon, null, 2)
+  previewText.value = canonToText(state.value.canon, state.value.canonStatus)
 }
 function openWorldState() {
   previewTitle.value = '世界状态'
-  previewText.value = JSON.stringify(state.value.worldState, null, 2)
+  previewText.value = worldStateToText(state.value.worldState)
 }
 function openVolume(i: number) {
   const v = state.value.volumes[i]
@@ -419,15 +451,15 @@ watch(activeChatBookId, (id) => {
 
 function openArchivedBible() {
   previewTitle.value = '设定圣经'
-  previewText.value = JSON.stringify(archivedAssets.value.bible, null, 2)
+  previewText.value = bibleToText(archivedAssets.value.bible)
 }
 function openArchivedCanon() {
   previewTitle.value = '故事圣经'
-  previewText.value = JSON.stringify(archivedAssets.value.canon, null, 2)
+  previewText.value = canonToText(archivedAssets.value.canon)
 }
 function openArchivedWorldState() {
   previewTitle.value = '世界状态'
-  previewText.value = JSON.stringify(archivedAssets.value.worldState, null, 2)
+  previewText.value = worldStateToText(archivedAssets.value.worldState)
 }
 function openArchivedChapter(index: number) {
   const c = archivedChapters.value.find(x => x.index === index)
