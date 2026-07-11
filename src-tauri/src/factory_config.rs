@@ -37,6 +37,9 @@ pub struct FactoryConfig {
     pub approval_threshold: f64,
     pub style_template: String,
     pub style_enabled: bool,
+    /// Tavily 搜索 API key（可选）：有则 web_search 走 Tavily，无则降级 DDG 抓取
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tavily_api_key: Option<String>,
 }
 
 pub fn default_factory_config() -> FactoryConfig {
@@ -145,6 +148,7 @@ pub fn default_factory_config() -> FactoryConfig {
         approval_threshold: 90.0,
         style_template: String::new(),
         style_enabled: true,
+        tavily_api_key: None,
     }
 }
 

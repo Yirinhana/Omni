@@ -206,6 +206,9 @@ async function refreshLibraryCache() {
 /** 一条用户消息最多引出的连续 LLM 轮数（含督促与工具后续谈），防循环烧钱。 */
 const MAX_CHAIN_DEPTH = 4
 
+/** 用户消息里的行动动词：命中即视为行动指令（事前提醒 + 事后督促共用）。 */
+const COMMAND_INTENT_RE = /搜一?[下次]|搜索|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换到|记一条|记住|导入/
+
 /** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
 function isGuardNote(m: ChatMessage): boolean {
   return m.role === 'note' && !m.tool && /^（(上一轮未附带|砚秋没接上|砚秋两次都没能)/.test(m.text)
@@ -216,11 +219,26 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
   if (historySummary.value) {
     history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
   }
-  history.push(...messages.value.slice(-MAX_TURNS_IN_PROMPT).filter(m => !isGuardNote(m)).map(m => ({
+  // 双重隔离：督促 note 和"被督促的那条空承诺回复"都不进上下文——
+  // 后者是她自己的坏示范，留着会持续教她"先空承诺再等督促"（实测污染源）
+  const recent = messages.value.slice(-MAX_TURNS_IN_PROMPT)
+  const cleaned = recent.filter((m, i) => {
+    if (isGuardNote(m)) return false
+    if (m.role === 'assistant' && i + 1 < recent.length && isGuardNote(recent[i + 1])) return false
+    return true
+  })
+  history.push(...cleaned.map(m => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: m.role === 'note' ? `【系统观察】${m.text}` : m.text
   })))
-  if (observation) history.push({ role: 'user', content: `【系统观察】${observation}` })
+  if (observation) {
+    // 链条最后一轮强制收口：不收口她会在"再搜一次/再读一篇"里飘到深度耗尽（实测），
+    // 公子最后等到的是半截流水账而不是结论
+    const closing = depth >= MAX_CHAIN_DEPTH - 1
+      ? '\n\n【这是本次任务的最后一轮发言：直接给出综合结论，不要再调用任何工具。材料不全就基于已有的说，并说明还缺什么】'
+      : ''
+    history.push({ role: 'user', content: `【系统观察】${observation}${closing}` })
+  }
 
   chatStream.reset()
   const result = await chatStream.invokeStream('concierge', {
@@ -257,7 +275,7 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     // 任一命中都回填逼她重发带 action 的回合。
     const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
     const lastUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
-    const USER_COMMAND_RE = /搜一?[下次]|搜索|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换到|记一条|记住|导入/
+    const USER_COMMAND_RE = COMMAND_INTENT_RE
     const brokePromise = PROMISE_RE.test(turn.reply)
     const ignoredCommand = USER_COMMAND_RE.test(lastUser)
     if (brokePromise || ignoredCommand) {
@@ -267,7 +285,8 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
       } else if (depth === MAX_CHAIN_DEPTH - 1) {
         // 自纠一轮仍不带 action（实测 flash 会陷入 <think> 把 JSON 忘了）。
         // 只读的搜索类指令系统直接替她执行——搜索无副作用，代劳零风险
-        const searchMatch = lastUser.match(/(?:搜索?一?[下次]|搜索|再搜|帮我查|查一?下)[：:，,]?\s*(.*)/)
+        // 长词优先：帮我查一下 必须整体匹配，否则"帮我查"先命中会把"一下："切进关键词（实测坑）
+        const searchMatch = lastUser.match(/(?:帮我查一?下?|搜索?一?[下次]|搜索|再搜|查一?下)[：:，,]?\s*(.*)/)
         let salvageQuery = searchMatch?.[1]?.replace(/试试|一次|吧$/g, '').trim() || ''
         if (searchMatch && !salvageQuery) {
           // "再搜一次试试"这类不带关键词的指令：翻最近的搜索日志复用上回的关键词
@@ -594,8 +613,22 @@ async function webSearch(query: string): Promise<ActionOutcome> {
   if (!resp.results.length) {
     return { observation: `搜索「${query}」未找到相关结果${resp.note ? `（${resp.note}）` : ''}`, followUp: true }
   }
-  const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}`)
-  return { observation: `搜索「${query}」找到 ${resp.results.length} 条：\n${lines.join('\n')}`, followUp: true }
+  const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`)
+  // 搜后自动读第一篇：实测把"读文"留给她自发去做十次有八次掉链子（只说不读）。
+  // 系统编排掉这最脆的一环——正文直接随结果喂给她，她只负责综合。想读别篇仍可自己 web_fetch。
+  let firstPageBlock = ''
+  const top = resp.results[0]
+  if (top?.url) {
+    try {
+      const text = await fetchWebPage(top.url)
+      const clipped = text.slice(0, 4000)
+      firstPageBlock = `\n\n【第 1 条正文（系统已代读，${top.url}）】\n${clipped}${text.length > 4000 ? '\n…（后文截断，需要更多就 web_fetch 这个链接）' : ''}`
+    } catch { /* 读不了就只给列表，她可以自己 fetch 别的 */ }
+  }
+  return {
+    observation: `搜索「${query}」找到 ${resp.results.length} 条：\n${lines.join('\n')}${firstPageBlock}\n\n（基于以上材料综合作答；引用处注明来源网址。想细读其它几篇就用 web_fetch）`,
+    followUp: true
+  }
 }
 
 const STYLE_SAMPLE_MAX_CHARS = 20000
@@ -1016,7 +1049,11 @@ async function sendUserMessage(text: string) {
   push({ role: 'user', text: t })
   busy.value = true
   try {
-    await runAgentTurn()
+    // 事前提醒优于事后督促：检测到行动指令就先压一句，砍掉"先空承诺再被督促"的那轮浪费
+    const hint = COMMAND_INTENT_RE.test(t)
+      ? '公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）；确实无需动工具就在 reply 里说明缘由。'
+      : undefined
+    await runAgentTurn(0, hint)
   } finally {
     busy.value = false
   }

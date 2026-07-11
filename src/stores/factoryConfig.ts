@@ -27,6 +27,7 @@ export interface FactoryConfig {
   approvalThreshold: number
   styleTemplate: string
   styleEnabled: boolean
+  tavilyApiKey?: string
 }
 
 export type FactoryRoleKey =
@@ -311,7 +312,8 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
           },
           approvalThreshold: data.approvalThreshold ?? defaults.approvalThreshold,
           styleTemplate: data.styleTemplate ?? defaults.styleTemplate,
-          styleEnabled: data.styleEnabled ?? defaults.styleEnabled
+          styleEnabled: data.styleEnabled ?? defaults.styleEnabled,
+          tavilyApiKey: data.tavilyApiKey
         }
         console.log('[factoryConfig] 已从后端加载工厂配置')
       } else {

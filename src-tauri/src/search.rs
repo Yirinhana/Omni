@@ -10,10 +10,88 @@
 pub async fn search_web(query: String, max_results: Option<usize>) -> Result<String, String> {
     let max = max_results.unwrap_or(5);
 
+    // 主引擎：Tavily 搜索 API（配置了 key 才走）——结构化返回、不吃反爬。
+    // 失败或未配置时降级 DDG 抓取。与 web_fetch（curl 直取网页）完全隔离，互不依赖。
+    let tavily_key = crate::factory_config::get_factory_config()
+        .lock()
+        .ok()
+        .and_then(|c| c.tavily_api_key.clone())
+        .filter(|k| !k.trim().is_empty());
+    let mut tavily_err: Option<String> = None;
+    if let Some(key) = tavily_key {
+        match tavily_search(&key, &query, max).await {
+            Ok(json) => return Ok(json),
+            Err(e) => {
+                tracing::warn!(target = "omni::search", error = %e, "tavily failed, fallback to ddg");
+                tavily_err = Some(e);
+            }
+        }
+    }
+
+    // 备胎也挂时把两边的真实原因都端出来，不许静默吞（排障靠它）
+    ddg_search(&query, max).await.map_err(|ddg_e| match tavily_err {
+        Some(t) => format!("Tavily 失败（{}）；备胎 DDG 也失败（{}）", t, ddg_e),
+        None => ddg_e,
+    })
+}
+
+/// Tavily API：POST api.tavily.com/search，返回统一的 {results:[{title,url,snippet}]} JSON。
+async fn tavily_search(key: &str, query: &str, max: usize) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .post("https://api.tavily.com/search")
+        .json(&serde_json::json!({
+            "api_key": key,
+            "query": query,
+            "max_results": max,
+            "search_depth": "basic"
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("tavily 请求失败: {}", e))?;
+    let status = resp.status();
+    let body: serde_json::Value = resp.json().await.map_err(|e| format!("tavily 响应解析失败: {}", e))?;
+    if !status.is_success() {
+        return Err(format!("tavily HTTP {}: {}", status.as_u16(), body));
+    }
+    let results = normalize_tavily_results(&body, max);
+    if results.is_empty() {
+        return Ok(serde_json::json!({"results": [], "note": "未找到相关结果"}).to_string());
+    }
+    Ok(serde_json::json!({ "results": results }).to_string())
+}
+
+/// Tavily 响应 → 统一结果结构。纯函数，可测。
+fn normalize_tavily_results(body: &serde_json::Value, max: usize) -> Vec<serde_json::Value> {
+    body.get("results")
+        .and_then(|r| r.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(max)
+                .filter_map(|item| {
+                    let url = item.get("url")?.as_str()?;
+                    let title = item.get("title")?.as_str()?;
+                    let snippet = item.get("content").and_then(|c| c.as_str()).unwrap_or_default();
+                    Some(serde_json::json!({
+                        "title": title,
+                        "url": url,
+                        "snippet": snippet.chars().take(160).collect::<String>()
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 备胎：DDG HTML 抓取（无 key 时用）。
+async fn ddg_search(query: &str, max: usize) -> Result<String, String> {
     // 用系统 curl.exe（Win10+ 自带）而不是 reqwest：实测同样的请求 curl 稳定拿到
     // 10 条结果，reqwest 被 DDG 按 TLS/HTTP2 指纹识别为爬虫塞 anomaly 验证页，
     // 补什么请求头都没用。
-    let body_arg = format!("q={}", urlencoding::encode(&query));
+    let body_arg = format!("q={}", urlencoding::encode(query));
     let output = tokio::process::Command::new("curl")
         .args([
             "-s", "-m", "15",
@@ -216,5 +294,30 @@ mod fetch_tests {
     #[test]
     fn empty_for_script_only_page() {
         assert!(extract_page_text("<script>app()</script>").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tavily_tests {
+    use super::normalize_tavily_results;
+
+    #[test]
+    fn normalizes_and_caps() {
+        let body = serde_json::json!({
+            "results": [
+                {"title": "黄金三章", "url": "https://a.com/1", "content": "开篇要有钩子……"},
+                {"title": "b", "url": "https://b.com/2", "content": "x"},
+                {"title": "c", "url": "https://c.com/3"}
+            ]
+        });
+        let r = normalize_tavily_results(&body, 2);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0]["url"], "https://a.com/1");
+        assert_eq!(r[0]["snippet"], "开篇要有钩子……");
+    }
+
+    #[test]
+    fn empty_on_missing_results() {
+        assert!(normalize_tavily_results(&serde_json::json!({}), 5).is_empty());
     }
 }

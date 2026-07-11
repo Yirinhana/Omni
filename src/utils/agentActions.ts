@@ -2,6 +2,7 @@
 // 这里做宽容解析 + 白名单校验。解析失败永远降级为纯文本 reply，不炸对话。
 import { extractJsonFromText } from './sceneAuditParser'
 import { filterThinkingContent } from './productionParsers'
+import { extractReplySoFar } from './streamingReply'
 
 export type AgentActionName =
   | 'set_seed'
@@ -179,6 +180,14 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
   const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: [], problems: [] }
   const data = extractJsonFromText(cleaned) as Record<string, unknown> | null
   if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
+    // JSON 整体解析失败但明显是 JSON 形态（模型爱在字符串里塞裸换行）：
+    // 用流式抽取器把 reply 抢救出来，别把原始 JSON 甩到气泡里吓公子
+    if (cleaned.startsWith('{') && cleaned.includes('"reply"')) {
+      const salvaged = extractReplySoFar(cleaned)
+      if (salvaged.trim()) {
+        return { reply: salvaged.trim(), action: null, options: [], problems: ['JSON 解析失败，已抢救 reply（action 丢失）'] }
+      }
+    }
     if (data && typeof data === 'object') fallback.problems.push('JSON 缺少 reply 字段，按纯文本处理')
     return fallback
   }

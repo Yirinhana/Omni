@@ -176,3 +176,14 @@ describe('validateAction', () => {
     expect(validateAction('import_skill', { path: 'C:\\Users\\me\\skill.md', name: '' })).toContain('name')
   })
 })
+
+describe('parseAgentTurn JSON 抢救', () => {
+  it('字符串里有裸换行导致 JSON.parse 失败时抢救出 reply 而不是甩原始 JSON', () => {
+    const raw = '{"reply":"第一行\n第二行要点","action":null,"options":[]}'
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('第一行')
+    expect(t.reply).toContain('第二行要点')
+    expect(t.reply.startsWith('{')).toBe(false)
+    expect(t.problems.some(p => p.includes('抢救'))).toBe(true)
+  })
+})
