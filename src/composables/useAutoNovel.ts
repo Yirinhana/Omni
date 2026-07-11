@@ -33,7 +33,7 @@ import {
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
-import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpoints, type Viewpoint } from '@/utils/viewpoints'
+import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
@@ -1544,6 +1544,9 @@ async function runPipeline() {
       pushLog(`第${i + 1}/${state.value.totalChapters}章《${chapter.title}》开写…`)
       const startMs = Date.now()
       const maxRetries = Math.max(1, state.value.retriesPerChapter)
+      // 记下开写这一刻生效的章级观点：本章 prompt 只包含它们，章末也只消耗它们
+      // （写作中途注入的留给下一章，不许被烧掉——用户注入后石沉大海是实测事故）
+      const chapterVpIds = (state.value.viewpoints || []).filter(v => v.active && v.scope === 'chapter').map(v => v.id)
       let written: { body: string; summary: string } | null = null
       let lastErr = ''
       let lastErrKind: ReturnType<typeof classifyErrorKind> = 'other'
@@ -1618,8 +1621,8 @@ async function runPipeline() {
         }
         state.value.chapters = [...state.value.chapters, finished]
         state.value.progress = (i + 1) / state.value.totalChapters
-        // 章级小观点用一次即熄灭（留痕不删）
-        state.value.viewpoints = consumeChapterViewpoints(state.value.viewpoints || [])
+        // 章级小观点用一次即熄灭（留痕不删）——只熄灭真正进了本章 prompt 的那批
+        state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 

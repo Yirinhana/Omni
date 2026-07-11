@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpoints,
+  createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpoints, consumeChapterViewpointsById,
   type Viewpoint
 } from './viewpoints'
 
@@ -55,5 +55,22 @@ describe('consumeChapterViewpoints', () => {
     expect(next.find(v => v.text === '章级')!.active).toBe(false)
     expect(next.find(v => v.text === '全局')!.active).toBe(true)
     expect(list.find(v => v.text === '章级')!.active).toBe(true)   // 不可变
+  })
+})
+
+describe('consumeChapterViewpointsById', () => {
+  it('只熄灭指定 id 的章级观点，中途注入的保持 active', () => {
+    const early = createViewpoint('开写前注入', 'chapter')
+    const late = createViewpoint('写作中途注入', 'chapter')
+    const global = createViewpoint('全局', 'global')
+    const out = consumeChapterViewpointsById([early, late, global], [early.id])
+    expect(out.find(v => v.id === early.id)?.active).toBe(false)
+    expect(out.find(v => v.id === late.id)?.active).toBe(true)
+    expect(out.find(v => v.id === global.id)?.active).toBe(true)
+  })
+
+  it('空 id 列表不动任何观点', () => {
+    const vp = createViewpoint('x', 'chapter')
+    expect(consumeChapterViewpointsById([vp], [])[0].active).toBe(true)
   })
 })

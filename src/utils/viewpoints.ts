@@ -46,3 +46,15 @@ export function formatViewpointsForPrompt(vps: Viewpoint[]): string {
 export function consumeChapterViewpoints(list: Viewpoint[]): Viewpoint[] {
   return (list || []).map(v => (v.active && v.scope === 'chapter') ? { ...v, active: false } : v)
 }
+
+/**
+ * 只熄灭指定 id 的章级观点。
+ * 治竞态：本章写作中途注入的观点没进本章 prompt，却被章末的全量消耗烧掉
+ * （实测：第 4 章写到一半注观点，章末标记已消耗，正文哪章都没有）——
+ * 章末只消耗"真正进了本章 prompt"的那批。
+ */
+export function consumeChapterViewpointsById(list: Viewpoint[], ids: string[]): Viewpoint[] {
+  if (!ids.length) return list || []
+  const idSet = new Set(ids)
+  return (list || []).map(v => (v.active && v.scope === 'chapter' && idSet.has(v.id)) ? { ...v, active: false } : v)
+}
