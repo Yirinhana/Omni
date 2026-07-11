@@ -322,15 +322,27 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     return
   }
 
+  // 自然阅读顺序：她先说话（"这便去搜"），工具日志随后（结果在话后面）。
+  // options 渲染绑定的是"最后一条 assistant 消息"（lastAssistantId），note 垫底不会挡按钮。
+  push({ role: 'assistant', text: turn.reply, options: turn.options })
   const outcome = await runToolAndLog(turn.action)
-  // note 必须先于带 options 的 assistant 消息 push：AgentStudio 只在"最后一条"消息上渲染
-  // quick options 按钮，note 垫底会把按钮（比如 cancel 的〔确认停止〕）盖没，点不到。
   if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
-  push({ role: 'assistant', text: turn.reply, options: outcome.options || turn.options, seedDraft: outcome.seedDraft })
+  // outcome 可能带确认按钮/seed 卡：补挂到刚才那条 assistant 消息上（它仍是 lastAssistantId）
+  if (outcome.options?.length || outcome.seedDraft) {
+    messages.value = messages.value.map(m => {
+      const lastAssistant = [...messages.value].reverse().find(x => x.role === 'assistant')
+      if (m.id !== lastAssistant?.id) return m
+      return { ...m, options: outcome.options?.length ? outcome.options : m.options, seedDraft: outcome.seedDraft ?? m.seedDraft }
+    })
+    void persistChat()
+  }
   // followUp 允许到链深上限前：搜索经督促轮执行后还要读网页/总结的后续轮，
   // 卡太浅会"搜完就哑"（实测断链点）。MAX_CHAIN_DEPTH 防循环烧钱。
   if (outcome.followUp && outcome.observation && depth < MAX_CHAIN_DEPTH - 1) {
     await runAgentTurn(depth + 1, outcome.observation)
+  } else if (depth >= MAX_CHAIN_DEPTH - 1 && /再[挑读搜查试]|细读|接着|继续[读搜查]|稍候|稍等/.test(turn.reply)) {
+    // 链深耗尽但她话里还挂着"接下来要做"：如实告知，不许静默结束让公子干等
+    push({ role: 'note', text: '（本轮任务到此结束——她说要继续做的部分没有执行。想让她接着办，回一句"继续"即可）' })
   }
 }
 
@@ -402,16 +414,22 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
   }
 }
 
+/** 正在执行的工具（人话名）：UI 的打字气泡靠它显示"正在联网搜索…"而不是干等。 */
+const activeToolLabel = ref('')
+
 /** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
 async function runToolAndLog(action: AgentAction): Promise<ActionOutcome & { tool: ChatMessage['tool'] }> {
   const files = ACTION_TOUCHED_FILES[action.name]
   const label = humanizeToolName(action.name, action.args)
+  activeToolLabel.value = label
   try {
     const outcome = await executeAction(action)
     return { ...outcome, tool: { name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files } }
   } catch (e: any) {
     const detail = e?.message || String(e)
     return { observation: `工具执行出错：${detail}`, tool: { name: label, status: 'error', detail, files } }
+  } finally {
+    activeToolLabel.value = ''
   }
 }
 
@@ -1245,6 +1263,7 @@ export function useAgentChat() {
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),
     streamingText: readonly(streamingText),
+    activeToolLabel: readonly(activeToolLabel),
     activeChatId: readonly(activeChatId),
     chatIndex: readonly(chatIndex),
     drawResult: readonly(drawResult),

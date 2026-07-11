@@ -101,7 +101,7 @@
               <span class="msg-text" v-html="renderMdLite(chat.streamingText.value)"></span>
             </div>
             <div class="msg-bubble" v-else>
-              思考中
+              {{ chat.activeToolLabel.value ? `正在${chat.activeToolLabel.value}` : '思考中' }}
               <span class="typing-indicator">
                 <span class="typing-dot"></span>
                 <span class="typing-dot"></span>
