@@ -4,7 +4,7 @@
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile, exportTextFile } from '@/api/ipc'
-import { useAutoNovel, classifyErrorKind, type LongVolume } from './useAutoNovel'
+import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
@@ -169,18 +169,27 @@ function currentDigest(): string {
   const libraryBlock = libraryCache.value.length
     ? `\n藏本书库（delete_book/export_book 用这里的 id）：\n${libraryCache.value.map(b => `  - ${b.title || '未命名'}（id=${b.id}，${b.chapters || '?'} 章 / ${Math.round((b.words || 0) / 10000)} 万字）`).join('\n')}`
     : ''
-  // 会话归属：让砚秋知道自己此刻在哪本书的项目里说话
+  // 会话归属：让砚秋知道自己此刻在哪本书的项目里说话。
+  // 归档书会话必须屏蔽管线 digest——否则她满脑子都是当前书的进度/观点，答非所问（用户实测投诉）
   const activeMeta = chatIndex.value.find(c => c.id === activeChatId.value)
+  const tail = `庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+  if (activeMeta?.bookId && !(s.seed && activeMeta.bookId === currentBookLibraryId())) {
+    const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
+    const archLines = [
+      `【会话归属】本会话属于藏本归档书《${archived?.title || activeMeta.bookId}》（id=${activeMeta.bookId}）。`,
+      `这本书已完结归档：共 ${archived?.chapters || '?'} 章 / 约 ${Math.round(((archived as any)?.words || 0) / 10000)} 万字。`,
+      `本会话里你只谈这本书：可 read_chapter 读它的正文、export_book 导出、delete_book 删除、rename_book 改名。`,
+      `注意：管线的进度/观点/暂停继续等都是另一本书的事，与本会话无关，别拿来回答；公子若想续写此书，如实告知归档书不能续写。`
+    ]
+    return `${archLines.join('\n')}\n${tail}`
+  }
   let contextLine: string
   if (!activeMeta?.bookId) {
     contextLine = '本会话未挂靠具体书项目（闲聊/开新书用）。'
-  } else if (s.seed && activeMeta.bookId === currentBookLibraryId()) {
-    contextLine = `本会话属于当前书《${s.outline?.title || s.seed.title || '未定名'}》项目（id=${currentBookLibraryId()}，正在创作，管线操作都作用于它；删这本书就用这个 id）。`
   } else {
-    const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
-    contextLine = `本会话属于藏本《${archived?.title || activeMeta.bookId}》项目（已归档只读：可读章、导出、删除，不能续写）。`
+    contextLine = `本会话属于当前书《${s.outline?.title || s.seed?.title || '未定名'}》项目（id=${currentBookLibraryId()}，正在创作，管线操作都作用于它；删这本书就用这个 id）。`
   }
-  return `【会话归属】${contextLine}\n${digest}\n庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+  return `【会话归属】${contextLine}\n${digest}\n${tail}`
 }
 
 // 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
@@ -237,9 +246,15 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     }
     // 空口应承检测（实测坑：M3 会在 reply 里宣称"发起删除，系统会让公子二次确认"
     // 而 action 为 null——什么都没执行）。命中承诺句式就回填揭穿，让她带上 action 重来
-    if (depth === 0 && /二次确认|已发起|正在发起|这就去办|已办妥/.test(turn.reply)) {
-      push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
-      await runAgentTurn(1, '你上一轮宣称要执行操作，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；若参数不全就直接问公子。')
+    const PROMISE_RE = /二次确认|已发起|正在发起|这就去办|这便[去发办]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就/
+    if (PROMISE_RE.test(turn.reply)) {
+      if (depth === 0) {
+        push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
+        await runAgentTurn(1, '你上一轮宣称要执行操作，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；若参数不全就直接问公子。')
+      } else {
+        // 自纠一轮后仍在空口应承：如实向公子交代，不再无限追问烧钱
+        push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
+      }
     }
     return
   }
@@ -281,15 +296,49 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   rename_book: ['auto_novel_state.json', 'library_index.json']
 }
 
+/** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
+export function humanizeToolName(name: string, args?: Record<string, unknown>): string {
+  const a = args || {}
+  switch (name) {
+    case 'set_seed': return '拟定开工单'
+    case 'inject_viewpoint': return `注入剧情观点（${a.scope === 'global' ? '全书' : a.scope === 'volume' ? '本卷' : '下一章'}）`
+    case 'remove_viewpoint': return '撤销剧情观点'
+    case 'pause_pipeline': return '暂停写作'
+    case 'resume_pipeline': return '继续写作'
+    case 'cancel_pipeline': return '停止本书'
+    case 'approve_canon': return '放行故事圣经'
+    case 'update_canon': return '修改故事圣经'
+    case 'approve_volume': return '放行下一卷'
+    case 'update_volume_outline': return `修改第 ${a.volumeNumber ?? '?'} 卷卷纲`
+    case 'set_volume_review': return a.enabled ? '开启卷间停靠' : '关闭卷间停靠'
+    case 'add_skill': return `录入庐规「${String(a.name ?? '')}」`
+    case 'remove_skill': return '删除庐规'
+    case 'toggle_skill': return a.enabled ? '启用庐规' : '停用庐规'
+    case 'update_role_config': return `调整角色配置（${String(a.role ?? '')}）`
+    case 'delete_book': return '删除书籍'
+    case 'archive_book': return '归档当前书'
+    case 'export_book': return '导出书籍'
+    case 'navigate_view': return '页面引路'
+    case 'read_chapter': return `读取第 ${a.number ?? '?'} 章`
+    case 'remember': return '记入东家档案'
+    case 'forget': return '忘却一条档案'
+    case 'switch_profile': return `切换记忆档案（${String(a.profile ?? '')}）`
+    case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
+    case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
+    default: return name
+  }
+}
+
 /** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
 async function runToolAndLog(action: AgentAction): Promise<ActionOutcome & { tool: ChatMessage['tool'] }> {
   const files = ACTION_TOUCHED_FILES[action.name]
+  const label = humanizeToolName(action.name, action.args)
   try {
     const outcome = await executeAction(action)
-    return { ...outcome, tool: { name: action.name, status: 'ok', detail: outcome.observation || '（无回填信息）', files } }
+    return { ...outcome, tool: { name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files } }
   } catch (e: any) {
     const detail = e?.message || String(e)
-    return { observation: `工具执行出错：${detail}`, tool: { name: action.name, status: 'error', detail, files } }
+    return { observation: `工具执行出错：${detail}`, tool: { name: label, status: 'error', detail, files } }
   }
 }
 
@@ -374,7 +423,7 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       window.dispatchEvent(new CustomEvent('novgen:navigate', { detail: a.view }))
       return { observation: `已为公子引路至${String(a.view)}` }
     case 'read_chapter':
-      return readChapter(Number(a.number))
+      return await readChapter(Number(a.number))
     case 'remember': {
       const text = String(a.text).trim()
       memoryStore.value = addMemory(memoryStore.value, memoryStore.value.activeProfile, text)
@@ -447,7 +496,28 @@ async function exportBook(id?: string): Promise<string> {
 }
 
 /** read_chapter：1-based 章号，回填正文前 1500 字供砚秋作答用。 */
-function readChapter(number: number): ActionOutcome {
+async function readChapter(number: number): Promise<ActionOutcome> {
+  // 归档书会话读归档文件，当前书会话读管线内存——她在哪个项目就读哪本书（B6：别再拿管线书糊弄归档书的问题）
+  const activeMeta = chatIndex.value.find(c => c.id === activeChatId.value)
+  const inArchivedBook = !!activeMeta?.bookId && !(auto().state.value.seed && activeMeta.bookId === currentBookLibraryId())
+  if (inArchivedBook) {
+    try {
+      const index: Array<{ id?: string; file?: string; title?: string }> = JSON.parse(await readSharedFile('library_index.json'))
+      const entry = Array.isArray(index) ? index.find(e => e?.id === activeMeta!.bookId) : undefined
+      if (!entry?.file) return { observation: `藏本索引里找不到这本书（id=${activeMeta!.bookId}）` }
+      const raw = JSON.parse(await readSharedFile(entry.file))
+      const chapters: any[] = Array.isArray(raw?.chapters) ? raw.chapters : []
+      const chapter = chapters.find((c: any, i: number) => (typeof c.index === 'number' ? c.index : i) === number - 1)
+      if (!chapter) return { observation: `《${entry.title || '该书'}》没有第 ${number} 章（共 ${chapters.length} 章）` }
+      const preview = (chapter.content || '').slice(0, READ_CHAPTER_PREVIEW_CHARS)
+      return {
+        observation: `《${entry.title || ''}》第 ${number} 章《${chapter.title || ''}》正文节选（前 ${preview.length} 字）：\n${preview}`,
+        followUp: true
+      }
+    } catch (e: any) {
+      return { observation: `读取归档书失败：${e?.message || e}` }
+    }
+  }
   const s = auto().state.value
   const chapter = s.chapters.find(c => c.index === number - 1)
   if (!chapter) return { observation: `没有第 ${number} 章（当前共 ${s.chapters.length} 章）` }
@@ -498,10 +568,9 @@ async function applyRoleConfig(a: Record<string, any>): Promise<string> {
   }
 }
 
-/** 当前书的书库 id（照抄 useAutoNovel.ts::libraryIdOfCurrent 的推导公式，该函数未对外导出）。 */
-function currentBookLibraryId(): string {
-  const startedAt = auto().state.value.startedAt
-  return 'book_' + (startedAt || 'unknown').replace(/[:.\-TZ]/g, '').slice(0, 14)
+/** 当前书的书库 id：转发 useAutoNovel 的权威实现（未开书返回 null，不再产出 book_unknown）。 */
+function currentBookLibraryId(): string | null {
+  return authoritativeBookId()
 }
 
 /** delete_book 走二次确认哨兵，这里只判断能不能删并给出确认按钮。当前书走更重的专属确认（见 __confirm_delete_current__）。 */
@@ -563,10 +632,23 @@ async function deleteArchivedBook(id: string): Promise<string> {
     if (!entry) return `未找到该藏本（id=${id}）`
     await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== id), null, 2))
     if (entry.file) await writeSharedFile(entry.file, '{}')
-    return '藏本已删除'
+    await reparentChats(id, null)
+    await refreshLibraryCache()
+    return '藏本已删除（其名下对话已挪进「闲话」）'
   } catch (e: any) {
     return `删除失败：${e?.message || e}`
   }
+}
+
+/** 书没了，会话不能跟着失联：把该书名下所有会话改挂到别处（通常是 null=闲话）并落盘。 */
+async function reparentChats(fromBookId: string, toBookId: string | null): Promise<void> {
+  let touched = false
+  chatIndex.value = chatIndex.value.map(c => {
+    if (c.bookId !== fromBookId) return c
+    touched = true
+    return { ...c, bookId: toBookId }
+  })
+  if (touched) await persistChatIndex()
 }
 
 /** 圣经停靠态下按指令 LLM 改写 canon，写回后仍需用户放行。 */
@@ -726,6 +808,22 @@ async function loadChatState() {
     }
   } catch { /* 首次没有索引文件是正常状态 */ }
 
+  // 自愈：绑在已不存在的书上的会话（书被删/旧版 book_unknown 垃圾绑定）挪进闲话，
+  // 否则项目树没有任何节点认领它们，用户的对话会永久失联
+  await refreshLibraryCache()
+  {
+    const valid = new Set<string>(libraryCache.value.map(b => String(b.id)))
+    const cur = currentBookLibraryId()
+    if (cur) valid.add(cur)
+    let repaired = false
+    chatIndex.value = chatIndex.value.map(c => {
+      if (c.bookId === null || valid.has(c.bookId)) return c
+      repaired = true
+      return { ...c, bookId: null }
+    })
+    if (repaired) await persistChatIndex()
+  }
+
   const migrated = await migrateLegacyChatIfNeeded()
   if (!migrated) {
     if (chatIndex.value.length) {
@@ -842,13 +940,21 @@ async function clickOption(opt: AgentQuickOption) {
   }
   if (opt.send === '__confirm_delete_current__') {
     const doomedId = currentBookLibraryId() // 先记 id：reset 会把它归档进藏本
+    if (!doomedId) {
+      push({ role: 'note', text: '当前没有在写的书，无从删除', tool: { name: '删除书籍', status: 'rejected', detail: '无当前书' } })
+      return
+    }
     await ctl.cancel()
     await ctl.reset() // 自带备份 + 归档 + 清空全部状态文件
     const cleanup = await deleteArchivedBook(doomedId)
+    // 删除要删干净：reset 特意保留的 seed 对"删除"语义是残留（树上会留幽灵项目），清掉
+    await ctl.clearSeed()
+    // 该书名下的会话改挂"闲话"，不许留死 bookId（死绑定会让会话在树上无处认领、永久失联）
+    await reparentChats(doomedId, null)
     push({
       role: 'note',
-      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回`,
-      tool: { name: 'delete_book', status: 'ok', detail: '当前书删除' }
+      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回；这本书的旧对话已挪进「闲话」`,
+      tool: { name: '删除当前书', status: 'ok', detail: '当前书删除', files: ['auto_novel_state.json', 'library_index.json'] }
     })
     return
   }
@@ -860,7 +966,7 @@ async function clickOption(opt: AgentQuickOption) {
     push({
       role: 'note',
       text: `《${title}》已归档进藏本，工作台已清空。随时可开新书；归档书可读、可导出、也可再删`,
-      tool: { name: 'archive_book', status: 'ok', detail: `归档《${title}》` }
+      tool: { name: '归档当前书', status: 'ok', detail: `归档《${title}》`, files: ['library_index.json', 'auto_novel_state.json'] }
     })
     return
   }

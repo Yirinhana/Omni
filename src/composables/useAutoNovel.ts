@@ -317,6 +317,16 @@ function libraryIdOfCurrent(): string {
   return 'book_' + (state.value.startedAt || 'unknown').replace(/[:.\-TZ]/g, '').slice(0, 14)
 }
 
+/**
+ * 对外唯一权威的"当前书 id"：未开书（无 startedAt）返回 null。
+ * App.vue / AgentStudio / useAgentChat 一律用这个，不许再各自手抄公式
+ * （手抄版曾在未开书时算出垃圾值 book_unknown，把会话绑死在幽灵项目上）。
+ */
+export function currentBookLibraryId(): string | null {
+  if (!state.value.startedAt) return null
+  return libraryIdOfCurrent()
+}
+
 function buildPublishingPayload() {
   const outline = state.value.outline!
   const chapters = state.value.chapters.map(c => ({
@@ -2080,6 +2090,12 @@ export function useAutoNovel() {
     await persistState()
   }
 
+  /** 删除语义专用：连 seed 一起清（reset 保留 seed 会在项目树留下幽灵项目）。 */
+  async function clearSeed() {
+    state.value = { ...state.value, seed: null }
+    await persistState()
+  }
+
   async function regenerateChapter(index: number) {
     if (running.value) return
     running.value = true
@@ -2111,6 +2127,7 @@ export function useAutoNovel() {
     updateVolume,
     pause,
     cancel,
-    reset
+    reset,
+    clearSeed
   }
 }

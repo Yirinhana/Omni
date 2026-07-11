@@ -210,9 +210,15 @@ const projectTree = computed<ProjectNode[]>(() => {
     if (!b.id || b.id === curId) continue
     nodes.push({ id: b.id, title: b.title || '未命名', inProgress: false, chats: chatsByBook.get(b.id) || [] })
   }
-  // 没有归属任何书的会话（迁移遗留 / 新建项目引导中 / 杂谈）单独归一个"闲话"节点
-  const orphan = chatsByBook.get(null) || []
+  // 没有归属任何书的会话（迁移遗留 / 新建项目引导中 / 杂谈）单独归一个"闲话"节点。
+  // 绑在已不存在的书上的会话（书刚被删、索引修复未跑）也兜进来——树上没有节点认领的会话等于失联
+  const claimed = new Set(nodes.map(n => n.id))
+  const orphan = [...(chatsByBook.get(null) || [])]
+  for (const [bookId, list] of chatsByBook) {
+    if (bookId !== null && !claimed.has(bookId)) orphan.push(...list)
+  }
   if (orphan.length) {
+    orphan.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     nodes.push({ id: null, title: '闲话', inProgress: false, chats: orphan })
   }
   return nodes
