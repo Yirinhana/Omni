@@ -4,22 +4,22 @@
     <div class="control-console">
       <div class="console-left">
         <button class="btn-console primary" @click="startRefinery" :disabled="isRefining || importedChapters.length === 0">
-          🔧 开始精修
+          开始精修
         </button>
         <button class="btn-console" @click="importFromPublishing('all')" :disabled="isRefining">
-          📥 导入出版工厂（全部）
+          读取当前书稿（全部）
         </button>
         <button class="btn-console" @click="importFromPublishing('single')" :disabled="isRefining || publishingChapters.length === 0">
-          📥 导入单章
+          读取单章
         </button>
         <button class="btn-console danger" @click="resetRefinery" :disabled="isRefining">
-          🔄 重置
+          重置
         </button>
         <button class="btn-console btn-export-docx" @click="exportRefined('all')" :disabled="refinedChapters.length === 0">
-          📄 导出全部DOCX
+          导出全部DOCX
         </button>
         <button class="btn-console btn-export-docx" @click="exportRefined('single')" :disabled="refinedChapters.length === 0">
-          📄 导出单章DOCX
+          导出单章DOCX
         </button>
       </div>
       <div class="console-right">
@@ -40,27 +40,27 @@
       <div class="left-panel" :style="{ width: sizes[0] + '%' }">
         <div class="sub-panel" style="flex:0 0 auto">
           <div class="panel-header">
-            <h3>📥 导入章节</h3>
+            <h3>导入章节</h3>
             <span class="panel-count">{{ importedChapters.length }} 章</span>
           </div>
           <div class="import-source-tabs">
-            <button class="tab-btn" :class="{ active: importSource === 'publishing' }" @click="importSource='publishing'">出版工厂</button>
+            <button class="tab-btn" :class="{ active: importSource === 'publishing' }" @click="importSource='publishing'">当前书稿</button>
             <button class="tab-btn" :class="{ active: importSource === 'file' }" @click="importSource='file'">文件导入</button>
           </div>
         </div>
         <div class="sub-resize-handle" @mousedown="startResize($event, 0)"></div>
         <div class="sub-panel" style="flex:1;overflow-y:auto">
-          <!-- 出版工厂章节列表 -->
+          <!-- 当前书稿章节列表 -->
           <div v-if="importSource === 'publishing'" class="chapter-list">
             <div v-if="publishingChapters.length === 0" class="empty-hint">
-              暂无出版工厂章节，请先在出版工厂生成章节
+              暂无可读取章节，请先在出版工厂生成章节
             </div>
             <div v-for="ch in publishingChapters" :key="ch.index"
                  class="chapter-item" :class="{ selected: selectedImportChapter?.index === ch.index, refined: isChapterRefined(ch.index) }"
                  @click="selectImportChapter(ch)">
               <span class="ch-num">第{{ ch.index + 1 }}章</span>
               <span class="ch-title">{{ ch.title || '无标题' }}</span>
-              <span v-if="isChapterRefined(ch.index)" class="refined-badge">✅已精修</span>
+              <span v-if="isChapterRefined(ch.index)" class="refined-badge">已精修</span>
             </div>
           </div>
           <!-- 文件导入 -->
@@ -74,7 +74,7 @@
         <!-- 规则配置面板 -->
         <div class="sub-panel" style="flex:0 0 auto;border-top:1px solid var(--border)">
           <div class="panel-header">
-            <h3>🔧 精修规则</h3>
+            <h3>精修规则</h3>
             <button class="panel-action" @click="showRules = !showRules">{{ showRules ? '收起' : '展开' }}</button>
           </div>
           <div v-if="showRules" class="rules-panel">
@@ -104,7 +104,7 @@
       <div class="center-panel" :style="{ width: sizes[1] + '%' }">
         <div class="sub-panel" style="flex:1;display:flex;flex-direction:column">
           <div class="panel-header">
-            <h3>📖 原文 vs 精修后</h3>
+            <h3>原文 vs 精修后</h3>
             <div class="view-toggle">
               <button :class="{ active: viewMode === 'side-by-side' }" @click="viewMode = 'side-by-side'">并排</button>
               <button :class="{ active: viewMode === 'diff' }" @click="viewMode = 'diff'">差异</button>
@@ -152,7 +152,7 @@
         <!-- 精修日志 -->
         <div class="sub-panel" style="flex:1">
           <div class="panel-header">
-            <h3>📝 精修日志</h3>
+            <h3>精修日志</h3>
           </div>
           <div class="refine-log">
             <div v-for="(log, idx) in refineLog" :key="idx" class="log-entry" :class="log.level">
@@ -166,7 +166,7 @@
         <!-- 质量报告 -->
         <div class="sub-panel" style="flex:1">
           <div class="panel-header">
-            <h3>📊 质量报告</h3>
+            <h3>质量报告</h3>
           </div>
           <div class="quality-report">
             <div v-if="currentQualityReport" class="report-content">
@@ -973,11 +973,11 @@ onMounted(() => {
   padding: 8px 16px; background: var(--bg-secondary);
   border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
-.console-left { display: flex; gap: 6px; flex-wrap: wrap; }
+.console-left { display: flex; gap: 8px; flex-wrap: wrap; }
 .console-right { display: flex; align-items: center; gap: 12px; }
 .console-stat { font-size: 12px; color: var(--text-secondary); }
 .btn-console {
-  padding: 5px 12px; border-radius: var(--radius); font-size: 12px;
+  height: 32px; padding: 0 14px; border-radius: var(--radius); font-size: 12px;
   border: 1px solid var(--border); background: var(--bg-tertiary);
   color: var(--text); cursor: pointer; transition: all 0.15s;
 }

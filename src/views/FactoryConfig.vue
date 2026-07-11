@@ -767,12 +767,13 @@ h2 {
 
 .style-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Buttons */
 .btn {
-  padding: 8px 20px;
+  height: 36px;
+  padding: 0 20px;
   border: none;
   border-radius: var(--radius);
   font-size: 13px;
@@ -810,7 +811,7 @@ h2 {
 /* Bottom Actions */
 .bottom-actions {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   justify-content: center;
   padding: 12px 0 32px;
 }

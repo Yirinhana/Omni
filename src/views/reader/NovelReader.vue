@@ -5,15 +5,15 @@
       <button v-if="currentView === 'reading'" class="btn-back" @click="goBack">
         ← 返回书架
       </button>
-      <h1 v-if="currentView === 'bookshelf'">📚 我的书架</h1>
+      <h1 v-if="currentView === 'bookshelf'">我的书架</h1>
       <h1 v-else>{{ currentWork?.title }} - 第{{ currentChapterIndex + 1 }}章</h1>
-      
+
       <div class="header-actions">
         <button v-if="currentView === 'bookshelf'" class="btn-icon" @click="loadWorks" :disabled="isLoading" title="刷新">
-          🔄
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
         </button>
-        <button v-if="currentView === 'reading'" class="btn-icon" @click="toggleSettings">
-          ⚙️
+        <button v-if="currentView === 'reading'" class="btn-icon" @click="toggleSettings" title="阅读设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
         </button>
       </div>
     </div>
@@ -21,23 +21,23 @@
     <!-- 书架视图 -->
     <div v-if="currentView === 'bookshelf'" class="bookshelf">
       <div v-if="isLoading" class="empty-bookshelf">
-        <p>⏳ 加载中...</p>
+        <p>加载中…</p>
       </div>
       <div v-else-if="works.length === 0" class="empty-bookshelf">
-        <p>📖 暂无作品</p>
+        <p>暂无作品</p>
         <p class="hint">在出版工厂中完成章节撰写后，作品将自动出现在这里</p>
       </div>
-      
+
       <div v-else class="works-grid">
-        <div 
-          v-for="work in works" 
-          :key="work.id" 
+        <div
+          v-for="work in works"
+          :key="work.id"
           class="work-card"
           @click="openWork(work)"
         >
           <div class="work-cover">
             <div class="work-placeholder-cover">
-              📖
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/></svg>
             </div>
           </div>
           <div class="work-info">
@@ -80,11 +80,13 @@
       <div class="chapter-sidebar" :class="{ open: sidebarOpen }">
         <div class="sidebar-header">
           <h3>目录</h3>
-          <button class="btn-close-sidebar" @click="sidebarOpen = false">✕</button>
+          <button class="btn-close-sidebar" @click="sidebarOpen = false" title="关闭">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
         <div class="chapter-list">
-          <div 
-            v-for="(chapter, index) in currentWork?.chapters" 
+          <div
+            v-for="(chapter, index) in currentWork?.chapters"
             :key="index"
             class="chapter-item"
             :class="{ active: index === currentChapterIndex }"
@@ -92,8 +94,10 @@
           >
             <span class="chapter-num">第{{ index + 1 }}章</span>
             <span class="chapter-title">{{ chapter.title }}</span>
-            <span v-if="chapter.status === 'approved'" class="chapter-status">✅</span>
-            <span v-else class="chapter-status pending">⏳</span>
+            <span v-if="chapter.status === 'approved'" class="chapter-status done" title="已通过">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            </span>
+            <span v-else class="chapter-status pending" title="待生成"></span>
           </div>
         </div>
       </div>
@@ -146,7 +150,9 @@
       <div v-if="showSettings" class="settings-panel">
         <div class="settings-content">
           <h3>阅读设置</h3>
-          <button class="btn-close-settings" @click="showSettings = false">✕</button>
+          <button class="btn-close-settings" @click="showSettings = false" title="关闭">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
           
           <div class="setting-item">
             <label>字体大小</label>
@@ -532,11 +538,34 @@ onMounted(() => {
 }
 
 .btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
   background: none;
-  border: none;
-  font-size: 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: var(--accent-subtle);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.btn-icon:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 /* 书架视图 */
@@ -553,8 +582,10 @@ onMounted(() => {
 }
 
 .empty-bookshelf p:first-child {
-  font-size: 24px;
-  margin-bottom: 12px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
 }
 
 .hint {
@@ -587,21 +618,27 @@ onMounted(() => {
 .work-cover {
   aspect-ratio: 3/4;
   background: var(--paper-sunk, var(--bg-tertiary));
-  border: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .work-placeholder-cover {
-  font-size: 64px;
+  color: var(--text-muted);
+}
+
+.work-placeholder-cover svg {
+  width: 48px;
+  height: 48px;
 }
 
 .work-info {
-  padding: 12px;
+  padding: 14px;
 }
 
 .work-title {
+  font-family: var(--font-serif);
   font-size: 16px;
   margin: 0 0 8px 0;
   overflow: hidden;
@@ -738,11 +775,21 @@ onMounted(() => {
 }
 
 .btn-close-sidebar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   background: none;
   border: none;
-  font-size: 18px;
+  color: var(--text-secondary);
   cursor: pointer;
-  padding: 4px;
+  padding: 0;
+}
+
+.btn-close-sidebar svg {
+  width: 16px;
+  height: 16px;
 }
 
 .chapter-list {
@@ -752,14 +799,15 @@ onMounted(() => {
 }
 
 .chapter-item {
-  padding: 10px 12px;
+  padding: 11px 12px;
   cursor: pointer;
   border-radius: var(--radius);
   margin-bottom: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
-  transition: background 0.2s;
+  line-height: 1.4;
+  transition: background 0.15s;
   color: var(--text-secondary);
 }
 
@@ -788,36 +836,59 @@ onMounted(() => {
 }
 
 .chapter-status {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
+}
+
+.chapter-status.done {
+  color: var(--success);
+}
+
+.chapter-status.done svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chapter-status.pending {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.5;
 }
 
 /* 正文区域 */
 .chapter-content {
   flex: 1;
   overflow-y: auto;
-  padding: 40px 20px;
+  padding: 48px 24px;
   cursor: pointer;
 }
 
 .content-inner {
-  max-width: 800px;
+  max-width: 720px;
   margin: 0 auto;
 }
 
 .chapter-heading {
+  font-family: var(--font-serif);
   font-size: 24px;
-  margin-bottom: 24px;
+  margin-bottom: 32px;
   text-align: center;
 }
 
 .chapter-body {
+  font-family: var(--font-serif);
   font-size: 18px;
-  line-height: 1.8;
+  line-height: 1.9;
 }
 
 .paragraph {
-  margin-bottom: 16px;
+  margin-bottom: 20px;
   text-indent: 2em;
 }
 
@@ -882,10 +953,21 @@ onMounted(() => {
   position: absolute;
   right: 16px;
   top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   background: none;
   border: none;
-  font-size: 18px;
+  color: var(--text-secondary);
   cursor: pointer;
+  padding: 0;
+}
+
+.btn-close-settings svg {
+  width: 16px;
+  height: 16px;
 }
 
 .setting-item {

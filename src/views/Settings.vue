@@ -68,7 +68,9 @@
         <input type="number" v-model.number="perChapterCostLimit" min="0" step="0.01" />
         <span class="hint">推荐按"单章目标字数 × 单价 × 3~5 倍"设置，留足修订预算。0 = 不限制。</span>
       </div>
-      <button @click="saveSettings">保存</button>
+      <div class="form-actions">
+        <button @click="saveSettings">保存</button>
+      </div>
     </div>
   </div>
 </template>
@@ -217,8 +219,17 @@ async function saveSettings() {
   margin-bottom: 4px;
 }
 
+.form-actions {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+}
+
 button {
-  padding: 10px 20px;
+  height: 40px;
+  padding: 0 24px;
   background: var(--accent);
   border: none;
   border-radius: var(--radius);
