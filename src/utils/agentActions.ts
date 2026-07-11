@@ -29,6 +29,7 @@ export type AgentActionName =
   | 'archive_book'
   | 'draw_chapter'
   | 'rename_book'
+  | 'web_search'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
@@ -36,7 +37,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'draw_chapter', 'rename_book'
+  'archive_book', 'draw_chapter', 'rename_book', 'web_search'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -148,6 +149,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       if (args.id !== undefined && typeof args.id !== 'string') return 'rename_book 的 id 必须是字符串'
       return null
     }
+    case 'web_search':
+      return typeof args.query === 'string' && args.query.trim() ? null : 'web_search 缺少 query'
     default:
       return null
   }

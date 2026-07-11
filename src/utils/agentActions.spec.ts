@@ -152,4 +152,11 @@ describe('validateAction', () => {
     expect(validateAction('rename_book', { title: '' })).toContain('title')
     expect(validateAction('rename_book', { title: '新书名', id: 123 })).toContain('id')
   })
+
+  it('web_search 校验 query 非空字符串', () => {
+    expect(validateAction('web_search', { query: '网文爽点套路' })).toBeNull()
+    expect(validateAction('web_search', { query: '' })).toContain('query')
+    expect(validateAction('web_search', { query: '   ' })).toContain('query')
+    expect(validateAction('web_search', {})).toContain('query')
+  })
 })

@@ -114,6 +114,7 @@
         </button>
       </div>
     </aside>
+    <div class="sidebar-resize-handle" @pointerdown="sidebarResize.onDown"></div>
 
     <main class="app-main">
       <!-- ★ keep-alive 保持组件状态，切换路由时不卸载，流式输出不会被中断 -->
@@ -135,6 +136,19 @@ import { useAgentChat } from '@/composables/useAgentChat'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { relativeTime } from '@/utils/relativeTime'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { usePanelWidth, restorePanelWidth } from '@/composables/usePanelWidth'
+
+const SIDEBAR_MIN = 160
+const SIDEBAR_MAX = 320
+const SIDEBAR_DEFAULT = 200
+const sidebarResize = usePanelWidth({
+  cssVar: '--sidebar-width',
+  storageKey: 'novgen.ui.sidebarWidth',
+  min: SIDEBAR_MIN,
+  max: SIDEBAR_MAX,
+  defaultWidth: SIDEBAR_DEFAULT,
+  edge: 'right'
+})
 
 // 无边框窗口控制（浏览器 dev 环境下调用会失败，静默吞掉）
 function winMinimize() { try { void getCurrentWindow().minimize() } catch { /* 非 Tauri 环境 */ } }
@@ -316,6 +330,7 @@ function handleAgentNavigate(e: Event) {
 onMounted(() => {
   window.addEventListener('novgen:navigate', handleAgentNavigate)
   void refreshLibraryBooks()
+  restorePanelWidth({ cssVar: '--sidebar-width', storageKey: 'novgen.ui.sidebarWidth', min: SIDEBAR_MIN, max: SIDEBAR_MAX, defaultWidth: SIDEBAR_DEFAULT })
 })
 onUnmounted(() => {
   window.removeEventListener('novgen:navigate', handleAgentNavigate)
@@ -506,6 +521,19 @@ code, pre, .mono { font-family: var(--font-mono); }
   flex-direction: column;
   z-index: 10;
   transition: transform 0.25s ease;
+}
+
+.sidebar-resize-handle {
+  width: 4px;
+  min-width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  z-index: 11;
+}
+.sidebar-resize-handle:hover,
+.sidebar-resize-handle:active {
+  background: var(--accent);
 }
 
 .sidebar-logo {
@@ -855,6 +883,9 @@ code, pre, .mono { font-family: var(--font-mono); }
   }
   .hamburger-btn {
     display: flex;
+  }
+  .sidebar-resize-handle {
+    display: none;
   }
 }
 </style>

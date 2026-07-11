@@ -3,7 +3,7 @@
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
-import { readSharedFile, writeSharedFile, exportTextFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile, searchWeb } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
@@ -293,7 +293,8 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   forget: ['agent_memory.json'],
   switch_profile: ['agent_memory.json'],
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
-  rename_book: ['auto_novel_state.json', 'library_index.json']
+  rename_book: ['auto_novel_state.json', 'library_index.json'],
+  web_search: []
 }
 
 /** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
@@ -325,6 +326,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'switch_profile': return `切换记忆档案（${String(a.profile ?? '')}）`
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
+    case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
     default: return name
   }
 }
@@ -458,6 +460,8 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return drawChapter(Number(a.number), a.count !== undefined ? Number(a.count) : undefined)
     case 'rename_book':
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
+    case 'web_search':
+      return await webSearch(String(a.query))
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -526,6 +530,21 @@ async function readChapter(number: number): Promise<ActionOutcome> {
     observation: `第 ${number} 章《${chapter.title}》正文节选（前 ${preview.length} 字）：\n${preview}`,
     followUp: true
   }
+}
+
+/** web_search：DuckDuckGo Lite 联网搜索，observation 里如实列出标题+完整 URL，失败不吞、原样报错。 */
+async function webSearch(query: string): Promise<ActionOutcome> {
+  let resp
+  try {
+    resp = await searchWeb(query, 5)
+  } catch (e: any) {
+    return { observation: `搜索失败：${e?.message || e}` }
+  }
+  if (!resp.results.length) {
+    return { observation: `搜索「${query}」未找到相关结果${resp.note ? `（${resp.note}）` : ''}`, followUp: true }
+  }
+  const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}`)
+  return { observation: `搜索「${query}」找到 ${resp.results.length} 条：\n${lines.join('\n')}`, followUp: true }
 }
 
 /** draw_chapter：并行抽 N 稿供公子挑选，不落盘。长操作（1-2 分钟）先垫一条 note 再等结果。 */

@@ -178,9 +178,22 @@
         <pre class="preview-body">{{ previewText }}</pre>
       </div>
 
+      <div class="assets-resize-handle" v-if="assetsOpen" @pointerdown="assetsResize.onDown"></div>
       <!-- Right: assets panel -->
       <aside class="assets-panel" :class="{ open: assetsOpen }">
         <div class="assets-header">{{ isArchivedBookActive ? '藏本资产（只读）' : '作品资产' }}</div>
+
+        <!-- 近期变更：最近 5 条带文件改动的工具操作，新→旧 -->
+        <div class="recent-changes" v-if="recentToolChanges.length">
+          <div class="asset-section-title">近期变更</div>
+          <div class="recent-change-item" v-for="m in recentToolChanges" :key="m.id">
+            <span class="recent-change-name">{{ m.tool!.name }}</span>
+            <span class="recent-change-files">
+              <span class="file-chip" v-for="f in m.tool!.files" :key="f">{{ f }}</span>
+            </span>
+          </div>
+          <div class="asset-divider"></div>
+        </div>
 
         <!-- 归档书：读快照资产，旧归档没有 assets 字段就提示一句 -->
         <div class="assets-scroll" v-if="isArchivedBookActive">
@@ -305,6 +318,7 @@ import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
 import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type StoryStatus } from '@/utils/storyCanon'
 import { formatWorldStateForPrompt } from '@/prompts/agents/longform'
 import ChapterDrawModal from '@/components/ChapterDrawModal.vue'
+import { usePanelWidth, restorePanelWidth } from '@/composables/usePanelWidth'
 
 // 资产预览文本化：直接给公子看可读文本，不看 JSON（复用喂 prompt 的现成格式化）
 function bibleToText(bible: unknown): string {
@@ -370,6 +384,24 @@ const libraryBooks = ref<Array<{ id?: string; title?: string }>>([])
 const messagesEl = ref<HTMLElement | null>(null)
 const assetsOpen = ref(true)
 const volumesCollapsed = ref(false)
+
+const ASSETS_MIN = 200
+const ASSETS_MAX = 420
+const ASSETS_DEFAULT = 260
+const assetsResize = usePanelWidth({
+  cssVar: '--assets-width',
+  storageKey: 'novgen.ui.assetsWidth',
+  min: ASSETS_MIN,
+  max: ASSETS_MAX,
+  defaultWidth: ASSETS_DEFAULT,
+  edge: 'left'
+})
+
+/** 近期变更：从消息里过滤带 tool.files 的 note，最近 5 条，新→旧。 */
+const recentToolChanges = computed(() => {
+  const list = chat.messages.value.filter(m => m.role === 'note' && m.tool?.files?.length)
+  return list.slice(-5).reverse()
+})
 
 const MESSAGE_WINDOW = 20
 const visibleCount = ref(MESSAGE_WINDOW)
@@ -648,6 +680,7 @@ onMounted(async () => {
     else if (Array.isArray(parsed?.books)) libraryBooks.value = parsed.books
   } catch { /* 没有藏本索引是正常状态 */ }
   window.addEventListener('novgen:new-book', handleNewBookEvent)
+  restorePanelWidth({ cssVar: '--assets-width', storageKey: 'novgen.ui.assetsWidth', min: ASSETS_MIN, max: ASSETS_MAX, defaultWidth: ASSETS_DEFAULT })
   await nextTick()
   scrollToBottom()
 })
@@ -1206,6 +1239,22 @@ onUnmounted(() => {
 .send-btn-round:disabled { opacity: 0.4; cursor: default; }
 .send-btn-round svg { width: 15px; height: 15px; }
 
+.assets-resize-handle {
+  width: 4px;
+  min-width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  z-index: 11;
+}
+.assets-resize-handle:hover,
+.assets-resize-handle:active {
+  background: var(--accent);
+}
+@media (max-width: 1023px) {
+  .assets-resize-handle { display: none; }
+}
+
 /* Assets panel — real open/close toggle at every width (not just narrow viewports) */
 .assets-panel {
   width: var(--assets-width);
@@ -1244,6 +1293,16 @@ onUnmounted(() => {
   padding: 10px 16px 6px;
   user-select: none;
 }
+.recent-changes { padding-top: 4px; }
+.recent-change-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 16px;
+  font-size: 12px;
+}
+.recent-change-name { color: var(--text-secondary); }
+.recent-change-files { display: flex; flex-wrap: wrap; gap: 4px; }
 .asset-empty-hint {
   padding: 16px;
   font-size: 12px;
