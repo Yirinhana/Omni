@@ -198,7 +198,9 @@ const projectTree = computed<ProjectNode[]>(() => {
   const nodes: ProjectNode[] = []
   const curId = currentBookId()
   const s = auto.state.value
-  if (s.seed) {
+  // curId 为 null（有 seed 但书没真正开跑，如回滚保种子态）时不渲染"当前书"节点：
+  // 它会以 id=null 冒领闲话桶的会话、并与闲话节点撞 key——用户实测的"同一会话出现在两个项目"就是这来的
+  if (s.seed && curId) {
     nodes.push({
       id: curId,
       title: s.outline?.title || s.seed.title || s.seed.seedSentence?.slice(0, 12) || '进行中',
