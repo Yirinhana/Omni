@@ -829,8 +829,10 @@ async function deleteArchivedBook(id: string): Promise<string> {
     if (!entry) return `未找到该藏本（id=${id}）`
     await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== id), null, 2))
     if (entry.file) await writeSharedFile(entry.file, '{}')
+    const wasActive = chatIndex.value.find(c => c.id === activeChatId.value)?.bookId === id
     await reparentChats(id, null)
     await refreshLibraryCache()
+    if (wasActive) await newConversation(null)
     return '藏本已删除（其名下对话已挪进「闲话」）'
   } catch (e: any) {
     return `删除失败：${e?.message || e}`
@@ -1184,14 +1186,18 @@ async function clickOption(opt: AgentQuickOption) {
     await ctl.cancel()
     await ctl.reset() // 自带备份 + 归档 + 清空全部状态文件
     const cleanup = await deleteArchivedBook(doomedId)
-    // 删除要删干净：reset 特意保留的 seed 对"删除"语义是残留（树上会留幽灵项目），清掉
+    // 删除要删干净：reset 特意保留的 seed 对"删除"语义是残留（树上会留幽灵项目），清掉；
+    // 出版镜像是藏本"当前书"的数据源，不清它藏本里书还在（用户实测投诉）
     await ctl.clearSeed()
+    try { await writeSharedFile('publishing_state.json', '{}') } catch { /* 清镜像失败不拦截 */ }
     // 该书名下的会话改挂"闲话"，不许留死 bookId（死绑定会让会话在树上无处认领、永久失联）
     await reparentChats(doomedId, null)
+    // 删完自动翻开新的一页：无挂靠新对话（旧对话在闲话里留档）
+    await newConversation(null)
     push({
       role: 'note',
-      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回；这本书的旧对话已挪进「闲话」`,
-      tool: { name: '删除当前书', status: 'ok', detail: '当前书删除', files: ['auto_novel_state.json', 'library_index.json'] }
+      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回；旧对话在「闲话」里留档，这是新开的一页`,
+      tool: { name: '删除当前书', status: 'ok', detail: '当前书删除', files: ['auto_novel_state.json', 'library_index.json', 'publishing_state.json'] }
     })
     return
   }
@@ -1308,6 +1314,8 @@ export function useAgentChat() {
     memoryStore: readonly(memoryStore),
     streamingText: readonly(streamingText),
     activeToolLabel: readonly(activeToolLabel),
+    libraryCache: readonly(libraryCache),
+    refreshLibraryCache,
     activeChatId: readonly(activeChatId),
     chatIndex: readonly(chatIndex),
     drawResult: readonly(drawResult),

@@ -398,7 +398,7 @@ function startNewBook() {
 const draft = ref('')
 const previewTitle = ref('')
 const previewText = ref('')
-const libraryBooks = ref<Array<{ id?: string; title?: string }>>([])
+const libraryBooks = chat.libraryCache
 const messagesEl = ref<HTMLElement | null>(null)
 const assetsOpen = ref(true)
 const volumesCollapsed = ref(false)
@@ -740,12 +740,7 @@ onMounted(async () => {
   if (!factoryConfig.loaded) { try { await factoryConfig.loadConfig() } catch { /* 用默认 */ } }
   await auto.loadPersistedState()
   await chat.loadChatState()
-  try {
-    const raw = await readSharedFile('library_index.json')
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed)) libraryBooks.value = parsed
-    else if (Array.isArray(parsed?.books)) libraryBooks.value = parsed.books
-  } catch { /* 没有藏本索引是正常状态 */ }
+  await chat.refreshLibraryCache()
   window.addEventListener('novgen:new-book', handleNewBookEvent)
   restorePanelWidth({ cssVar: '--assets-width', storageKey: 'novgen.ui.assetsWidth', min: ASSETS_MIN, max: ASSETS_MAX, defaultWidth: ASSETS_DEFAULT })
   await nextTick()

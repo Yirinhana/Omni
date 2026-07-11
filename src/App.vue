@@ -179,7 +179,8 @@ interface ProjectNode {
   chats: Array<{ id: string; title: string; updatedAt: string }>
 }
 
-const libraryBooks = ref<LibraryBookEntry[]>([])
+// 共享书库缓存（useAgentChat 单例）：砚秋删书/归档后这里即时响应，不用切页刷新
+const libraryBooks = chat.libraryCache
 const expandedProjects = ref<Set<string>>(new Set())
 
 function projectKey(id: string | null): string {
@@ -187,11 +188,7 @@ function projectKey(id: string | null): string {
 }
 
 async function refreshLibraryBooks() {
-  try {
-    const raw = await readSharedFile('library_index.json')
-    const parsed = JSON.parse(raw)
-    libraryBooks.value = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.books) ? parsed.books : []
-  } catch { libraryBooks.value = [] }
+  await chat.refreshLibraryCache()
 }
 
 function currentBookId(): string | null {
