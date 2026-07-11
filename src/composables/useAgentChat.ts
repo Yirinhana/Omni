@@ -3,7 +3,7 @@
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
-import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, readUserFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
@@ -203,12 +203,20 @@ async function refreshLibraryCache() {
   } catch { libraryCache.value = [] }
 }
 
+/** 一条用户消息最多引出的连续 LLM 轮数（含督促与工具后续谈），防循环烧钱。 */
+const MAX_CHAIN_DEPTH = 4
+
+/** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
+function isGuardNote(m: ChatMessage): boolean {
+  return m.role === 'note' && !m.tool && /^（(上一轮未附带|砚秋没接上|砚秋两次都没能)/.test(m.text)
+}
+
 async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
   const history: Array<{ role: string; content: string }> = []
   if (historySummary.value) {
     history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
   }
-  history.push(...messages.value.slice(-MAX_TURNS_IN_PROMPT).map(m => ({
+  history.push(...messages.value.slice(-MAX_TURNS_IN_PROMPT).filter(m => !isGuardNote(m)).map(m => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
     content: m.role === 'note' ? `【系统观察】${m.text}` : m.text
   })))
@@ -253,10 +261,10 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     const brokePromise = PROMISE_RE.test(turn.reply)
     const ignoredCommand = USER_COMMAND_RE.test(lastUser)
     if (brokePromise || ignoredCommand) {
-      if (depth === 0) {
+      if (depth < MAX_CHAIN_DEPTH - 1) {
         push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
-        await runAgentTurn(1, `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；确实不该动工具（比如只是答疑）就在 reply 里向公子说明缘由，不要含糊。`)
-      } else if (depth === 1) {
+        await runAgentTurn(depth + 1, `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；确实不该动工具（比如只是答疑）就在 reply 里向公子说明缘由，不要含糊。`)
+      } else if (depth === MAX_CHAIN_DEPTH - 1) {
         // 自纠一轮仍不带 action（实测 flash 会陷入 <think> 把 JSON 忘了）。
         // 只读的搜索类指令系统直接替她执行——搜索无副作用，代劳零风险
         const searchMatch = lastUser.match(/(?:搜索?一?[下次]|搜索|再搜|帮我查|查一?下)[：:，,]?\s*(.*)/)
@@ -271,12 +279,12 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
           push({ role: 'note', text: `（砚秋没接上指令，系统代为执行搜索：${query}）` })
           const outcome = await runToolAndLog({ name: 'web_search', args: { query } })
           if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
-          await runAgentTurn(2, `系统已代你执行了搜索，结果如下，请基于结果向公子汇报（这次只需 reply，不用 action）：\n${outcome.observation || '（无结果）'}`)
+          await runAgentTurn(MAX_CHAIN_DEPTH, `系统已代你执行了搜索，结果如下，请基于结果向公子汇报（这次只需 reply，不用 action）：\n${outcome.observation || '（无结果）'}`)
         } else {
           push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
         }
       }
-      // depth>=2 不再追问，避免循环烧钱
+      // 链深耗尽不再追问，避免循环烧钱
     }
     return
   }
@@ -286,8 +294,10 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
   // quick options 按钮，note 垫底会把按钮（比如 cancel 的〔确认停止〕）盖没，点不到。
   if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
   push({ role: 'assistant', text: turn.reply, options: outcome.options || turn.options, seedDraft: outcome.seedDraft })
-  if (outcome.followUp && outcome.observation && depth === 0) {
-    await runAgentTurn(1, outcome.observation)
+  // followUp 允许到链深上限前：搜索经督促轮执行后还要读网页/总结的后续轮，
+  // 卡太浅会"搜完就哑"（实测断链点）。MAX_CHAIN_DEPTH 防循环烧钱。
+  if (outcome.followUp && outcome.observation && depth < MAX_CHAIN_DEPTH - 1) {
+    await runAgentTurn(depth + 1, outcome.observation)
   }
 }
 
@@ -317,6 +327,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rename_book: ['auto_novel_state.json', 'library_index.json'],
   web_search: [],
+  web_fetch: [],
   import_style: ['factory_config.json'],
   import_skill: ['agent_skills.json']
 }
@@ -351,6 +362,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
     case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
+    case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
     case 'import_skill': return '导入技能文件'
     default: return name
@@ -488,6 +500,15 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     case 'web_search':
       return await webSearch(String(a.query))
+    case 'web_fetch': {
+      const url = String(a.url)
+      try {
+        const text = await fetchWebPage(url)
+        return { observation: `网页正文（${url}）：\n${text}`, followUp: true }
+      } catch (e: any) {
+        return { observation: `读取网页失败（${url}）：${e?.message || e}` }
+      }
+    }
     case 'import_style':
       return await importStyle(String(a.path))
     case 'import_skill':

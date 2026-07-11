@@ -82,6 +82,66 @@ fn parse_ddg_html(html: &str, max: usize) -> Vec<serde_json::Value> {
     results
 }
 
+/// 读取网页正文：搜索只给标题摘要，这个命令让砚秋能点进链接读全文再综合作答。
+/// 同 search_web 的理由用系统 curl（-L 跟随重定向）；HTML 剥标签 + 空白折叠，
+/// 上限 12000 字符（超出截断并标注）。
+#[tauri::command]
+pub async fn fetch_web_page(url: String) -> Result<String, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("只支持 http/https 链接".to_string());
+    }
+    let output = tokio::process::Command::new("curl")
+        .args([
+            "-s", "-m", "20", "-L", "--max-redirs", "5",
+            "-x", "http://127.0.0.1:3067",
+            "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "-H", "Accept-Language: zh-CN,zh;q=0.9",
+            &url,
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("网页请求失败（curl 不可用）: {}", e))?;
+    if !output.status.success() {
+        tracing::warn!(target = "omni::search", code = ?output.status.code(), %url, "fetch_web_page curl failed");
+        return Err("网页请求失败（网络或代理不可达）".to_string());
+    }
+    let html = String::from_utf8_lossy(&output.stdout).to_string();
+    let text = extract_page_text(&html);
+    if text.trim().is_empty() {
+        return Err("该页面没有可读正文（可能需要登录或是纯脚本页面）".to_string());
+    }
+    const CAP: usize = 12000;
+    let clipped: String = text.chars().take(CAP).collect();
+    let suffix = if text.chars().count() > CAP { "\n…（后文已截断）" } else { "" };
+    Ok(format!("{}{}", clipped, suffix))
+}
+
+/// HTML → 可读文本：剥 script/style 块、剥标签、折叠空白。纯函数，可测。
+fn extract_page_text(html: &str) -> String {
+    let re_script = regex::Regex::new(r"(?is)<script[\s\S]*?</script\s*>").unwrap();
+    let re_style = regex::Regex::new(r"(?is)<style[\s\S]*?</style\s*>").unwrap();
+    let no_script = re_script.replace_all(html, " ").into_owned();
+    let cleaned = re_style.replace_all(&no_script, " ").into_owned();
+    let stripped = strip_html(&cleaned);
+    let decoded = decode_entities(&stripped);
+    // 折叠空白：连续空格/换行压成单个，保留段落感（两个以上换行留一个空行）
+    let mut out = String::with_capacity(decoded.len());
+    let mut blank_run = 0usize;
+    for line in decoded.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            blank_run += 1;
+            if blank_run == 1 { out.push('\n') }
+        } else {
+            blank_run = 0;
+            let collapsed = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            out.push_str(&collapsed);
+            out.push('\n');
+        }
+    }
+    out.trim().to_string()
+}
+
 fn extract_between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let si = s.find(start)? + start.len();
     let rest = &s[si..];
@@ -137,5 +197,24 @@ mod tests {
     fn respects_max_and_empty() {
         assert_eq!(parse_ddg_html(SAMPLE, 1).len(), 1);
         assert!(parse_ddg_html("<html>anomaly-modal</html>", 5).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::extract_page_text;
+
+    #[test]
+    fn strips_scripts_and_collapses() {
+        let html = "<html><head><style>.a{color:red}</style><script>var x=1;</script></head><body><h1>黄金三章</h1>\n\n\n<p>第一章  要有  钩子</p></body></html>";
+        let t = extract_page_text(html);
+        assert!(t.contains("黄金三章"));
+        assert!(t.contains("第一章 要有 钩子"));
+        assert!(!t.contains("color:red") && !t.contains("var x"));
+    }
+
+    #[test]
+    fn empty_for_script_only_page() {
+        assert!(extract_page_text("<script>app()</script>").is_empty());
     }
 }

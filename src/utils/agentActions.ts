@@ -30,6 +30,7 @@ export type AgentActionName =
   | 'draw_chapter'
   | 'rename_book'
   | 'web_search'
+  | 'web_fetch'
   | 'import_style'
   | 'import_skill'
 
@@ -39,7 +40,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'draw_chapter', 'rename_book', 'web_search', 'import_style', 'import_skill'
+  'archive_book', 'draw_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -153,6 +154,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'web_search':
       return typeof args.query === 'string' && args.query.trim() ? null : 'web_search 缺少 query'
+    case 'web_fetch':
+      return typeof args.url === 'string' && /^https?:\/\//.test(args.url) ? null : 'web_fetch 的 url 必须是 http(s) 链接'
     case 'import_style':
       return isAbsoluteFilePath(args.path) ? null : 'import_style 缺少有效的绝对路径 path'
     case 'import_skill': {

@@ -182,6 +182,11 @@ export async function searchWeb(query: string, maxResults?: number): Promise<Sea
   }
 }
 
+/** 读取网页正文（剥标签后的可读文本，上限 12000 字符）。 */
+export async function fetchWebPage(url: string): Promise<string> {
+  return invoke<string>('fetch_web_page', { url })
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // 元信息 / 诊断
 // ─────────────────────────────────────────────────────────────────────

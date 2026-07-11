@@ -193,6 +193,7 @@ pub fn run() {
             state::export_text_file,
             state::read_user_file,
             search::search_web,
+            search::fetch_web_page,
             state::save_production_chapters,
             state::load_production_chapters,
             list_agents,
