@@ -143,7 +143,24 @@
                 新书
               </button>
               <div class="toolbar-spacer"></div>
-              <router-link class="model-tag" to="/config">{{ conciergeModel }}</router-link>
+              <div class="model-picker">
+                <button class="model-tag" @click.stop="modelMenuOpen = !modelMenuOpen">{{ conciergeModel }}
+                  <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="model-menu" v-if="modelMenuOpen">
+                  <div
+                    class="model-item"
+                    v-for="opt in MODEL_OPTIONS"
+                    :key="opt.provider + opt.model"
+                    :class="{ active: opt.model === conciergeModel }"
+                    @click="pickModel(opt)"
+                  >
+                    <span class="model-item-name">{{ opt.model }}</span>
+                    <span class="model-item-provider">{{ opt.label }}</span>
+                  </div>
+                  <router-link class="model-item model-item-more" to="/config" @click="modelMenuOpen = false">更多设置…</router-link>
+                </div>
+              </div>
               <button class="send-btn-round" :disabled="chat.busy.value || !draft.trim()" @click="send" aria-label="发送">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
               </button>
@@ -324,6 +341,23 @@ const state = auto.state
 const isRunning = auto.isRunning
 const canResume = auto.canResume
 const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
+
+// 砚秋模型快捷切换：key 都在凭据管理器里，选完即生效，不用去设色页填任何东西
+const MODEL_OPTIONS = [
+  { provider: 'minimax' as const, model: 'MiniMax-M3', label: 'MiniMax' },
+  { provider: 'minimax' as const, model: 'MiniMax-M2.7', label: 'MiniMax' },
+  { provider: 'deepseek' as const, model: 'deepseek-v4-pro', label: 'DeepSeek' },
+  { provider: 'deepseek' as const, model: 'deepseek-v4-flash', label: 'DeepSeek' }
+]
+const modelMenuOpen = ref(false)
+async function pickModel(opt: { provider: 'minimax' | 'deepseek'; model: string }) {
+  modelMenuOpen.value = false
+  const cfg = factoryConfig.config.roles.concierge
+  cfg.provider = opt.provider
+  cfg.model = opt.model
+  try { await factoryConfig.saveConfig() } catch (e) { console.error('[AgentStudio] save model failed', e) }
+}
+function closeModelMenu() { modelMenuOpen.value = false }
 
 function startNewBook() {
   void chat.sendUserMessage('我想开一本新书')
@@ -603,6 +637,8 @@ function handleNewBookEvent() {
 }
 
 onMounted(async () => {
+  window.addEventListener('click', closeModelMenu)
+  if (!factoryConfig.loaded) { try { await factoryConfig.loadConfig() } catch { /* 用默认 */ } }
   await auto.loadPersistedState()
   await chat.loadChatState()
   try {
@@ -623,6 +659,7 @@ onActivated(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('novgen:new-book', handleNewBookEvent)
+  window.removeEventListener('click', closeModelMenu)
 })
 </script>
 
@@ -1120,6 +1157,37 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .model-tag:hover { background: var(--accent-subtle); color: var(--text); }
+.model-tag { border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.model-picker { position: relative; }
+.model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  min-width: 190px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+  z-index: 40;
+}
+.model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+}
+.model-item:hover { background: var(--accent-subtle); }
+.model-item.active .model-item-name { color: var(--accent); font-weight: 600; }
+.model-item-name { font-family: var(--font-mono); }
+.model-item-provider { font-size: 10px; color: var(--text-muted); }
+.model-item-more { justify-content: center; color: var(--text-muted); border-top: 1px solid var(--border); border-radius: 0; margin-top: 2px; }
 .send-btn-round {
   width: 30px;
   height: 30px;
