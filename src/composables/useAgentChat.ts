@@ -244,17 +244,39 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
       await runAgentTurn(1, `你上一轮想调用的工具未通过校验（${turn.problems.join('；')}），并没有执行。请修正参数重试；若缺少信息（如书的 id，见状态摘要的藏本书库），先向公子确认，不要假装已办妥。`)
       return
     }
-    // 空口应承检测（实测坑：M3 会在 reply 里宣称"发起删除，系统会让公子二次确认"
-    // 而 action 为 null——什么都没执行）。命中承诺句式就回填揭穿，让她带上 action 重来
-    const PROMISE_RE = /二次确认|已发起|正在发起|这就去办|这便[去发办]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就/
-    if (PROMISE_RE.test(turn.reply)) {
+    // 空口应承检测，双通道（实测：单靠承诺句式清单是打地鼠，"小女子再试一回"就绕过了）：
+    // ① 她嘴上承诺（承诺句式命中）；② 用户明确下了动作指令（搜/删/读/导出…）而她没带 action。
+    // 任一命中都回填逼她重发带 action 的回合。
+    const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
+    const lastUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+    const USER_COMMAND_RE = /搜一?[下次]|搜索|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换到|记一条|记住|导入/
+    const brokePromise = PROMISE_RE.test(turn.reply)
+    const ignoredCommand = USER_COMMAND_RE.test(lastUser)
+    if (brokePromise || ignoredCommand) {
       if (depth === 0) {
         push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
-        await runAgentTurn(1, '你上一轮宣称要执行操作，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；若参数不全就直接问公子。')
-      } else {
-        // 自纠一轮后仍在空口应承：如实向公子交代，不再无限追问烧钱
-        push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
+        await runAgentTurn(1, `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；确实不该动工具（比如只是答疑）就在 reply 里向公子说明缘由，不要含糊。`)
+      } else if (depth === 1) {
+        // 自纠一轮仍不带 action（实测 flash 会陷入 <think> 把 JSON 忘了）。
+        // 只读的搜索类指令系统直接替她执行——搜索无副作用，代劳零风险
+        const searchMatch = lastUser.match(/(?:搜索?一?[下次]|搜索|再搜|帮我查|查一?下)[：:，,]?\s*(.*)/)
+        let salvageQuery = searchMatch?.[1]?.replace(/试试|一次|吧$/g, '').trim() || ''
+        if (searchMatch && !salvageQuery) {
+          // "再搜一次试试"这类不带关键词的指令：翻最近的搜索日志复用上回的关键词
+          const lastSearchLog = [...messages.value].reverse().find(m => m.tool && m.tool.name.startsWith('联网搜索'))
+          salvageQuery = lastSearchLog?.tool?.name.match(/「(.+?)」/)?.[1] || ''
+        }
+        if (searchMatch && salvageQuery) {
+          const query = salvageQuery.slice(0, 60)
+          push({ role: 'note', text: `（砚秋没接上指令，系统代为执行搜索：${query}）` })
+          const outcome = await runToolAndLog({ name: 'web_search', args: { query } })
+          if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
+          await runAgentTurn(2, `系统已代你执行了搜索，结果如下，请基于结果向公子汇报（这次只需 reply，不用 action）：\n${outcome.observation || '（无结果）'}`)
+        } else {
+          push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
+        }
       }
+      // depth>=2 不再追问，避免循环烧钱
     }
     return
   }
