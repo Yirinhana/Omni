@@ -207,7 +207,19 @@ async function refreshLibraryCache() {
 const MAX_CHAIN_DEPTH = 4
 
 /** 用户消息里的行动动词：命中即视为行动指令（事前提醒 + 事后督促共用）。 */
-const COMMAND_INTENT_RE = /搜一?[下次]|搜索|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换到|记一条|记住|导入/
+/** 祈使开头：指令通常这么起头（可带称呼/客套前缀）。命中即视为指令，哪怕话题里有问号。 */
+const IMPERATIVE_START_RE = /^(砚秋[，,、\s]*)?(请|麻烦)?(帮我|给我|替我|去|再)?(搜索?|查|读第?|删除?|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换|记一条|记住|导入)/
+/** 句中动词（弱信号）：裸"搜索/记住"这类名词化用法已剔除（实测把"你有搜索的能力？"当指令，垃圾查询）。 */
+const COMMAND_VERB_RE = /搜一?[下次]|搜索[：:]|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|暂停|继续写|停止|停掉|换成|切换到|记一条|导入/
+/** 疑问句豁免（只作用于弱信号）：以问收尾或含明确疑问结构的是提问不是指令。 */
+const QUESTION_RE = /[？?]\s*$|[吗么呢]\s*[？?！]?\s*$|有没有|是不是|能不能|会不会|是否/
+
+/** 行动指令判定：祈使开头强判；否则动词命中且非疑问句。 */
+function looksLikeCommand(text: string): boolean {
+  const t = text.trim()
+  if (IMPERATIVE_START_RE.test(t)) return true
+  return COMMAND_VERB_RE.test(t) && !QUESTION_RE.test(t)
+}
 
 /** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
 function isGuardNote(m: ChatMessage): boolean {
@@ -275,9 +287,10 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
     // 任一命中都回填逼她重发带 action 的回合。
     const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
     const lastUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
-    const USER_COMMAND_RE = COMMAND_INTENT_RE
+
     const brokePromise = PROMISE_RE.test(turn.reply)
-    const ignoredCommand = USER_COMMAND_RE.test(lastUser)
+    // 指令忽略检测只在链首打一次：同一条 lastUser 在链条深处反复触发会把她的正确解释也打成失信（实测督促循环）
+    const ignoredCommand = depth === 0 && looksLikeCommand(lastUser)
     if (brokePromise || ignoredCommand) {
       if (depth < MAX_CHAIN_DEPTH - 1) {
         push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
@@ -293,7 +306,8 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
           const lastSearchLog = [...messages.value].reverse().find(m => m.tool && m.tool.name.startsWith('联网搜索'))
           salvageQuery = lastSearchLog?.tool?.name.match(/「(.+?)」/)?.[1] || ''
         }
-        if (searchMatch && salvageQuery) {
+        // 卫生检查：太短或问号结尾的多半是切分事故（实测把"的能力？"搜了出去），宁可不代劳
+        if (searchMatch && salvageQuery && salvageQuery.length >= 4 && !/[？?]$/.test(salvageQuery)) {
           const query = salvageQuery.slice(0, 60)
           push({ role: 'note', text: `（砚秋没接上指令，系统代为执行搜索：${query}）` })
           const outcome = await runToolAndLog({ name: 'web_search', args: { query } })
@@ -1050,7 +1064,7 @@ async function sendUserMessage(text: string) {
   busy.value = true
   try {
     // 事前提醒优于事后督促：检测到行动指令就先压一句，砍掉"先空承诺再被督促"的那轮浪费
-    const hint = COMMAND_INTENT_RE.test(t)
+    const hint = looksLikeCommand(t)
       ? '公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）；确实无需动工具就在 reply 里说明缘由。'
       : undefined
     await runAgentTurn(0, hint)
