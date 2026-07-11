@@ -28,6 +28,7 @@ export type AgentActionName =
   | 'forget'
   | 'switch_profile'
   | 'archive_book'
+  | 'set_approval_mode'
   | 'draw_chapter'
   | 'rename_book'
   | 'web_search'
@@ -41,7 +42,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'draw_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
+  'archive_book', 'set_approval_mode', 'draw_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -98,6 +99,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       if (typeof args.instruction !== 'string' || !args.instruction.trim()) return 'update_volume_outline 缺少 instruction'
       return null
     }
+    case 'set_approval_mode':
+      return ['step', 'auto'].includes(String(args.mode)) ? null : 'set_approval_mode 的 mode 必须是 step 或 auto'
     case 'set_volume_review':
       return typeof args.enabled === 'boolean' ? null : 'set_volume_review 的 enabled 必须是布尔值'
     case 'add_skill': {

@@ -143,6 +143,10 @@
                 新书
               </button>
               <div class="toolbar-spacer"></div>
+              <button class="approval-pill" :class="{ auto: approvalMode === 'auto' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '全自动：点击切回逐步审批' : '逐步审批：圣经/大纲/每章都会停下等你过目，点击切完全访问'">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                {{ approvalMode === 'auto' ? '完全访问' : '逐步审批' }}
+              </button>
               <div class="model-picker">
                 <button class="model-tag" @click.stop="modelMenuOpen = !modelMenuOpen">{{ conciergeModel }}
                   <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -173,9 +177,15 @@
       <div class="preview-col" v-if="previewTitle">
         <div class="preview-head">
           <strong>{{ previewTitle }}</strong>
-          <button class="btn" @click="closePreview">关闭</button>
+          <span class="preview-actions">
+            <button class="btn" v-if="previewEditable && !previewEditing" @click="beginPreviewEdit">编辑</button>
+            <button class="btn btn-primary" v-if="previewEditing" @click="savePreviewEdit">保存</button>
+            <button class="btn" v-if="previewEditing" @click="previewEditing = false">取消</button>
+            <button class="btn" @click="closePreview">关闭</button>
+          </span>
         </div>
-        <pre class="preview-body">{{ previewText }}</pre>
+        <textarea class="preview-editor" v-if="previewEditing" v-model="previewDraft"></textarea>
+        <pre class="preview-body" v-else>{{ previewText }}</pre>
       </div>
 
       <div class="assets-resize-handle" v-if="assetsOpen" @pointerdown="assetsResize.onDown"></div>
@@ -312,7 +322,7 @@ import { ref, computed, onMounted, onUnmounted, onActivated, watch, nextTick } f
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
-import { readSharedFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { renderMdLite } from '@/utils/mdLite'
 import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
 import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type StoryStatus } from '@/utils/storyCanon'
@@ -355,6 +365,14 @@ const state = auto.state
 const isRunning = auto.isRunning
 const canResume = auto.canResume
 const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
+
+// 权限模式：默认逐步审批（一章一停、一设定一停），完全访问才全自动
+const approvalMode = computed(() => state.value.approvalMode || 'step')
+async function toggleApproval() {
+  const next = approvalMode.value === 'auto' ? 'step' : 'auto'
+  localStorage.setItem('novgen.ui.approvalMode', next)
+  await auto.setApprovalMode(next)
+}
 
 // 砚秋模型快捷切换：key 都在凭据管理器里，选完即生效，不用去设色页填任何东西
 const MODEL_OPTIONS = [
@@ -521,6 +539,7 @@ function onComposerKeydown(e: KeyboardEvent) {
 }
 
 async function openBible() {
+  previewKind.value = isArchivedBookActive.value ? 'readonly' : 'bible'
   previewTitle.value = '设定圣经'
   try {
     const raw = await readSharedFile('studio_bible.json')
@@ -529,14 +548,17 @@ async function openBible() {
   } catch { previewText.value = '（读取失败）' }
 }
 function openCanon() {
+  previewKind.value = isArchivedBookActive.value ? 'readonly' : 'canon'
   previewTitle.value = '故事圣经'
   previewText.value = canonToText(state.value.canon, state.value.canonStatus)
 }
 function openWorldState() {
+  previewKind.value = 'readonly'
   previewTitle.value = '世界状态'
   previewText.value = worldStateToText(state.value.worldState)
 }
 function openVolume(i: number) {
+  previewKind.value = 'readonly'
   const v = state.value.volumes[i]
   previewTitle.value = `第 ${v.number} 卷《${v.title}》卷纲`
   previewText.value = [
@@ -548,6 +570,8 @@ function openVolume(i: number) {
 function openChapter(index: number) {
   const c = state.value.chapters.find(x => x.index === index)
   if (!c) return
+  previewKind.value = 'chapter'
+  previewChapterIndex.value = index
   previewTitle.value = `第 ${index + 1} 章《${c.title}》（${c.wordCount} 字）`
   previewText.value = c.content || '（本章生成失败，无正文）'
 }
@@ -555,6 +579,49 @@ function openChapter(index: number) {
 function closePreview() {
   previewTitle.value = ''
   previewText.value = ''
+  previewEditing.value = false
+  previewKind.value = 'readonly'
+}
+
+// ── 分栏手动编辑：章节改正文，圣经/canon 改原始 JSON（校验后落盘）────────
+const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon'>('readonly')
+const previewChapterIndex = ref(-1)
+const previewEditing = ref(false)
+const previewDraft = ref('')
+const previewEditable = computed(() => previewKind.value !== 'readonly')
+
+async function beginPreviewEdit() {
+  if (previewKind.value === 'chapter') {
+    const c = state.value.chapters.find(x => x.index === previewChapterIndex.value)
+    previewDraft.value = c?.content || ''
+  } else if (previewKind.value === 'bible') {
+    try { previewDraft.value = await readSharedFile('studio_bible.json') } catch { previewDraft.value = '{}' }
+  } else if (previewKind.value === 'canon') {
+    previewDraft.value = JSON.stringify(state.value.canon, null, 2)
+  }
+  previewEditing.value = true
+}
+
+async function savePreviewEdit() {
+  try {
+    if (previewKind.value === 'chapter') {
+      await auto.updateChapterContent(previewChapterIndex.value, previewDraft.value)
+      previewText.value = previewDraft.value
+      previewTitle.value = previewTitle.value.replace(/（\d+ 字）/, `（${previewDraft.value.length} 字）`)
+    } else if (previewKind.value === 'bible') {
+      const parsed = JSON.parse(previewDraft.value)
+      await writeSharedFile('studio_bible.json', JSON.stringify(parsed, null, 2))
+      previewText.value = bibleToText(parsed)
+    } else if (previewKind.value === 'canon') {
+      const parsed = JSON.parse(previewDraft.value)
+      if (!Array.isArray(parsed?.cards)) throw new Error('canon 缺少 cards 数组')
+      await auto.saveCanonEdits(parsed)
+      previewText.value = canonToText(parsed, state.value.canonStatus)
+    }
+    previewEditing.value = false
+  } catch (e: any) {
+    alert('保存失败：' + (e?.message || e))
+  }
 }
 
 // 归档书资产浏览：activeChat 的 bookId 若是藏本（非当前书），资产面板改读 library_<id>.json 快照
@@ -1075,6 +1142,13 @@ onUnmounted(() => {
   color: var(--text);
   flex-shrink: 0;
 }
+.preview-editor {
+  flex: 1; margin: 0; padding: 12px 16px;
+  border: none; outline: none; resize: none;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font-serif); font-size: 13px; line-height: 1.9;
+}
+.preview-actions { display: inline-flex; gap: 6px; }
 .preview-body {
   flex: 1;
   min-height: 0;
@@ -1190,6 +1264,15 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .model-tag:hover { background: var(--accent-subtle); color: var(--text); }
+.approval-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 4px 10px; margin-right: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-full);
+  background: transparent; color: var(--text-muted); cursor: pointer;
+  transition: all 0.15s; white-space: nowrap;
+}
+.approval-pill:hover { border-color: var(--accent); color: var(--text); }
+.approval-pill.auto { border-color: var(--warning); color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
 .model-tag { border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
 .model-picker { position: relative; }
 .model-menu {

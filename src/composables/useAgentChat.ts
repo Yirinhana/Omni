@@ -172,7 +172,8 @@ function currentDigest(): string {
   // 会话归属：让砚秋知道自己此刻在哪本书的项目里说话。
   // 归档书会话必须屏蔽管线 digest——否则她满脑子都是当前书的进度/观点，答非所问（用户实测投诉）
   const activeMeta = chatIndex.value.find(c => c.id === activeChatId.value)
-  const tail = `庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+  const tail = `权限模式：${s.approvalMode === 'auto' ? '完全访问（全自动）' : '逐步审批（圣经/大纲/每章停靠）'}
+庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
   if (activeMeta?.bookId && !(s.seed && activeMeta.bookId === currentBookLibraryId())) {
     const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
     const archLines = [
@@ -364,6 +365,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   toggle_skill: ['agent_skills.json'],
   update_role_config: ['factory_config.json'],
   delete_book: ['library_index.json', 'library_book_*.json'],
+  set_approval_mode: ['auto_novel_state.json'],
   archive_book: ['library_index.json', 'auto_novel_state.json', 'publishing_state.json'],
   export_book: [],
   remember: ['agent_memory.json'],
@@ -398,6 +400,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'update_role_config': return `调整角色配置（${String(a.role ?? '')}）`
     case 'delete_book': return '删除书籍'
     case 'archive_book': return '归档当前书'
+    case 'set_approval_mode': return a.mode === 'auto' ? '切换为完全访问' : '切换为逐步审批'
     case 'export_book': return '导出书籍'
     case 'navigate_view': return '页面引路'
     case 'read_chapter': return `读取第 ${a.number ?? '?'} 章`
@@ -533,6 +536,10 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       memoryStore.value = switchProfile(memoryStore.value, String(a.profile))
       await persistMemory()
       return { observation: `档案已切至：${a.profile}` }
+    }
+    case 'set_approval_mode': {
+      await ctl.setApprovalMode(a.mode)
+      return { observation: a.mode === 'auto' ? '已切换为完全访问：后续圣经/大纲/章节不再逐项停靠（卷间停靠沿用原设置）' : '已切换为逐步审批：圣经、大纲、每章都会停下等公子过目' }
     }
     case 'archive_book': {
       const s = ctl.state.value
@@ -914,6 +921,33 @@ function startPhaseWatcher() {
           : '故事圣经定稿了，停靠等你过目。没问题就放行。',
         options: [{ label: '通过，继续', send: '__approve_canon__' }]
       })
+    } else if (p === 'awaiting-bible-review') {
+      push({
+        role: 'assistant',
+        text: '设定圣经出稿了，停靠等公子过目——右侧资产栏点「设定圣经」可看全文（可直接编辑保存）。要改哪里跟小女子说也行；没问题就放行。',
+        options: [{ label: '通过，继续', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
+      })
+    } else if (p === 'awaiting-outline-review') {
+      const isLongMode = s.volumes.length > 0
+      const outlineDigest = isLongMode
+        ? s.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）：${(v.opening || '').slice(0, 40)}`).join('\n')
+        : (s.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('\n')
+      push({
+        role: 'assistant',
+        text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}\n要调整直接说；没问题就放行开写。`,
+        options: [{ label: '通过，开写', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
+      })
+    } else if (p === 'awaiting-chapter-review') {
+      const ch = s.chapters[s.chapters.length - 1]
+      push({
+        role: 'assistant',
+        text: `第 ${s.chapters.length} 章《${ch?.title || ''}》写完了（${ch?.wordCount || 0} 字）。\n概要：${(ch?.summary || '').slice(0, 120)}\n右侧点开可读全文、可手动修订。满意就放行写下一章。`,
+        options: [
+          { label: '通过，写下一章', send: '__approve_step__' },
+          { label: '重写这章', send: `第 ${s.chapters.length} 章重写一遍` },
+          { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }
+        ]
+      })
     } else if (p === 'awaiting-volume-review') {
       const vol = s.volumes[s.currentVolumeIndex]
       const next = s.volumes[s.currentVolumeIndex + 1]
@@ -1126,6 +1160,15 @@ async function clickOption(opt: AgentQuickOption) {
     push({ role: 'note', text: '已放行，开始写下一卷' })
     return
   }
+  if (opt.send === '__approve_step__') {
+    if (!['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(ctl.state.value.phase)) {
+      push({ role: 'note', text: '当前不在停靠态，这个按钮可能已过期' })
+      return
+    }
+    await ctl.resume()
+    push({ role: 'note', text: '已放行，管线继续' })
+    return
+  }
   if (opt.send.startsWith('__confirm_delete_book:')) {
     const id = opt.send.slice('__confirm_delete_book:'.length, -2)
     const result = await deleteArchivedBook(id)
@@ -1182,7 +1225,8 @@ async function confirmSeed() {
   }
   pendingSeed.value = null
   push({ role: 'note', text: `发车：《${seed.title || '未定名'}》 ${seed.genre} · ${seed.targetChapters} 章 · ${seed.targetWordsPerChapter} 字/章 · 风格档 ${seed.marketStyle}` })
-  await auto().start(seed, { reviewCanon: true, volumeReview: true })
+  const mode = (localStorage.getItem('novgen.ui.approvalMode') === 'auto' ? 'auto' : 'step') as 'step' | 'auto'
+  await auto().start(seed, { reviewCanon: true, volumeReview: true, approvalMode: mode })
   // start() 完成后 startedAt 才落定，新书 id 由它派生：把当前开书会话改绑到新书项目，
   // 这样开书对话不再挂在"闲话"节点下，而是自动归入新书项目（用户投诉的根因）
   const newBookId = currentBookLibraryId()

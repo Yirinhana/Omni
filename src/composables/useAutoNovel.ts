@@ -73,6 +73,9 @@ export type AutoPhase =
   | 'building-canon'      // ★ 前置定稿故事 canon（家谱/角色/动机/反派计划）
   | 'awaiting-canon-review' // ★ 评审闸门：等用户过目 canon
   | 'awaiting-volume-review' // ★ 卷间停靠：本卷写完等用户检阅
+  | 'awaiting-bible-review'   // ★ 逐步审批：设定圣经出稿等用户过目
+  | 'awaiting-outline-review' // ★ 逐步审批：大纲/卷纲出稿等用户过目
+  | 'awaiting-chapter-review' // ★ 逐步审批：每章写完等用户放行
   | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
   | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
   | 'writing-chapters'
@@ -186,6 +189,7 @@ export interface AutoNovelState {
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
   viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
+  approvalMode: 'step' | 'auto'   // 权限模式：step=逐步审批(圣经/大纲/每章都停靠), auto=完全访问全自动
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
 }
 
@@ -214,6 +218,7 @@ function createInitialState(): AutoNovelState {
     canonActions: [],
     viewpoints: [],
     reviewCanon: false,
+    approvalMode: 'step',
     volumeReview: false
   }
 }
@@ -288,7 +293,7 @@ async function loadPersistedState() {
     // 上次跑到一半应用被关：进行中的 phase 降级为 paused，让 UI 显示"继续"。
     // 必须覆盖全部"进行中"阶段——漏一个就会重启后卡死在假进行中界面
     // （审计实锤：building-canon/expanding-volume 曾被漏掉）。
-    // awaiting-canon-review / awaiting-volume-review 是合法停靠态，不降级。
+    // awaiting-*-review 系列（canon/volume/bible/outline/chapter）是合法停靠态，不降级。
     const runningPhases = ['building-world', 'building-canon', 'planning-outline', 'expanding-volume', 'writing-chapters']
     if (runningPhases.includes(parsed.phase)) {
       parsed.phase = 'paused'
@@ -1269,6 +1274,14 @@ async function runPipeline() {
         bibleText = ''
       }
       await persistState()
+      // 逐步审批：圣经出稿即停靠，等用户过目后放行（resume 重入会跳过已建圣经继续）
+      if (state.value.approvalMode === 'step' && bibleText) {
+        state.value.phase = 'awaiting-bible-review'
+        await persistState()
+        pushLog('逐步审批：设定圣经出稿，停靠等待过目')
+        running.value = false
+        return
+      }
     }
 
     // Phase 0.5: 前置定稿故事 canon（家谱/角色/动机/反派计划），供全书注入
@@ -1288,8 +1301,8 @@ async function runPipeline() {
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
-        // 评审闸门：开了就停下等用户 approveCanon()
-        if (state.value.reviewCanon) {
+        // 评审闸门：开了就停下等用户 approveCanon()；逐步审批模式强制停
+        if (state.value.reviewCanon || state.value.approvalMode === 'step') {
           state.value.phase = 'awaiting-canon-review'
           await persistState()
           running.value = false
@@ -1328,6 +1341,14 @@ async function runPipeline() {
         state.value.totalChapters = totalPlanned
         pushLog(`卷纲完成：${state.value.volumes.length} 卷、目标 ${totalPlanned} 章`)
         await persistState()
+        // 逐步审批：卷纲出稿即停靠（resume 重入时 volumes 已在，跳过重建）
+        if (state.value.approvalMode === 'step') {
+          state.value.phase = 'awaiting-outline-review'
+          await persistState()
+          pushLog('逐步审批：卷纲出稿，停靠等待过目')
+          running.value = false
+          return
+        }
       }
     } else if (!state.value.outline) {
       // 短篇：一次性 flat outline
@@ -1340,6 +1361,14 @@ async function runPipeline() {
       pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flatCount} 章`)
       state.value.totalChapters = flatCount
       await persistState()
+      // 逐步审批：大纲出稿即停靠
+      if (state.value.approvalMode === 'step') {
+        state.value.phase = 'awaiting-outline-review'
+        await persistState()
+        pushLog('逐步审批：大纲出稿，停靠等待过目')
+        running.value = false
+        return
+      }
     }
 
     // Phase 2: 逐章（长篇按卷 lazy 展开）
@@ -1791,6 +1820,16 @@ async function runPipeline() {
         await persistState()
       }
 
+      // 逐步审批：每章写完停靠（全书最后一章除外——那走 completed）。
+      // resume 重入从 chapters.length 继续，成本只是循环重进，安全
+      if (written && state.value.approvalMode === 'step' && i + 1 < state.value.totalChapters) {
+        state.value.phase = 'awaiting-chapter-review'
+        await persistState()
+        pushLog(`逐步审批：第 ${i + 1} 章写完，停靠等待放行`)
+        running.value = false
+        return
+      }
+
       // 卷间停靠：本卷最后一章写完且开了检阅，就停下等放行（agent 或旧 UI 的"继续"）
       if (written && isLong && state.value.volumeReview) {
         const locEnd = locateVolume(i)
@@ -1852,7 +1891,7 @@ export function useAutoNovel() {
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && !!state.value.seed) ||
-    ((state.value.phase === 'awaiting-volume-review') && !!state.value.seed) ||
+    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase) && !!state.value.seed) ||
     // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
     // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
     (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
@@ -1872,7 +1911,7 @@ export function useAutoNovel() {
     return Math.round((avg * remaining) / 1000)
   })
 
-  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean }) {
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean; approvalMode?: 'step' | 'auto' }) {
     if (!canStart.value) return
     // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
     // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
@@ -1906,6 +1945,7 @@ export function useAutoNovel() {
       retriesPerChapter: options?.retriesPerChapter ?? 3,
       reviewCanon: options?.reviewCanon ?? false,
       volumeReview: options?.volumeReview ?? false,
+      approvalMode: options?.approvalMode ?? 'step',
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
       startedAt: new Date().toISOString()
@@ -2004,6 +2044,29 @@ export function useAutoNovel() {
     state.value.volumeReview = enabled
     await persistState()
     pushLog(`卷间停靠检阅已${enabled ? '开启' : '关闭'}`)
+  }
+
+  /** 权限模式即时切换：step=逐步审批，auto=完全访问。停靠在审批 gate 上时切 auto 立即放行。 */
+  async function setApprovalMode(mode: 'step' | 'auto') {
+    state.value.approvalMode = mode
+    await persistState()
+    pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : '完全访问（全自动）'}`)
+    if (mode === 'auto' && ['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase)) {
+      await resume()
+    }
+  }
+
+  /** 直接改某章正文（分栏手动编辑用）：写回 + 持久化 + 镜像出版态。 */
+  async function updateChapterContent(index: number, content: string): Promise<boolean> {
+    const at = state.value.chapters.findIndex(c => c.index === index)
+    if (at < 0) return false
+    const next = [...state.value.chapters]
+    next[at] = { ...next[at], content, wordCount: content.length }
+    state.value.chapters = next
+    await persistState()
+    try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截 */ }
+    pushLog(`第 ${index + 1} 章正文已手动修订（${content.length} 字）`)
+    return true
   }
 
   // 改还没开写的卷的卷纲。clearChapters=true 会清掉已展开章纲让 lazy 展开按新卷纲重做，
@@ -2127,6 +2190,8 @@ export function useAutoNovel() {
     applyChapterDraft,
     approveVolume,
     setVolumeReview,
+    setApprovalMode,
+    updateChapterContent,
     updateVolume,
     pause,
     cancel,
