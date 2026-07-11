@@ -191,6 +191,7 @@ pub fn run() {
             state::reveal_shared_file,
             state::write_binary_shared_file,
             state::export_text_file,
+            state::read_user_file,
             search::search_web,
             state::save_production_chapters,
             state::load_production_chapters,

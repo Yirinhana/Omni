@@ -30,6 +30,8 @@ export type AgentActionName =
   | 'draw_chapter'
   | 'rename_book'
   | 'web_search'
+  | 'import_style'
+  | 'import_skill'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
@@ -37,7 +39,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'draw_chapter', 'rename_book', 'web_search'
+  'archive_book', 'draw_chapter', 'rename_book', 'web_search', 'import_style', 'import_skill'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -151,9 +153,22 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'web_search':
       return typeof args.query === 'string' && args.query.trim() ? null : 'web_search 缺少 query'
+    case 'import_style':
+      return isAbsoluteFilePath(args.path) ? null : 'import_style 缺少有效的绝对路径 path'
+    case 'import_skill': {
+      if (!isAbsoluteFilePath(args.path)) return 'import_skill 缺少有效的绝对路径 path'
+      if (args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim())) return 'import_skill 的 name 若给必须是非空字符串'
+      return null
+    }
     default:
       return null
   }
+}
+
+/** 粗校验绝对路径：Windows 盘符（C:\...）或 POSIX 根路径（/...）。真正的存在性/扩展名校验在 Rust read_user_file。 */
+function isAbsoluteFilePath(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false
+  return /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('/')
 }
 
 export function parseAgentTurn(raw: string): ParsedAgentTurn {

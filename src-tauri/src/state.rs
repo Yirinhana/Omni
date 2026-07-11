@@ -227,6 +227,57 @@ pub async fn load_script_factory_state() -> Result<String, String> {
     }
 }
 
+// ===== 用户本地文件读取（文风/技能导入用） =====
+
+/// 扩展名白名单判定：大小写不敏感，只接受 .txt / .md。
+fn has_allowed_extension(path: &std::path::Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => {
+            let lower = ext.to_ascii_lowercase();
+            lower == "txt" || lower == "md"
+        }
+        None => false,
+    }
+}
+
+const MAX_USER_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// 读取用户本地的 txt/md 文件（供文风导入 / 技能文件导入调用）。
+///
+/// 只接受绝对路径；扩展名白名单 .txt/.md；大小上限 2MB；UTF-8 读取，
+/// 非 UTF-8 用 `from_utf8_lossy` 兜底，但替换字符占比超 5% 判定为编码不对，报错。
+#[tauri::command]
+pub async fn read_user_file(path: String) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() {
+        return Err("只支持绝对路径".to_string());
+    }
+    if !has_allowed_extension(p) {
+        return Err("只支持 txt/md 文件".to_string());
+    }
+    let metadata = tokio::fs::metadata(&p).await
+        .map_err(|e| format!("文件读取失败：{}", e))?;
+    if !metadata.is_file() {
+        return Err("路径不是一个文件".to_string());
+    }
+    if metadata.len() > MAX_USER_FILE_BYTES {
+        return Err(format!(
+            "文件过大（{:.1}MB），上限 2MB",
+            metadata.len() as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    let bytes = tokio::fs::read(&p).await
+        .map_err(|e| format!("文件读取失败：{}", e))?;
+    let content = String::from_utf8_lossy(&bytes);
+    let total_chars = content.chars().count().max(1);
+    let replacement_count = content.chars().filter(|&c| c == '\u{FFFD}').count();
+    if (replacement_count as f64 / total_chars as f64) > 0.05 {
+        return Err("文件编码不是 UTF-8，请先转码".to_string());
+    }
+    tracing::info!(target = "omni::state", path = %path, bytes = metadata.len(), "user file read");
+    Ok(content.into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::atomic_write;
@@ -287,5 +338,25 @@ mod tests {
         atomic_write(&leaf, b"{}".as_ref()).await.expect("nested write ok");
         assert_eq!(tokio::fs::read_to_string(&leaf).await.unwrap(), "{}");
         let _ = tokio::fs::remove_dir_all(&path).await;
+    }
+
+    use super::has_allowed_extension;
+
+    #[test]
+    fn allows_txt_and_md_case_insensitive() {
+        assert!(has_allowed_extension(std::path::Path::new("C:\\notes\\style.txt")));
+        assert!(has_allowed_extension(std::path::Path::new("C:\\notes\\STYLE.MD")));
+        assert!(has_allowed_extension(std::path::Path::new("C:\\notes\\Style.Md")));
+    }
+
+    #[test]
+    fn rejects_other_extensions() {
+        assert!(!has_allowed_extension(std::path::Path::new("C:\\notes\\style.docx")));
+        assert!(!has_allowed_extension(std::path::Path::new("C:\\notes\\style.pdf")));
+    }
+
+    #[test]
+    fn rejects_missing_extension() {
+        assert!(!has_allowed_extension(std::path::Path::new("C:\\notes\\style")));
     }
 }

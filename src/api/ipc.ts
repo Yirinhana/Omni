@@ -93,6 +93,11 @@ export async function exportTextFile(path: string, content: string): Promise<str
   return await invoke('export_text_file', { path, content })
 }
 
+/** 读取用户本地 txt/md 文件（文风导入 / 技能文件导入用）。只接受绝对路径，上限 2MB。 */
+export async function readUserFile(path: string): Promise<string> {
+  return invoke<string>('read_user_file', { path })
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // 状态持久化（每个工厂各自的 JSON 状态文件）
 // 返回值统一为字符串（Rust 端 `atomic_write` 写、`read_to_string` 读）

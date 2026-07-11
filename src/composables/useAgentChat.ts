@@ -3,7 +3,7 @@
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
-import { readSharedFile, writeSharedFile, exportTextFile, searchWeb } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, readUserFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { parseAgentTurn, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
@@ -294,7 +294,9 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   switch_profile: ['agent_memory.json'],
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rename_book: ['auto_novel_state.json', 'library_index.json'],
-  web_search: []
+  web_search: [],
+  import_style: ['factory_config.json'],
+  import_skill: ['agent_skills.json']
 }
 
 /** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
@@ -327,6 +329,8 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
     case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
+    case 'import_style': return '导入文风样本'
+    case 'import_skill': return '导入技能文件'
     default: return name
   }
 }
@@ -462,6 +466,10 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     case 'web_search':
       return await webSearch(String(a.query))
+    case 'import_style':
+      return await importStyle(String(a.path))
+    case 'import_skill':
+      return await importSkillFile(String(a.path), typeof a.name === 'string' ? a.name : undefined)
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -545,6 +553,61 @@ async function webSearch(query: string): Promise<ActionOutcome> {
   }
   const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}`)
   return { observation: `搜索「${query}」找到 ${resp.results.length} 条：\n${lines.join('\n')}`, followUp: true }
+}
+
+const STYLE_SAMPLE_MAX_CHARS = 20000
+const SKILL_FILE_MAX_CHARS = 4000
+
+/** import_style：读样本文件 → LLM 归纳成文风分析文档 → 写入 factoryConfig.styleTemplate 并启用。 */
+async function importStyle(path: string): Promise<ActionOutcome> {
+  push({ role: 'note', text: '研墨中，小女子细读公子这份文稿……' })
+  let raw: string
+  try {
+    raw = await readUserFile(path)
+  } catch (e: any) {
+    return { observation: `文风样本读取失败：${e?.message || e}` }
+  }
+  const sample = raw.slice(0, STYLE_SAMPLE_MAX_CHARS)
+  chatStream.reset()
+  const r = await chatStream.invokeStream('concierge', {
+    system: '你是文风分析师。给你一段小说正文样本，把它归纳成一份 markdown 格式的文风分析文档，结构对齐：基本特征表 / 句式特点 / 叙事风格 / 语言习惯 / 人物塑造方式 / 章节结构习惯 / 节奏控制 / 风格关键词 / 写作时的注意事项。直接输出 markdown 正文，不要任何前缀说明或代码块包裹。',
+    messages: [{ role: 'user', content: `【小说正文样本】\n${sample}` }],
+    temperature: 0.3,
+    maxTokens: 8192
+  }, 300_000, 'agent-style-import')
+  if (!r.success) return { observation: `文风归纳调用失败：${r.error || '未知错误'}` }
+  const doc = filterThinkingContent(r.content).trim()
+  if (!doc) return { observation: '文风归纳输出为空，未应用' }
+  const store = useFactoryConfigStore()
+  store.config.styleTemplate = doc
+  store.config.styleEnabled = true
+  try {
+    await store.saveConfig()
+  } catch (e: any) {
+    return { observation: `文风已归纳但保存失败：${e?.message || e}` }
+  }
+  const preview = doc.slice(0, 200)
+  return { observation: `文风样本共 ${sample.length} 字，已归纳并启用。要点节选：\n${preview}${doc.length > 200 ? '…' : ''}\n此后史官写章都会带上这份文风。`, followUp: true }
+}
+
+/** import_skill：读全文（超长截断）存为一条庐中技能。 */
+async function importSkillFile(path: string, name?: string): Promise<ActionOutcome> {
+  let raw: string
+  try {
+    raw = await readUserFile(path)
+  } catch (e: any) {
+    return { observation: `技能文件读取失败：${e?.message || e}` }
+  }
+  const content = raw.trim()
+  if (!content) return { observation: '技能文件内容为空，未导入' }
+  const truncated = content.length > SKILL_FILE_MAX_CHARS
+  const body = truncated ? content.slice(0, SKILL_FILE_MAX_CHARS) : content
+  const fileBase = path.split(/[\\/]/).pop() || '技能文件'
+  const skillName = (name && name.trim()) || fileBase.replace(/\.(txt|md)$/i, '')
+  const skill = createSkill(skillName, body)
+  skills.value = [...skills.value, skill]
+  await persistSkills()
+  return { observation: `技能已纳：${skillName}（${body.length} 字${truncated ? `，原文 ${content.length} 字已截断` : ''}）。此后每轮都会带上这条规矩` }
 }
 
 /** draw_chapter：并行抽 N 稿供公子挑选，不落盘。长操作（1-2 分钟）先垫一条 note 再等结果。 */

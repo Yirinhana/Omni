@@ -159,4 +159,20 @@ describe('validateAction', () => {
     expect(validateAction('web_search', { query: '   ' })).toContain('query')
     expect(validateAction('web_search', {})).toContain('query')
   })
+
+  it('import_style 校验绝对路径 path', () => {
+    expect(validateAction('import_style', { path: 'C:\\Users\\me\\style.txt' })).toBeNull()
+    expect(validateAction('import_style', { path: '/home/me/style.md' })).toBeNull()
+    expect(validateAction('import_style', { path: 'style.txt' })).toContain('path')
+    expect(validateAction('import_style', {})).toContain('path')
+    expect(validateAction('import_style', { path: '' })).toContain('path')
+  })
+
+  it('import_skill 校验绝对路径 path，name 可选非空字符串', () => {
+    expect(validateAction('import_skill', { path: 'C:\\Users\\me\\skill.md' })).toBeNull()
+    expect(validateAction('import_skill', { path: 'C:\\Users\\me\\skill.md', name: '开篇钩子技巧' })).toBeNull()
+    expect(validateAction('import_skill', { path: 'skill.md' })).toContain('path')
+    expect(validateAction('import_skill', {})).toContain('path')
+    expect(validateAction('import_skill', { path: 'C:\\Users\\me\\skill.md', name: '' })).toContain('name')
+  })
 })
