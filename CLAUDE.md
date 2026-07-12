@@ -10,54 +10,77 @@
 
 ### 用户是谁 / 想干嘛
 
-一个人自用。想扔一句话种子给 app，让它**完全自动**生产**80 万 - 200 万字**的长篇网文
-（**800 章 × 2500 字**是明确的目标场景），中途没人监督。用户是资深网文读者/作者，
-对连贯性极度敏感 —— "第 30 章说他在东海，第 32 章突然到了西北"这种漂移直接弃书。
+一个人自用。核心诉求早已从"一键跑批"升级为**"这是一个 agent 产品，不是对话模拟"**：
+用户要的是一个有名有姓、有人设、有真实工具权限的 AI 主理人（**砚秋**），能聊天开书、
+能真的执行操作（删书/搜索/读文件/改配置）、默认逐步请示而不是闷头全自动、每一步操作
+用户都要能看见"她到底做了什么"。用户是资深网文读者/作者，对连贯性极度敏感，也对"agent
+嘴上说做了但其实没做"零容忍——这类问题优先级高于新功能。
 
-### 当前状态（v0.5.2-wip，2026-07-04）—— P0 全部修完，800 章长篇实跑验证中
+### 当前状态（v0.6.0，2026-07-12）—— 从"自动化管线"改造成"对话式 Agent 产品"
 
-**大局：一句话种子 → 800 章长篇的全链路已经真跑通并经过实证。**
-截至本次会话，用户的西幻大女主种子（`题材：西幻…大女主文，独狼，无cp…`）已在真实
-release exe 上跑过 **530+ 章 / 155 万字**，卷纲展开、每章档案师、lazy 卷展开、续跑、
-余额中断、CDP 黑盒驱动全部验证过。旧文档说的"P0 三个 bug"（mode 永远 short / 静默截断 /
-worldbuilder JSON）**早已全部修复**，别再当待办。
+**大局：项目经历了一次范式转变。** v0.5.2 的"一键长篇管线"（见下方 §3/§6 仍详细记录，
+管线本体完全没变、仍是连贯性的地基）之上，长出了一整套 **agent 化外壳**：砚秋
+（concierge 角色）现在是应用的**唯一主入口**——全屏三栏工作台（书架 / 对话 / 资产），
+旧的表单式 `/auto` 精控多工厂界面全部退居幕后（路由保留、导航隐藏）。这次改造从
+`docs/superpowers/specs/2026-07-10-agent-mode-design.md` 起步，45+ commit 陆续落地，
+**没有正式版本号里程碑，只有连续迭代**——读 `git log ce2ee09..HEAD` 比读版本号准。
 
-**这两天做过的事（都已 commit，git log 可查）**，按主题：
+**砚秋现在真正拥有的能力**（`src/utils/agentActions.ts` 白名单，~30 个工具，一律五处
+同步：白名单 + validateAction + executeAction + humanizeToolName + concierge.ts 工具表）：
+- **管线操控**：开书（set_seed 引导+确认卡）/ 暂停继续停止 / 观点注入（章级即熄灭，
+  按 id 精确消耗防竞态）/ 改卷纲 / 卷间与逐章审批放行
+- **权限模式**（v0.6.0 新增，见下）：`set_approval_mode`
+- **书籍管理**：`delete_book`（当前书可删，双确认+清 publishing 镜像+自动翻新页）、
+  `archive_book`、`rename_book`、`export_book`
+- **真联网**：`web_search`（Tavily 主引擎 + DDG 备胎，key 存 `factory_config.json`）、
+  `web_fetch`（curl 直取正文，非 reqwest——reqwest 被目标站 TLS 指纹识别为爬虫）
+- **文件读取**：`import_style` / `import_skill`（Rust `read_user_file` 白名单 txt/md）
+- **抽卡**：`draw_chapter`（同章多稿并行，各自独立 `useAgentStream` 实例）
+- **庐务**：技能库（`add_skill` 等）、三层记忆（`remember`/`forget`/`switch_profile`）、
+  角色模型路由（`update_role_config`，她能自己给自己或别的角色换模型）
 
-- **P0 修复**：mode 由 targetChapters 判定；大纲/卷纲覆盖率 < 80% throw；worldbuilder
-  重试 + 长篇禁降级；档案师重试/熔断/写盘传染；两个编剧都加重试 + 诊断 + 外层 JSON 容错解包
-- **交互/稳定性**：`running` 改成响应式 ref（黑盒实测的死按钮真凶）；管线世代号 runSeq
-  隔离僵尸；切页不再假暂停；会话内暂停/继续；expanding-volume 阶段正常显示；回滚保留种子
-  并清旧圣经；卷展开少交/多交自动对齐（clampActsToTarget）
-- **质量约束**：字数**写后硬闸门**（越界带反馈重写一次，prompt 摁不住）；创作契约块
-  （种子标签如"无cp"注入每章）；市场风格三档（番茄/通用/自由）；上一章结尾原文注入
-  （治跨章漂移）；卷末钩子显式承接；标题查重；摘要缺失降级；【序列N】格式；
-  "第X卷完"剥离；「不是A。是B。」拆句 AI 腔禁令（★★★★）
-- **消费者功能**：藏本导出 TXT（自定义路径，`export_text_file`）；每章实时镜像到
-  publishing_state（藏本中途可读 + 成为恢复源）；一键页内嵌章节阅读；文风上传即落盘
-- **数据安全**：`start()` 覆盖前备份；canResume 覆盖 idle-with-chapters；onStart 弹确认。
-  见 memory `project-recovery-mirror`——一次真实的 155 万字误删已从镜像完整恢复
+**权限模式是这轮改造最核心的产品判断**（v0.6.0）：默认 **`approvalMode: 'step'`**——
+设定圣经出稿停、大纲/卷纲出稿停、**每章写完都停**，等用户放行才继续；`'auto'`（完全访问）
+才是老的全自动。输入卡上有权限药丸随时切换（全自动态显赭黄警示）。**这是硬性产品要求，
+不是可选项**——新会话改动 gate 逻辑前先确认没有破坏这个默认。
+
+**这轮改造踩过的真实 bug 类别**（都已修复，但同类模式要警惕，别在新功能里重犯）：
+1. **空口应承**：LLM 在 reply 里说"这便去搜"但 action 字段是 null，工具根本没被调用。
+   现有四层防线（事前提醒 / 事后督促 / 双重上下文隔离 / 链尾强制收口），仍会有漏网——
+   出现类似问题先看 `useAgentChat.ts::looksLikeCommand` 和 `runAgentTurn` 的 depth 逻辑
+2. **竞态**：跑批中途注入的观点被章末全量消耗烧掉（该章 prompt 早就发出去了）。
+   教训：涉及"写作中途插入状态、写作结束后消耗状态"的地方，一律按 id 精确记账，
+   不要用"写完就全量清空"这种简单粗暴的写法
+3. **数据源不统一**：App.vue / AgentStudio.vue 曾各自持有一份 `library_index.json`
+   副本，导致删书后要切页才刷新。教训：藏本/项目树相关数据一律用
+   `useAgentChat.ts::libraryCache`（导出的共享单例），不要在消费方本地 ref 再读一份
+4. **镜像未清**：删除当前书清了 `library_index.json` 但没清 `publishing_state.json`
+   （藏本"当前书"视图的真实数据源），导致"删了但还在"。教训：任何"删除/清空"操作，
+   先搜一遍这个实体在哪些镜像文件里出现过，一个都不能漏
+5. **流式乱码**：Rust 端逐 chunk `from_utf8_lossy` 会把跨 TCP 分包的中文字符切成两个
+   U+FFFD 永久写进正文（全库曾有 2000+ 处历史损伤）。`llm.rs::drain_valid_utf8` 已修，
+   新加流式读取代码必须复用这个模式，不许自己写 lossy 解码
 
 ### 你（下一个会话）该干什么
 
-**没有 P0 了。** 剩下的按价值排序：
+**没有正式 P0/P1 清单了**——这轮是持续对话驱动的迭代，用户会在下一轮黑盒测试后带着
+具体问题回来。**收到问题时**：
+1. 先复现（真机 CDP 驱动优先于纯代码审查——见 §0 底部"本机怎么跑"）
+2. 找**根因**而不是加 if 分支贴创可贴（上面 5 类踩坑就是前车之鉴）
+3. 修完必须**真机验证**：`taskkill //IM novgen.exe //F` → `vite build` →
+   `cargo build --release` → 带 `--remote-debugging-port` 启动 → CDP 驱动实际操作一遍
+4. commit 到当前分支（不 push），message 里写清楚"用户报的什么现象 → 根因 → 怎么修"
 
-**P1 — 完本收尾 + 质量**
-- **存量去 AI 味**（用户已拍板，见 memory `project-deai-backlog`）：800 章跑完后走
-  精修工厂对全书 LLM 改写「不是A。是B。」对比句（约 1025 处 / 188 章）。正则不安全会伤文笔
-- 精修工厂章节列表虚拟滚动（800 章 v-for 会卡）
-- 成本显示接真实 tokens（`stores/project.ts::apiUsage`），别用硬编码估算
-- 成本条在圣经/卷纲阶段不计数（史官阶段才累计），前期 usage 疑似漏统计
-- 卷纲预演 gate（可选：出卷纲后停下让用户改）
-
-**P2 — 代码健康度（有余力再做）**
-- `auto_novel_state.json` 瘦身（800 章约 8-9MB，每章全量重写两次）：每章 content 单独落盘 or gzip
-- `ChapterRenderer.vue`（~5400 行）/ `useProduction.ts`（~1850 行）拆分
-- `catch (e: any)` 的 `e.message || String(e)` 到处重复 → 抽 helper
-- 出版工厂撰写设置里的 `writingStyle` 下拉是死控件（无人消费，文风正源是设色页 styleTemplate）
+**已知但暂不紧急的技术债**（有余力再做，不是本轮主线）：
+- `auto_novel_state.json` 瘦身（长篇每章全量重写两次）
+- `ChapterRenderer.vue`（~5900 行）拆分（精控模式文件，用户已很少用到）
 - Rust `factory_config.rs::provider_for_role` 兜底 if-else 链表驱动化
+- 商业化预备（登录/DB/安全，用户已拍板"之后再说"，见
+  `docs/superpowers/specs/2026-07-11-user-audit-backlog.md` 的 P3）
+- backlog 里未做完的：自定义工作区路径（架构级，动存储根目录，需谨慎设计）、
+  记忆分 book 层级、藏本阅读器/精修工厂进一步美化
 
-**P2.5** 大胆加新组件/视图/composable，遵守 §5 硬规矩。
+**P2.5** 大胆加新组件/视图/composable，遵守 §5 硬规矩；砚秋的新工具一律走五处同步模式。
 
 ### 不许动的东西（硬红线）
 
@@ -66,8 +89,14 @@ worldbuilder JSON）**早已全部修复**，别再当待办。
 - 主题变量 `var(--paper)` / `var(--ink)` / `var(--accent)` 等，不硬编码 hex
 - Rust 日志走 `tracing`，不用 `eprintln!`
 - 用户已在 Windows 凭据管理器存了 `omni-factory / minimax_api_key`（Token Plan 125字符）+
-  `deepseek_api_key`（35字符），**别清除**、别改 keyring service 名
+  `deepseek_api_key`（35字符），**别清除**、别改 keyring service 名（品牌已改 NovGen，
+  但 keyring service / 共享工作区路径 / `OMNI_SHARED_WORKSPACE` 等数据层标识**故意没跟着改**，
+  改了等于丢用户的 key 和存量数据）
 - `MINIMAX_BASE_URL` 是 `api.minimaxi.com/v1`（Token Plan），**别改回** `api.minimax.chat/v1`
+- 根目录 `factory_config.json` 是用户的运行时配置（含 Tavily key、砚秋模型选择等），
+  **永远不进 git**（.gitignore 已排除），别 `git add` 它，改配置就地改文件本身
+- 权限模式默认必须是 `'step'`（逐步审批）——这是用户明确拍板的产品级硬要求，
+  改 `createInitialState()`/`start()` 的默认值前必须跟用户确认
 
 ### 你被授权做的事
 
@@ -89,12 +118,15 @@ worldbuilder JSON）**早已全部修复**，别再当待办。
 
 ### 验收标准
 
-原始验收（"跑一次 800 章、卷纲展开、每章档案师、续跑、余额中断全走过一遍、结束能读完不漂"）
-**已实证达成**（本次会话真跑 530+ 章）。上面那份 P0 检查清单全部划掉：mode 正确、截断 throw、
-worldbuilder 宽容解析、余额黄卡续跑、章数上限 1000 能选 800——都验证过了。
+**管线本体**（800 章长篇、卷纲展开、每章档案师、续跑、余额中断）已在 v0.5.2 实证达成，
+没有回归迹象就不用重新验证。**agent 层**（v0.6.0+）的验收标准是**用户亲自真机黑盒测试**——
+这是当前主要的验收方式，问题以"用户报现象 → 你复现修复 → 你 CDP 真机验证 → 用户下轮再测"
+的节奏循环，不是一次性走查清单。
 
-后续验收看具体任务。改 chronicler/archivist/worldbuilder/longform 的 prompt 后，
-**必须跑连贯性 sanity check**（可用 CDP 黑盒驱动真实 exe 抽查几章，见下方"本机怎么跑"）。
+改 chronicler/archivist/worldbuilder/longform 的 prompt 后，**必须跑连贯性 sanity check**；
+改砚秋（concierge）的 prompt 或工具后，**必须 CDP 真机跑一遍受影响的对话场景**——
+"看代码逻辑对"不算数，历史上多次出现代码看着对、真机跑起来因 LLM 实际行为（如空口应承、
+陷入 think 标签）而失败。见下方"本机怎么跑"。
 
 ### 交付形式
 
@@ -124,20 +156,25 @@ CLAUDE.md 别处提到的 `npm run check` 一律用下面的等价命令替代�
 
 ## 1. 项目是什么
 
-**NovGen** 是一个 Tauri 2 + Vue 3 桌面应用，把一句话故事种子扩成
-完整长篇网文的**自动生成器**（v0.4.0+ 起是自动模式为主，精控为辅）。
+**NovGen**（雅号"听雪庐"）是一个 Tauri 2 + Vue 3 桌面应用，核心是一个有人设的 AI 主理人
+**砚秋**——用户跟她聊天开书、她调度一整条长篇网文自动生成管线，把一句话种子扩成
+完整长篇。v0.6.0 起，**对话是唯一主入口**，管线是砚秋背后的引擎，不再直接面向用户。
 
-**两种模式并存**：
+**架构分层**：
 
-| 模式 | 入口路由 | 什么时候用 |
-|------|---------|-----------|
-| **自动模式（一键）** | `/auto` | 一句话进 → 后台跑完整管线 → 回来看整本。默认路径，Dashboard 首屏引流 |
-| **精控模式（高级）** | `/studio` → `/script` → `/publishing` → `/refinery` | 已有设定/大纲想手动过每一章；或想让 AI 角色互相演戏（走 `/production`）出高质量对白 |
+| 层 | 入口 | 是什么 |
+|----|------|--------|
+| **Agent 层（主入口）** | `/agent`（`AgentStudio.vue`） | 全屏三栏：书架（项目树，一书一项目多会话）/ 对话（砚秋）/ 资产（圣经·卷纲·章节，可手动编辑）。**这是用户唯一接触的界面** |
+| **管线层（引擎）** | `useAutoNovel.ts` | 一句话种子 → 世界设定 → 故事圣经 → 卷纲 → 逐章写作 + 世界状态维护。砚秋通过工具调用驱动它，用户不直接看管线状态机，只看砚秋的转述 |
+| **精控层（退居幕后）** | `/auto` `/studio` `/script` `/production` `/publishing` `/refinery` | v0.4-v0.5 的旧表单式多工厂界面，路由和代码**都还在**（回退零成本），但已从主导航移除。除非砚秋工具覆盖不到的边缘操作，用户不会去这些页面 |
 
-**核心命题**（写代码前记住这个）：
-- 用户扔一句话，我们要 **默默** 帮他把设定圣经、卷纲、章纲、正文全弄出来
+**核心命题**（写代码前记住这个，管线部分和以前一样没变）：
+- 用户跟砚秋聊一句话，管线在背后**默默**把设定圣经、卷纲、章纲、正文全弄出来
+- 默认**逐步审批**（圣经/大纲/每章都停靠等放行），全自动是用户显式切换的例外
 - 中途关应用要能 **续跑**，不能从头
 - 长篇（>30 章）要走 **两级大纲 + 世界状态摘要** 才能不崩
+- 砚秋的每一次工具调用都要让用户**看得见**（工具日志条 + 人话化 + 文件明细），
+  "嘴上说做了但没做"是本项目最不能容忍的缺陷类别
 
 ---
 
@@ -147,76 +184,72 @@ CLAUDE.md 别处提到的 `npm run check` 一律用下面的等价命令替代�
 E:\Omni-Factory-UI\
 ├── src/                       # Vue 3 前端
 │   ├── views/
-│   │   ├── Dashboard.vue      # 案头 · 首页大朱砂框引流 /auto
-│   │   ├── AutoNovel.vue      # 一键生成主视图（v0.4.0+）
-│   │   ├── NovelStudio.vue    # 创作中台（含 StudioBibleEditor 组件）
-│   │   ├── phase1/            # 剧本工厂（对抗审核）
-│   │   ├── phase3/            # 演绎工厂（精控独有，AI 角色互演）
-│   │   ├── rendering/         # 出版工厂（ChapterRenderer.vue，超大文件）
-│   │   ├── refinery/          # 精修工厂
+│   │   ├── AgentStudio.vue    # ★★ 主入口（/agent）三栏工作台，1500+ 行，改动最频繁的文件
+│   │   ├── Dashboard.vue      # 案头（旧首页，已退出主导航，路由仍在）
+│   │   ├── AutoNovel.vue      # 一键生成表单（精控层，退居幕后）
+│   │   ├── NovelStudio.vue    # 创作中台（精控层）
+│   │   ├── phase1/ phase3/ rendering/ refinery/  # 剧本/演绎/出版/精修工厂（精控层）
 │   │   ├── reader/            # 阅读器
 │   │   ├── ProjectHealth.vue  # 校勘（审阅队列 + 健康度）
-│   │   ├── FactoryConfig.vue  # 设色 · 模型路由配置
+│   │   ├── FactoryConfig.vue  # 设色 · 模型路由配置（含 concierge 角色）
 │   │   ├── Settings.vue       # 预算 / API key / 单章硬预算
 │   │   └── ...
 │   ├── composables/
-│   │   ├── useAutoNovel.ts    # ★ 自动模式核心管线（v0.5.0 长篇支持）
+│   │   ├── useAgentChat.ts    # ★★★ 砚秋的大脑：tool-loop、~30 工具执行、多会话、
+│   │   │                        权限模式播报、流式回复、四层空口应承防线，1300+ 行
+│   │   ├── useAutoNovel.ts    # ★ 管线引擎（长篇支持 + 逐步审批 gate + 手动编辑 API）
 │   │   ├── useAgentStream.ts  # SSE 流式调用 + 自愈重试 + 思考过滤
-│   │   ├── useProduction.ts   # 演绎工厂状态与 orchestrator（1800+ 行，还在拆）
-│   │   └── useResizable.ts    # 面板拖拽
-│   ├── components/            # 抽取出来的可复用组件
-│   │   ├── modal.css          # 共享 modal chrome 样式
-│   │   ├── ChapterDiffModal.vue
-│   │   ├── EditChapterModal.vue
-│   │   ├── InterventionModal.vue
-│   │   ├── WritingSettingsModal.vue
-│   │   ├── ForeshadowingPanel.vue
-│   │   └── StudioBibleEditor.vue
+│   │   ├── usePanelWidth.ts   # 三栏分界线拖拽（localStorage `novgen.ui.*`）
+│   │   ├── useProduction.ts   # 演绎工厂状态与 orchestrator（精控层，1800+ 行）
+│   │   └── useResizable.ts    # 面板拖拽（精控层旧组件用）
+│   ├── components/            # 抽取出来的可复用组件（modal.css 等，精控层为主）
 │   ├── api/
-│   │   ├── ipc.ts             # ★ 唯一允许的 Tauri invoke 出口（类型化）
+│   │   ├── ipc.ts             # ★ 唯一允许的 Tauri invoke 出口（类型化，含 searchWeb/
+│   │   │                        fetchWebPage/readUserFile 等 agent 工具的 wrapper）
 │   │   └── llm.ts             # invokeAgent / invokeAgentStream 兼容层
 │   ├── stores/
 │   │   ├── project.ts         # 项目状态 + 按章成本 + 单章硬预算
-│   │   ├── factoryConfig.ts   # 每个角色的 provider/model/temp
+│   │   ├── factoryConfig.ts   # 每个角色的 provider/model/temp（含 concierge + tavilyApiKey）
 │   │   └── agent.ts           # 角色元信息（icon/color/displayName）
-│   ├── prompts/agents/        # 所有 prompt builder（纯字符串函数）
-│   │   ├── seed.ts            # buildArchitect* — 短篇总编剧
-│   │   ├── chronicler.ts      # 史官 system message（含番茄风约束）
-│   │   ├── director.ts        # 演绎工厂 orchestration
-│   │   ├── adversarial.ts     # 剧本工厂对抗
-│   │   ├── worldbuilder.ts    # 世界构建师（v0.4.1+，一键模式自动跑）
-│   │   └── longform.ts        # ★ 长篇专用（v0.5.0）：卷纲编剧 + 卷章展开 + 档案师
-│   ├── utils/                 # 纯函数 utilities（都有 vitest）
-│   │   ├── productionParsers.ts       # 场景/角色解析 + filterThinkingContent
-│   │   ├── productionSnapshot.ts      # 演绎状态序列化（Map⇄Object 等）
-│   │   ├── productionFormatters.ts    # role→中文、score→css 等纯格式化
-│   │   ├── sceneAuditParser.ts        # 审核输出解析 + extractJsonFromText
-│   │   ├── projectHealth.ts           # 健康度规则 + 审阅队列
-│   │   ├── novelStudioArchitecture.ts # 项目画像 + 设定圣经类型 + 6 大 stage
-│   │   └── diff.ts                    # LCS 段落 diff（章节版本对比用）
-│   ├── router/index.ts        # 10 条路由（`/auto` 是 v0.4.0 加的）
-│   ├── App.vue                # 顶栏 + 主题切换 + workflow bar
+│   ├── prompts/agents/
+│   │   ├── concierge.ts       # ★★★ 砚秋的 system prompt：人设 + 完整工具表 + 行动铁律
+│   │   ├── seed.ts chronicler.ts director.ts adversarial.ts worldbuilder.ts longform.ts
+│   │   │                        # 管线各角色 prompt（精控层同源，agent 模式也复用）
+│   ├── utils/                 # 纯函数 utilities（都有 vitest，243+ spec）
+│   │   ├── agentActions.ts    # ★★★ 工具协议：白名单 + 参数校验 + JSON 抢救解析
+│   │   ├── agentSkills.ts agentMemory.ts  # 技能库 / 三层记忆纯函数
+│   │   ├── streamingReply.ts  # 流式打字机效果：半截 JSON 里抽取 reply 字段
+│   │   ├── mdLite.ts          # 气泡内轻量 Markdown 渲染（先转义防 XSS 再变换）
+│   │   ├── viewpoints.ts      # 小观点注入（按 id 精确消耗，防写作中途竞态）
+│   │   ├── productionParsers.ts productionSnapshot.ts productionFormatters.ts
+│   │   │   sceneAuditParser.ts projectHealth.ts novelStudioArchitecture.ts diff.ts
+│   │   │                        # 精控层遗留 utils（仍被 agent 层部分复用）
+│   ├── router/index.ts        # `/agent` 是主入口，旧精控路由全部保留可达
+│   ├── App.vue                # ★ 全局 app-shell：侧栏项目树 + 工具导航 + 无边框窗口控制
 │   └── types/index.ts         # 共享类型（Outline / Character / Chapter 等）
 │
 ├── src-tauri/                 # Rust 后端
 │   ├── src/
-│   │   ├── lib.rs             # 只剩 215 行 · run() + init_tracing + 少量命令
-│   │   ├── llm.rs             # ★ 所有 LLM/streaming/orchestrate 命令
-│   │   ├── state.rs           # 共享工作区路径 + atomic_write + 状态文件命令
+│   │   ├── lib.rs             # run() + init_tracing + invoke_handler 注册表
+│   │   ├── llm.rs             # ★ 所有 LLM/streaming 命令 + `drain_valid_utf8`
+│   │   │                        （跨 chunk UTF-8 安全拼接，别绕过它自己写 lossy 解码）
+│   │   ├── state.rs           # 共享工作区路径 + atomic_write + `read_user_file`
 │   │   ├── keys.rs            # API key 加载（env → keychain → 文件）
-│   │   ├── search.rs          # DuckDuckGo 搜索
-│   │   └── factory_config.rs  # 角色-模型路由
+│   │   ├── search.rs          # ★ web_search（Tavily 主 + DDG curl 备胎）+ web_fetch
+│   │   │                        （系统 curl.exe，不用 reqwest——会被 TLS 指纹识别拦截）
+│   │   └── factory_config.rs  # 角色-模型路由（含 concierge + tavily_api_key 字段）
 │   ├── Cargo.toml             # tracing / keyring / reqwest / regex
-│   └── tauri.conf.json        # productName / version（发布时同步）
+│   └── tauri.conf.json        # productName="NovGen" / mainBinaryName="novgen"
 │
-├── docs/
-│   ├── ENGINEERING.md         # CI · tracing · unified check · 密钥
-│   ├── USER_GAPS.md           # 用户视角缺口（v0.4.1 全部划掉）
-│   └── NOVEL_STUDIO_ARCHITECTURE.md  # 角色 × 工厂矩阵 + artifact 定义
+├── docs/superpowers/
+│   ├── specs/2026-07-10-agent-mode-design.md      # agent 化改造原始设计
+│   ├── specs/2026-07-11-user-audit-backlog.md     # 用户实测 backlog（P0-P3）
+│   └── plans/2026-07-10-novgen-agent-mode.md      # 首批 10 任务实施计划
 │
+├── design-prototypes/DESIGN-SPEC.md  # 书斋现代化视觉规范（三栏布局/token/组件）
 ├── .github/workflows/ci.yml   # frontend + rust 两个 job
-├── package.json               # npm run check 跑全套
-├── vitest.config.ts           # 前端测试（98 spec）
+├── package.json               # name="novgen-ui"，npm run check 本机跑不了见 §0
+├── vitest.config.ts           # 前端测试（243+ spec）
 └── .npmrc                     # only-built-dependencies（esbuild + vue-demi）
 ```
 
@@ -230,19 +263,36 @@ E:\Omni-Factory-UI\
 
 | id | 中文 | 干什么 |
 |----|------|------|
+| `concierge` | **砚秋 / 主理人** | ★ 用户唯一直接对话的角色，默认 MiniMax-M3，65536 maxTokens |
 | `analyst` | 题材分析师 | 起手评估市场 |
-| `worldbuilder` | 设定师 | v0.4.1+ 从种子扩世界圣经 |
+| `worldbuilder` | 设定师 | 从种子扩世界圣经 |
 | `Architect` | 编剧 | 短篇：flat 大纲；长篇：卷纲 |
-| `Critic` | 审稿 | 剧本工厂对抗 |
+| `Critic` | 审稿 | 剧本工厂对抗（精控层） |
 | `Auditor_Prime` | 监制 | 剧本终审 + 长篇档案师 |
-| `Master_Director` | 总导演 | 演绎工厂调度 |
-| `Actor_A/B` | 演员 | 演绎工厂对白 |
+| `Master_Director` | 总导演 | 演绎工厂调度（精控层） |
+| `Actor_A/B` | 演员 | 演绎工厂对白（精控层） |
 | `Chronicler` | 史官 | 逐章正文；长篇里也承担"卷章展开" |
 | `refiner` | 精修师 | 去 AI 味 |
-| `planner` | 细纲师 | 出版工厂章纲 |
-| `continuity` | 连续性序监 | 章间校对 |
+| `planner` | 细纲师 | 出版工厂章纲（精控层） |
+| `continuity` | 连续性序监 | 章间校对（精控层） |
 
-`getAgentDisplayName()` 在 `utils/productionFormatters.ts` 里做 id → 中文映射。
+`getAgentDisplayName()` 在 `utils/productionFormatters.ts` 里做 id → 中文映射；
+`humanizeToolName()` 在 `useAgentChat.ts` 里做**工具名 → 中文动作描述**的映射
+（"read_chapter" → "读取第 N 章"，用户明确要求过不许让她说英文字段名）。
+
+### 砚秋的工具协议（改工具前必读）
+
+新增/改动砚秋的任何能力，**五处同步**（漏一处会在 review 或真机测试时炸）：
+1. `src/utils/agentActions.ts`——`AgentActionName` 联合类型 + `ACTION_NAMES` 白名单 +
+   `validateAction()` 参数校验
+2. `src/composables/useAgentChat.ts`——`executeAction()` 的 switch 分支（真正执行）
+3. `src/composables/useAgentChat.ts`——`humanizeToolName()`（工具日志给用户看的中文名）
+4. `src/composables/useAgentChat.ts`——`ACTION_TOUCHED_FILES`（工具日志的文件明细 chips）
+5. `src/prompts/agents/concierge.ts`——工具表条目（她怎么知道这个工具存在、何时用）
+
+协议本身：LLM 每轮输出 `{ reply, action?: {name, args}, options? }` 一个 JSON 对象，
+`reply` 必须是第一个字段（前端靠它做流式打字机效果）。危险操作（删书、停止）走
+`__xxx__` 哨兵 option，用户点击后确定性执行，不再经过 LLM 二次确认。
 
 ### 数据流（共享工作区）
 
@@ -252,39 +302,46 @@ E:\Omni-Factory-UI\
 3. `%APPDATA%\omni-factory\shared_workspace`（新装默认）
 
 **关键文件**：
-- `auto_novel_state.json` — 自动模式核心状态（v0.4.0+）
-- `world_state.json` — 长篇档案师维护（v0.5.0+）
+- `auto_novel_state.json` — 管线核心状态（phase/chapters/canon/viewpoints/approvalMode…）
+- `world_state.json` — 长篇档案师维护
 - `studio_bible.json` — 设定圣经（六段结构）
-- `studio_project_profile.json` — 项目画像
-- `script_factory_state.json` — 剧本工厂
-- `production_factory_state.json` — 演绎工厂
-- `publishing_state.json` — 出版工厂（自动模式镜像也写这里）
-- `refinery_state.json` — 精修工厂
-- `outline_for_production.json` — 出版工厂的大纲快照
+- `story_canon.json` / `story_status.json` / `story_actions.json` — 故事圣经三件套
+- `publishing_state.json` — ★ 藏本"当前书"视图的真实数据源（每章实时镜像）；
+  **删书/清空当前书时必须连它一起清，否则藏本显示"删了但还在"**（真实踩过的坑）
+- `library_index.json` — 藏本归档索引；`library_book_<id>.json` — 单本归档快照
+- `agent_chats_index.json` + `agent_chat_<id>.json` — 砚秋多会话（一书一项目多会话）
+- `agent_skills.json` — 庐中技能库；`agent_memory.json` — 三层记忆
+- `factory_config.json`（**根目录，不在 shared_workspace，也不进 git**）— provider/model
+  路由 + Tavily key，运行时读写，用户数据
 
 **写盘一律走 `atomic_write`**（tmp + rename），从不直接 `tokio::fs::write`。
 
-### 自动模式管线（v0.5.0）
+### 管线（砚秋背后的引擎，逐步审批版）
 
 ```
-一句话种子
+一句话种子（用户跟砚秋聊出来）
   ↓
-[phase: building-world]  worldbuilder 扩 6 段圣经 → studio_bible.json
-  ↓
-[phase: planning-outline]
+[building-world]  worldbuilder 扩圣经 → studio_bible.json
+  ↓ approvalMode==='step' → [awaiting-bible-review] 停靠，砚秋播报，用户放行才继续
+[building-canon]  总设定师定故事 canon（角色卡/动机/结局走向）
+  ↓ → [awaiting-canon-review] 停靠（这条 gate 一直都在，不受 approvalMode 影响）
+[planning-outline]
   短篇（≤30 章）：Architect 一次 flat outline
   长篇（>30 章）：Architect 只出卷纲（5-15 卷）
-  ↓
-[phase: writing-chapters + expanding-volume 交替]
+  ↓ approvalMode==='step' → [awaiting-outline-review] 停靠
+[writing-chapters + expanding-volume 交替]
   循环：
     - 长篇：如果当前卷章纲没展开 → 先展开
-    - Chronicler 写这一章（prompt 只带：当前卷 + 世界状态 + 最近 3 章摘要 + 本章细纲）
+    - Chronicler 写这一章（prompt 带：当前卷 + 世界状态 + 观点注入 + 最近章摘要）
     - 长篇：Archivist 更新 world_state.json
+    - approvalMode==='step' 且非全书最后一章 → [awaiting-chapter-review] 停靠，
+      砚秋播报本章概要，用户放行才写下一章（这是最核心的产品硬要求，见 §0）
   ↓
-[phase: completed] mirror 到 publishing_state.json 让阅读器/精修工厂能读
+[completed] mirror 到 publishing_state.json，砚秋播报完本，自动归档进藏本
 ```
 
-**长篇阈值** 在 `useAutoNovel.ts::LONG_FORM_THRESHOLD = 30`。
+`approvalMode: 'auto'`（完全访问）时上述所有 `awaiting-*-review` 一律跳过，行为等同
+v0.5.x 的老全自动模式。**长篇阈值**在 `useAutoNovel.ts::LONG_FORM_THRESHOLD = 30`。
 
 ---
 
@@ -425,6 +482,15 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 - **藏本导出 TXT**（v0.5.2+）：`state.rs::export_text_file`（相对路径落桌面）+ NovelReader 导出对话框。
 - **市场风格三档**（v0.5.2+）：`AutoNovelSeed.marketStyle` = tomato/general/free，
   `buildChroniclerSystemMsg` 据此裁剪番茄强制块。
+- **Agent 化改造全套**（v0.6.0+，已实证）：三栏工作台主入口、砚秋人设 + ~30 工具、
+  权限模式默认逐步审批、多会话项目树、真联网（Tavily+web_fetch）、文风/技能文件导入、
+  资产分栏手动编辑、流式打字机效果、工具日志人话化、三栏拖拽、去 AI 味视觉清理。
+  别再"重新实现 agent 层"——具体见 §0 当前状态段和 §3 工具协议段。
+- **UTF-8 流式安全拼接**（已实证修复过 2000+ 处历史乱码）：`llm.rs::drain_valid_utf8`，
+  别再自己写 `from_utf8_lossy` 逐 chunk 解码。
+- **权限模式三新 gate**（v0.6.0+）：`awaiting-bible-review` / `awaiting-outline-review` /
+  `awaiting-chapter-review`，与既有 `awaiting-canon-review` / `awaiting-volume-review`
+  共用同一套 resume 重入语义。别再"重新设计审批流程"。
 
 **不要重新实现**这些，看现有代码找入口修改即可。
 
@@ -457,7 +523,7 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 ### 7.3 自动模式还没做
 
 - Playwright / Tauri e2e 冒烟测试（但已有 CDP 黑盒驱动流程，见 §0"本机怎么跑"）
-- 卷纲预览 gate（可选：出卷纲后停下让用户改）
+- ~~卷纲预览 gate~~ 已做（v0.6.0 `awaiting-outline-review`，逐步审批模式下默认开）
 - 精修工厂对 400+ 章的虚拟滚动（章节列表现在直接 v-for，多了会卡）
 - ~~档案师 retry~~ 已做（重试 + 连续 3 章熔断 + 写盘传染）
 - ~~卷纲编剧输出不完整 fallback~~ 已做（两个编剧都重试 + 覆盖率断言 + 外层 JSON 容错解包）
@@ -514,7 +580,8 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
   **命令用 §0"本机怎么跑"里的 `node_modules/.bin/*.cmd` 版本，`npm run xxx` 本机跑不了**
 - **改 prompt 要不要测**：不要，prompts 是纯字符串函数，测了没意义
 - **能不能加新的 Tauri 命令**：能，但走 5.1 的四步
-- **能不能新起一个 view**：能，`src/views/` 加文件 + `router/index.ts` 加路由 + `App.vue::mainRoutes` 加导航
+- **能不能新起一个 view**：能，`src/views/` 加文件 + `router/index.ts` 加路由；要不要进主导航看
+  `App.vue::toolNav`（agent 化后主导航只剩藏本/精修/校勘/设色/设置，精控层新页面不进导航）
 - **精修工厂能不能改**：能，但 `RefineryControl.vue` 是 1000+ 行，diff 逻辑复用 `utils/diff.ts` 别重写
 - **加了组件要不要单独测**：Vue 组件视觉行为不测；里面如果有可提取纯函数就抽到 utils 测
 - **git 相关**：**不要**在用户没明说时 push / force-push / delete branch / rebase main
@@ -542,5 +609,19 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
   - 安全：start 覆盖前备份 · canResume 覆盖 idle-with-chapters · onStart 确认框 ·
     155 万字误删从镜像成功恢复
   - **待办**：完本后精修去 AI 味（存量「不是A。是B。」约 1025 处，见 memory `project-deai-backlog`）
+- **v0.6.0**（2026-07-10 ~ 12）—— **Agent 化改造，45+ commit，不是一次性交付而是持续迭代**：
+  - 架构：品牌改名 NovGen（数据层标识不动）· 全屏三栏工作台成为主入口 · 无边框窗口 ·
+    砚秋人设（听雪庐主人，古雅口吻，自称"小女子"）
+  - Agent 能力：JSON action 工具协议（五处同步）· ~30 个工具（管线操控/书籍管理/联网
+    搜索/文件导入/抽卡/技能记忆/角色路由）· 多会话项目树（一书一项目）· 流式打字机 ·
+    工具日志人话化 + 文件明细 · 三栏拖拽 · 资产分栏手动编辑
+  - **权限模式**（v0.6.0 核心产品决策）：默认逐步审批（圣经/大纲/每章都停），完全访问
+    需显式切换，输入卡权限药丸
+  - 根修的真实 bug 类别（详见 §0）：空口应承四层防线 · 观点竞态（按 id 精确消耗）·
+    藏本数据源不统一（共享 libraryCache）· 删除未清镜像 · 流式 UTF-8 跨 chunk 乱码
+    （`drain_valid_utf8`）· DDG 反爬（改用 Tavily 主引擎 + 系统 curl）
+  - 遗留 backlog：`docs/superpowers/specs/2026-07-11-user-audit-backlog.md`
+    （自定义工作区路径、记忆分层、商业化预备）
 
-发布检查见 §4 的 "发 release"。**发版时版本号三处同步 + tag 到 v0.5.2。**
+发布检查见 §4 的 "发 release"。**当前无正式 tag 计划——用户处于持续黑盒测试反馈循环，
+按对话驱动迭代，不按版本号里程碑走。**
