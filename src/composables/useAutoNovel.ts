@@ -24,6 +24,8 @@ import {
 } from '@/prompts/agents/longform'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
+import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
+import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
@@ -936,11 +938,77 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string): Prom
     temperature: 0.7, maxTokens: 16384
   }, 600_000, 'auto-canon')
   if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
-  const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
+  const cleaned = filterThinkingContent(result.content)
+  if (isTruncatedJson(cleaned)) {
+    throw new Error(`canon 输出被截断（${cleaned.length} 字，未闭合），需重试或分段`)
+  }
+  const parsed = extractJsonFromText(cleaned) as any
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
-    throw new Error(`canon 输出无法解析（缺 cards）：${filterThinkingContent(result.content).slice(0, 160)}…`)
+    throw new Error(`canon 结构不符（非缺失即格式错）：${cleaned.slice(0, 160)}…`)
   }
   return coerceCanon(parsed, seed)
+}
+
+/** 译官分段翻译一段，返回解析后的 raw 对象；截断则对该段补写一次。 */
+async function structorSegment(prose: string, segment: StructorSegment): Promise<any> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    streamClient.reset()
+    const result = await streamClient.invokeStream('Architect', {
+      system: buildStructorSystemPrompt(),
+      messages: [{ role: 'user', content: buildStructorUserPrompt({ prose, segment }) }],
+      temperature: 0.4, maxTokens: 32768
+    }, 600_000, 'auto-structor')
+    if (!result.success) {
+      if (cancelRequested || classifyErrorKind(result.error || '') !== 'other') {
+        throw new Error(`译官调用失败（${segment}）：${result.error || '未知错误'}`)
+      }
+      pushLog(`译官第 ${attempt}/2 次失败（${segment}）：${result.error}`)
+      continue
+    }
+    const cleaned = filterThinkingContent(result.content)
+    if (isTruncatedJson(cleaned)) {
+      pushLog(`译官输出被截断（${segment}），第 ${attempt}/2 次重试`)
+      continue
+    }
+    const parsed = extractJsonFromText(cleaned)
+    if (parsed && typeof parsed === 'object') return parsed
+    pushLog(`译官输出无法解析（${segment}），第 ${attempt}/2 次重试`)
+  }
+  throw new Error(`译官在「${segment}」段两次均未产出可用结构（截断或不可解析）`)
+}
+
+/** 从逐字散文接地派生结构化 canon：分段翻译→合并→接地校验，不许发明。 */
+async function deriveCanonFromProse(prose: string, seed: AutoNovelSeed): Promise<StoryCanon> {
+  const p = await structorSegment(prose, 'protagonist')
+  const s = await structorSegment(prose, 'secondary')
+  const m = await structorSegment(prose, 'meta')
+  const merged = {
+    protagonist: p.protagonist,
+    cards: [...(Array.isArray(p.cards) ? p.cards : []), ...(Array.isArray(s.cards) ? s.cards : [])],
+    villainPlan: m.villainPlan,
+    mysteries: m.mysteries,
+    endingDirection: m.endingDirection,
+  }
+  const canon = coerceCanon(merged, seed)
+  const grounded = assertCanonGrounded(canon, prose)
+  if (!grounded.ok) {
+    throw new Error(`译官派生的 canon 未接地于散文（疑似发明）：${grounded.issues.slice(0, 3).join('；')}`)
+  }
+  return canon
+}
+
+/** 砚秋定稿设定：逐字存散文圣经 + 译官派生 canon + 落盘。返回 canon 供上层做自然语言摘要。 */
+async function authorSetting(prose: string): Promise<StoryCanon> {
+  const text = (prose || '').trim()
+  if (!text) throw new Error('设定散文为空，无法定稿')
+  await saveAuthoredSetting(text)
+  const seed = state.value.seed || ({ seedSentence: text.slice(0, 40), genre: '', tone: '', themes: [], targetChapters: 0, targetWordsPerChapter: 2500 } as AutoNovelSeed)
+  const canon = await deriveCanonFromProse(text, seed)
+  state.value.canon = canon
+  await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
+  await persistState()
+  pushLog(`设定已定稿：散文圣经 ${text.length} 字，canon ${canon.cards.length} 张卡，主角=${canon.protagonist}`)
+  return canon
 }
 
 function coerceCard(c: any): CanonCard {
@@ -2204,6 +2272,8 @@ export function useAutoNovel() {
     approveVolume,
     setVolumeReview,
     setApprovalMode,
+    authorSetting,
+    deriveCanonFromProse,
     updateChapterContent,
     updateVolume,
     pause,
