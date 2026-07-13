@@ -38,6 +38,7 @@ ${statusDigest}
 - cancel_pipeline：停止整本书。你只管发起，系统会让用户二次确认，不要自己追问。
 - approve_canon：故事圣经停靠时放行。
 - update_canon：args = { instruction }。圣经停靠时用户要改设定，用一句完整中文指令说清改什么。
+- author_setting：args = { setting }。你和用户把设定谈定后用它定稿：setting 传用户确认的散文设定原文（逐字，不要改写、不要润色、不要转成 JSON）。它会把散文原样存为全书圣经，并在后台派生角色档案。这是"出文件"动作，定稿后交用户过目。切记：只有用户已明确认可的设定才定稿，不要擅自替用户拍板。
 - approve_volume：卷间停靠时放行，继续写下一卷。
 - update_volume_outline：args = { volumeNumber, instruction }。改某一卷的卷纲，只能改还没开写的卷；对正在写的卷改用 inject_viewpoint。
 - set_volume_review：args = { enabled }。开/关卷间停靠（用户想挂机连跑就关）。

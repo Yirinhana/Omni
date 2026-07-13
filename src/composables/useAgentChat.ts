@@ -366,6 +366,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   update_role_config: ['factory_config.json'],
   delete_book: ['library_index.json', 'library_book_*.json'],
   set_approval_mode: ['auto_novel_state.json'],
+  author_setting: ['authored_setting.md', 'story_canon.json'],
   archive_book: ['library_index.json', 'auto_novel_state.json', 'publishing_state.json'],
   export_book: [],
   remember: ['agent_memory.json'],
@@ -401,6 +402,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'delete_book': return '删除书籍'
     case 'archive_book': return '归档当前书'
     case 'set_approval_mode': return a.mode === 'auto' ? '切换为完全访问' : '切换为逐步审批'
+    case 'author_setting': return '定稿设定'
     case 'export_book': return '导出书籍'
     case 'navigate_view': return '页面引路'
     case 'read_chapter': return `读取第 ${a.number ?? '?'} 章`
@@ -485,6 +487,16 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return { observation: `卷间停靠检阅已${a.enabled ? '开启' : '关闭'}` }
     case 'update_canon':
       return { observation: await rewriteCanon(String(a.instruction)), followUp: true }
+    case 'author_setting': {
+      const canon = await ctl.authorSetting(String(a.setting))
+      const digest = buildCanonDigest({
+        protagonist: canon.protagonist,
+        cards: canon.cards.map(x => ({ name: x.name })),
+        endingDirection: canon.endingDirection,
+        mysteries: canon.mysteries?.map(m => ({ question: m.question }))
+      })
+      return { observation: `设定已定稿，散文原文逐字入库，并派生了角色档案：\n${digest}\n请公子过目，要改哪处直接说，无碍就发车开写。` }
+    }
     case 'update_volume_outline':
       return { observation: await rewriteVolume(Number(a.volumeNumber), String(a.instruction)), followUp: true }
     case 'add_skill': {

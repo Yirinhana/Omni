@@ -12,6 +12,7 @@ export type AgentActionName =
   | 'inject_viewpoint'
   | 'remove_viewpoint'
   | 'update_canon'
+  | 'author_setting'
   | 'approve_canon'
   | 'approve_volume'
   | 'update_volume_outline'
@@ -38,7 +39,7 @@ export type AgentActionName =
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
-  'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'approve_canon',
+  'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'author_setting', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
@@ -93,6 +94,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return args.seed && typeof args.seed === 'object' ? null : 'set_seed 缺少 seed 对象'
     case 'update_canon':
       return typeof args.instruction === 'string' && args.instruction.trim() ? null : 'update_canon 缺少 instruction'
+    case 'author_setting':
+      return typeof args.setting === 'string' && args.setting.trim() ? null : 'author_setting 缺少 setting（散文设定全文）'
     case 'update_volume_outline': {
       const n = args.volumeNumber
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return 'update_volume_outline 的 volumeNumber 必须是 ≥1 的整数'
