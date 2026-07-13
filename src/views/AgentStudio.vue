@@ -199,7 +199,13 @@
           <div class="recent-change-item" v-for="m in recentToolChanges" :key="m.id">
             <span class="recent-change-name">{{ m.tool!.name }}</span>
             <span class="recent-change-files">
-              <span class="file-chip" v-for="f in m.tool!.files" :key="f">{{ f }}</span>
+              <span
+                class="file-chip"
+                :class="{ clickable: isViewable(f) }"
+                v-for="f in m.tool!.files"
+                :key="f"
+                @click="isViewable(f) && openFile(f)"
+              >{{ fileLabel(f) }}</span>
             </span>
           </div>
           <div class="asset-divider"></div>
@@ -421,6 +427,34 @@ const recentToolChanges = computed(() => {
   return list.slice(-5).reverse()
 })
 
+/** 工作区文件名 → 中文显示名（呈现给用户的只有中文，不露原始文件名）。 */
+const FILE_LABELS: Record<string, string> = {
+  'authored_setting.md': '设定圣经',
+  'studio_bible.json': '设定圣经',
+  'story_canon.json': '故事圣经',
+  'story_status.json': '角色状态',
+  'world_state.json': '世界状态',
+  'auto_novel_state.json': '写作进度',
+  'publishing_state.json': '成稿',
+  'agent_skills.json': '庐中技能',
+  'agent_memory.json': '东家档案',
+  'library_index.json': '藏本书库',
+  'factory_config.json': '模型配置',
+}
+function fileLabel(f: string): string {
+  if (FILE_LABELS[f]) return FILE_LABELS[f]
+  if (/^library_book_/.test(f)) return '藏本快照'
+  return f.replace(/\.(json|md)$/i, '')
+}
+/** 有可读预览视图的文件，点击后在中栏打开。 */
+const VIEWABLE_FILES = new Set(['authored_setting.md', 'studio_bible.json', 'story_canon.json', 'story_status.json', 'world_state.json'])
+function isViewable(f: string): boolean { return VIEWABLE_FILES.has(f) }
+function openFile(f: string): void {
+  if (f === 'authored_setting.md' || f === 'studio_bible.json') { void openBible(); return }
+  if (f === 'story_canon.json' || f === 'story_status.json') { openCanon(); return }
+  if (f === 'world_state.json') { openWorldState() }
+}
+
 const MESSAGE_WINDOW = 20
 const visibleCount = ref(MESSAGE_WINDOW)
 const visibleMessages = computed(() => chat.messages.value.slice(-visibleCount.value))
@@ -539,9 +573,18 @@ function onComposerKeydown(e: KeyboardEvent) {
 }
 
 async function openBible() {
-  previewKind.value = isArchivedBookActive.value ? 'readonly' : 'bible'
   previewTitle.value = '设定圣经'
   try {
+    // authored 优先：用户定稿的世界观散文，可读显示、可改（存回 authored_setting.md）
+    if (!isArchivedBookActive.value) {
+      const authored = await readSharedFile('authored_setting.md')
+      if (authored && authored.trim()) {
+        previewKind.value = 'authored'
+        previewText.value = authored
+        return
+      }
+    }
+    previewKind.value = isArchivedBookActive.value ? 'readonly' : 'bible'
     const raw = await readSharedFile('studio_bible.json')
     if (!raw || !raw.trim() || raw.trim() === '{}') { previewText.value = '（还没有设定圣经）'; return }
     previewText.value = bibleToText(JSON.parse(raw))
@@ -584,7 +627,7 @@ function closePreview() {
 }
 
 // ── 分栏手动编辑：章节改正文，圣经/canon 改原始 JSON（校验后落盘）────────
-const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon'>('readonly')
+const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon' | 'authored'>('readonly')
 const previewChapterIndex = ref(-1)
 const previewEditing = ref(false)
 const previewDraft = ref('')
@@ -598,6 +641,8 @@ async function beginPreviewEdit() {
     try { previewDraft.value = await readSharedFile('studio_bible.json') } catch { previewDraft.value = '{}' }
   } else if (previewKind.value === 'canon') {
     previewDraft.value = JSON.stringify(state.value.canon, null, 2)
+  } else if (previewKind.value === 'authored') {
+    previewDraft.value = previewText.value
   }
   previewEditing.value = true
 }
@@ -617,6 +662,9 @@ async function savePreviewEdit() {
       if (!Array.isArray(parsed?.cards)) throw new Error('canon 缺少 cards 数组')
       await auto.saveCanonEdits(parsed)
       previewText.value = canonToText(parsed, state.value.canonStatus)
+    } else if (previewKind.value === 'authored') {
+      await writeSharedFile('authored_setting.md', previewDraft.value)
+      previewText.value = previewDraft.value
     }
     previewEditing.value = false
   } catch (e: any) {
@@ -1095,15 +1143,20 @@ onUnmounted(() => {
 .tool-log-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-log-files { display: inline-flex; gap: 4px; flex-shrink: 0; }
 .file-chip {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 1px 6px;
+  font-size: 11px;
+  padding: 1px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-muted);
   white-space: nowrap;
 }
+.file-chip.clickable {
+  cursor: pointer;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.file-chip.clickable:hover { background: var(--accent-subtle); }
 .tool-log--ok { border-left-color: var(--success); }
 .tool-log--ok .tool-log-icon { color: var(--success); }
 .tool-log--rejected { border-left-color: var(--warning); }
