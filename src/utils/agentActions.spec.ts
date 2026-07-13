@@ -55,6 +55,17 @@ describe('parseAgentTurn 选项合成兜底', () => {
   })
 })
 
+describe('parseAgentTurn salvage 路径也合成选项', () => {
+  it('JSON 解析失败被抢救时，正文有方向列表仍合成可点选项', () => {
+    // action 值为 undefined → 不是合法 JSON，修复也救不回 → 走 salvage
+    const raw = '{"reply":"两条路：\n蒸汽神都——工业撞魔法。\n血裔悲歌——王朝流亡。","action":undefined}'
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('蒸汽神都')
+    expect(t.options.length).toBe(2)
+    expect(t.options[0].label).toBe('蒸汽神都')
+  })
+})
+
 describe('parseAgentTurn 裸换行救回', () => {
   it('reply 含裸换行的 JSON 仍能解析出 options 与 action', () => {
     const raw = `{"reply":"给公子掂四条路子：\n\n废土漂流——末日残兵。\n深宫暗火——宫廷夺嫡。","action":null,"options":[{"label":"废土漂流","send":"就选废土漂流"},{"label":"深宫暗火","send":"就选深宫暗火"}]}`

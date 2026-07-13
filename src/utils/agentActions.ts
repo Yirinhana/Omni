@@ -248,7 +248,8 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
     if (cleaned.startsWith('{') && cleaned.includes('"reply"')) {
       const salvaged = extractReplySoFar(cleaned)
       if (salvaged.trim()) {
-        return { reply: salvaged.trim(), action: null, options: [], problems: ['JSON 解析失败，已抢救 reply（action 丢失）'] }
+        // 抢救路径也要兜底合成选项——长方向列表的 JSON 常解析失败，正是最该给选择卡的场景
+        return { reply: salvaged.trim(), action: null, options: synthesizeChoiceOptions(salvaged.trim()), problems: ['JSON 解析失败，已抢救 reply（action 丢失）'] }
       }
     }
     if (data && typeof data === 'object') fallback.problems.push('JSON 缺少 reply 字段，按纯文本处理')
