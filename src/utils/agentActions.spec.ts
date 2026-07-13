@@ -38,6 +38,20 @@ describe('synthesizeChoiceOptions', () => {
     const reply = ['甲峰——a', '乙川——b', '丙原——c', '丁海——d', '戊林——e'].join('\n')
     expect(synthesizeChoiceOptions(reply).length).toBe(4)
   })
+  it('剥掉名字里的 markdown 加粗星号', () => {
+    const reply = '1. **契约囚徒**——立契折寿。\n2. **无名剑**——古战场醒来。'
+    expect(synthesizeChoiceOptions(reply).map(o => o.label)).toEqual(['契约囚徒', '无名剑'])
+  })
+})
+
+describe('parseAgentTurn 纯文本 fallback 也合成选项', () => {
+  it('模型没套 JSON、直接吐 markdown 方向列表时仍合成', () => {
+    const raw = '1. **契约囚徒**——立契折寿。\n2. **继承者**——灵堂躺着自己。\n3. **无名剑**——古战场醒来。'
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('契约囚徒')
+    expect(t.options.length).toBe(3)
+    expect(t.options[0].label).toBe('契约囚徒')
+  })
 })
 
 describe('parseAgentTurn 选项合成兜底', () => {

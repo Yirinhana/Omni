@@ -220,7 +220,7 @@ export function synthesizeChoiceOptions(reply: string): AgentQuickOption[] {
     const line = rawLine.trim().replace(/^[-*·•\d]+[.、)）]?\s*/, '')
     const idx = line.indexOf('——')
     if (idx <= 0) continue
-    const name = line.slice(0, idx).trim()
+    const name = line.slice(0, idx).trim().replace(/[*_`~]/g, '').trim()
     if (name.length < 2 || name.length > 12) continue
     if (/[，。！？；：、,.!?;:\s]/.test(name)) continue
     if (seen.has(name)) continue
@@ -233,7 +233,8 @@ export function synthesizeChoiceOptions(reply: string): AgentQuickOption[] {
 
 export function parseAgentTurn(raw: string): ParsedAgentTurn {
   const cleaned = filterThinkingContent(raw || '').trim()
-  const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: [], problems: [] }
+  // 模型常直接吐 markdown 纯文本（不套 JSON 外壳），fallback 也要兜底合成选项
+  const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: synthesizeChoiceOptions(cleaned), problems: [] }
   // 先直解；失败则修复裸控制字符再解一次（救回 action/options，见 escapeControlCharsInJsonStrings）
   let data = extractJsonFromText(cleaned) as Record<string, unknown> | null
   if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
