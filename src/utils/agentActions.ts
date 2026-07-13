@@ -95,7 +95,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     case 'update_canon':
       return typeof args.instruction === 'string' && args.instruction.trim() ? null : 'update_canon 缺少 instruction'
     case 'author_setting':
-      return typeof args.setting === 'string' && args.setting.trim() ? null : 'author_setting 缺少 setting（散文设定全文）'
+      return ((typeof args.setting === 'string' && args.setting.trim()) || args.fromUserMessage === true)
+        ? null : 'author_setting 需要 setting（短设定）或 fromUserMessage:true（取用户贴的原文）'
     case 'update_volume_outline': {
       const n = args.volumeNumber
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return 'update_volume_outline 的 volumeNumber 必须是 ≥1 的整数'

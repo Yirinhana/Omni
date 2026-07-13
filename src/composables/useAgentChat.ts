@@ -15,6 +15,7 @@ import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type Agen
 import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, type MemoryStore } from '@/utils/agentMemory'
 import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
 import { extractReplySoFar } from '@/utils/streamingReply'
+import { pickAuthoredSettingText } from '@/utils/authoredSetting'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -488,7 +489,14 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
     case 'update_canon':
       return { observation: await rewriteCanon(String(a.instruction)), followUp: true }
     case 'author_setting': {
-      const canon = await ctl.authorSetting(String(a.setting))
+      // 逐字捕获：长设定不走主理人复述（会截断/改写），直接取用户贴的原文
+      const prose = pickAuthoredSettingText({
+        inline: typeof a.setting === 'string' ? a.setting : '',
+        fromUserMessage: a.fromUserMessage === true,
+        recentUserTexts: messages.value.filter(m => m.role === 'user').slice(-12).map(m => m.text)
+      })
+      if (!prose) return { observation: '没找到可定稿的设定原文——请公子把设定原文贴出来，或指明用哪一段', followUp: true }
+      const canon = await ctl.authorSetting(prose)
       const digest = buildCanonDigest({
         protagonist: canon.protagonist,
         cards: canon.cards.map(x => ({ name: x.name })),
