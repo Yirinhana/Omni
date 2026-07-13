@@ -9,6 +9,7 @@ dist/
 Thumbs.db
 *.log
 api_keys.json
+factory_config.json
 .env
 
 # 手动备份文件（重构过程中的 .bak / .bak-YYYY / .bak\d+ 等）
