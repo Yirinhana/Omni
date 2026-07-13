@@ -996,7 +996,15 @@ onUnmounted(() => {
   background: var(--bg-secondary);
 }
 
-.opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.opts { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-top: 10px; }
+.opts .btn.pill {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  line-height: 1.4;
+}
 
 /* mdLite 渲染内容：气泡内标题降级，别比界面标题还大 */
 .msg-text :deep(h4),
@@ -1043,6 +1051,29 @@ onUnmounted(() => {
   border: none;
   border-top: 1px solid var(--border);
   margin: 10px 0;
+}
+.msg-text :deep(table) {
+  border-collapse: collapse;
+  margin: 6px 0 10px;
+  font-size: 13px;
+  width: 100%;
+  display: block;
+  overflow-x: auto;
+}
+.msg-text :deep(th),
+.msg-text :deep(td) {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.msg-text :deep(thead th) {
+  background: var(--bg-secondary);
+  font-weight: 600;
+  color: var(--text);
+}
+.msg-text :deep(tbody tr:nth-child(even)) {
+  background: var(--accent-subtle);
 }
 
 /* 工具日志条：紧凑一行，不是气泡 */
