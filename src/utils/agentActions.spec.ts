@@ -1,5 +1,28 @@
 import { describe, it, expect } from 'vitest'
-import { parseAgentTurn, validateAction } from './agentActions'
+import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings } from './agentActions'
+
+describe('escapeControlCharsInJsonStrings', () => {
+  it('转义字符串内的裸换行/制表符，字符串外不动', () => {
+    const raw = '{"reply":"第一段\n第二段","options":[]}'
+    const fixed = escapeControlCharsInJsonStrings(raw)
+    expect(fixed).toBe('{"reply":"第一段\\n第二段","options":[]}')
+    expect(() => JSON.parse(fixed)).not.toThrow()
+  })
+  it('已转义的 \\n 不被二次转义', () => {
+    const raw = '{"reply":"甲\\n乙"}'
+    expect(escapeControlCharsInJsonStrings(raw)).toBe('{"reply":"甲\\n乙"}')
+  })
+})
+
+describe('parseAgentTurn 裸换行救回', () => {
+  it('reply 含裸换行的 JSON 仍能解析出 options 与 action', () => {
+    const raw = `{"reply":"给公子掂四条路子：\n\n废土漂流——末日残兵。\n深宫暗火——宫廷夺嫡。","action":null,"options":[{"label":"废土漂流","send":"就选废土漂流"},{"label":"深宫暗火","send":"就选深宫暗火"}]}`
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('废土漂流')
+    expect(t.options.length).toBe(2)
+    expect(t.options[0].label).toBe('废土漂流')
+  })
+})
 
 describe('parseAgentTurn', () => {
   it('解析完整回合：reply + action + options', () => {
@@ -184,6 +207,7 @@ describe('parseAgentTurn JSON 抢救', () => {
     expect(t.reply).toContain('第一行')
     expect(t.reply).toContain('第二行要点')
     expect(t.reply.startsWith('{')).toBe(false)
-    expect(t.problems.some(p => p.includes('抢救'))).toBe(true)
+    // 裸换行现在会被修复后完整解析（优于旧的 salvage 只救 reply），reply 干净、无原始花括号
+    expect(t.reply).toBe('第一行\n第二行要点')
   })
 })

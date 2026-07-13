@@ -182,10 +182,43 @@ function isAbsoluteFilePath(value: unknown): value is string {
   return /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('/')
 }
 
+/**
+ * 把 JSON 字符串值里的裸控制字符（换行/回车/制表符）转义成 \n \r \t。
+ * 模型爱在长 reply 里塞真换行，导致 JSON.parse 直接失败、连带丢掉 action/options。
+ * 只在字符串内（"…" 之间、尊重 \ 转义）动手，字符串外与已转义序列不受影响。
+ */
+export function escapeControlCharsInJsonStrings(raw: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+  for (const ch of raw) {
+    if (inString) {
+      if (escaped) { out += ch; escaped = false; continue }
+      if (ch === '\\') { out += ch; escaped = true; continue }
+      if (ch === '"') { out += ch; inString = false; continue }
+      if (ch === '\n') { out += '\\n'; continue }
+      if (ch === '\r') { out += '\\r'; continue }
+      if (ch === '\t') { out += '\\t'; continue }
+      out += ch
+      continue
+    }
+    if (ch === '"') { inString = true; out += ch; continue }
+    out += ch
+  }
+  return out
+}
+
 export function parseAgentTurn(raw: string): ParsedAgentTurn {
   const cleaned = filterThinkingContent(raw || '').trim()
   const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: [], problems: [] }
-  const data = extractJsonFromText(cleaned) as Record<string, unknown> | null
+  // 先直解；失败则修复裸控制字符再解一次（救回 action/options，见 escapeControlCharsInJsonStrings）
+  let data = extractJsonFromText(cleaned) as Record<string, unknown> | null
+  if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
+    const repaired = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as Record<string, unknown> | null
+    if (repaired && typeof repaired === 'object' && typeof repaired.reply === 'string' && repaired.reply.trim()) {
+      data = repaired
+    }
+  }
   if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
     // JSON 整体解析失败但明显是 JSON 形态（模型爱在字符串里塞裸换行）：
     // 用流式抽取器把 reply 抢救出来，别把原始 JSON 甩到气泡里吓公子
