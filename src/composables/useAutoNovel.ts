@@ -2004,11 +2004,24 @@ export function useAutoNovel() {
       // 旧书归档进藏本书库：新书会覆盖 publishing_state，不归档旧书就从书架消失了
       await archiveToLibrary('开新书前自动归档')
     }
+    // ★ authored 模式：用户已逐字定稿散文设定，管线不得清除、不得自动生成
+    let authoredMode = false
+    let preloadedCanon: StoryCanon | null = null
+    try {
+      const authored = await readSharedFile(AUTHORED_SETTING_FILE)
+      if (authored && authored.trim()) {
+        authoredMode = true
+        const rawCanon = await readSharedFile(CANON_FILE)
+        if (rawCanon && rawCanon.trim() && rawCanon.trim() !== '{}') {
+          preloadedCanon = JSON.parse(rawCanon) as StoryCanon
+        }
+      }
+    } catch { /* 无 authored 就走常规 */ }
     // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
-    // 老版本残留的工作区走这里兜底）
+    // 老版本残留的工作区走这里兜底）。authored 模式下设定是定稿，绝不清。
     const prevSeedSentence = state.value.seed?.seedSentence
     let clearedForNewSeed = false
-    if ((options?.autoBuildBible ?? true) && prevSeedSentence && prevSeedSentence !== seed.seedSentence) {
+    if (!authoredMode && (options?.autoBuildBible ?? true) && prevSeedSentence && prevSeedSentence !== seed.seedSentence) {
       try {
         await writeSharedFile('studio_bible.json', '{}')
         await writeSharedFile('world_state.json', '{}')
@@ -2022,7 +2035,8 @@ export function useAutoNovel() {
       ...createInitialState(),
       seed,
       mode: resolveNovelMode(seed.targetChapters, LONG_FORM_THRESHOLD),
-      autoBuildBible: options?.autoBuildBible ?? true,
+      autoBuildBible: authoredMode ? false : (options?.autoBuildBible ?? true),
+      canon: preloadedCanon,
       retriesPerChapter: options?.retriesPerChapter ?? 3,
       reviewCanon: options?.reviewCanon ?? false,
       volumeReview: options?.volumeReview ?? false,
@@ -2032,6 +2046,7 @@ export function useAutoNovel() {
       startedAt: new Date().toISOString()
     }
     pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
+    if (authoredMode) pushLog('检测到已定稿设定：管线跳过世界构建与 canon 生成，直接进入卷纲/正文')
     if (clearedForNewSeed) pushLog('检测到新种子：已清空旧设定圣经/世界状态，将重新构建')
     await persistState()
     void runPipeline()
