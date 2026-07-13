@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings } from './agentActions'
+import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions } from './agentActions'
 
 describe('escapeControlCharsInJsonStrings', () => {
   it('转义字符串内的裸换行/制表符，字符串外不动', () => {
@@ -11,6 +11,47 @@ describe('escapeControlCharsInJsonStrings', () => {
   it('已转义的 \\n 不被二次转义', () => {
     const raw = '{"reply":"甲\\n乙"}'
     expect(escapeControlCharsInJsonStrings(raw)).toBe('{"reply":"甲\\n乙"}')
+  })
+})
+
+describe('synthesizeChoiceOptions', () => {
+  it('≥2 条"名字——说明"合成为选项，名字作 label', () => {
+    const reply = '西幻路子多：\n\n废土漂流——末日残兵边打边走。\n蒸汽神都——工业撞魔法。\n血裔悲歌——王朝后裔流亡。\n\n公子看哪条？'
+    const opts = synthesizeChoiceOptions(reply)
+    expect(opts.length).toBe(3)
+    expect(opts[0].label).toBe('废土漂流')
+    expect(opts[0].send).toContain('废土漂流')
+  })
+  it('只有 1 条不合成（不算选择列表）', () => {
+    expect(synthesizeChoiceOptions('灰域行商——西幻背景的行商流。公子看如何？')).toEqual([])
+  })
+  it('剥掉行首的编号/项目符号再取名字', () => {
+    const reply = '1. 废土漂流——末日。\n2. 蒸汽神都——工业。'
+    const opts = synthesizeChoiceOptions(reply)
+    expect(opts.map(o => o.label)).toEqual(['废土漂流', '蒸汽神都'])
+  })
+  it('名字过长或含句读则跳过（多半是正文不是选项名）', () => {
+    const reply = '这个世界很复杂，主角要经历很多——所以很难。\n另外还有一点是——也不好写。'
+    expect(synthesizeChoiceOptions(reply)).toEqual([])
+  })
+  it('最多 4 条', () => {
+    const reply = ['甲峰——a', '乙川——b', '丙原——c', '丁海——d', '戊林——e'].join('\n')
+    expect(synthesizeChoiceOptions(reply).length).toBe(4)
+  })
+})
+
+describe('parseAgentTurn 选项合成兜底', () => {
+  it('模型没给 options 但正文有选择列表时自动合成', () => {
+    const raw = JSON.stringify({ reply: '两条路：\n废土漂流——末日。\n蒸汽神都——工业。\n哪条？', action: null, options: [] })
+    const t = parseAgentTurn(raw)
+    expect(t.options.length).toBe(2)
+    expect(t.options[0].label).toBe('废土漂流')
+  })
+  it('模型自己给了 options 就不覆盖', () => {
+    const raw = JSON.stringify({ reply: '甲——x\n乙——y', action: null, options: [{ label: '自定义', send: '选自定义' }] })
+    const t = parseAgentTurn(raw)
+    expect(t.options.length).toBe(1)
+    expect(t.options[0].label).toBe('自定义')
   })
 })
 

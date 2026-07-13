@@ -208,6 +208,29 @@ export function escapeControlCharsInJsonStrings(raw: string): string {
   return out
 }
 
+/**
+ * 从 reply 正文里合成可点选项——模型（M3/deepseek 实测皆然）爱把"废土漂流——说明"
+ * 这类方向列进正文却不填 options。检测行首"短名字——"格式，≥2 条才合成（单条不算选择列表），
+ * 名字作 label、send 回填"就选「X」"。名字过长或含句读的多半是正文，跳过。
+ */
+export function synthesizeChoiceOptions(reply: string): AgentQuickOption[] {
+  const opts: AgentQuickOption[] = []
+  const seen = new Set<string>()
+  for (const rawLine of (reply || '').split('\n')) {
+    const line = rawLine.trim().replace(/^[-*·•\d]+[.、)）]?\s*/, '')
+    const idx = line.indexOf('——')
+    if (idx <= 0) continue
+    const name = line.slice(0, idx).trim()
+    if (name.length < 2 || name.length > 12) continue
+    if (/[，。！？；：、,.!?;:\s]/.test(name)) continue
+    if (seen.has(name)) continue
+    seen.add(name)
+    opts.push({ label: name.slice(0, 8), send: `就选「${name}」这条` })
+    if (opts.length >= 4) break
+  }
+  return opts.length >= 2 ? opts : []
+}
+
 export function parseAgentTurn(raw: string): ParsedAgentTurn {
   const cleaned = filterThinkingContent(raw || '').trim()
   const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: [], problems: [] }
@@ -245,6 +268,10 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
       .filter(o => o && typeof o.label === 'string' && typeof o.send === 'string' && (o.label as string).trim() && (o.send as string).trim())
       .slice(0, 4)
       .map(o => ({ label: (o.label as string).trim(), send: (o.send as string).trim() }))
+  }
+  // 模型没吐 options 但正文列了选择时，从正文兜底合成可点选项
+  if (turn.options.length === 0) {
+    turn.options = synthesizeChoiceOptions(turn.reply)
   }
   return turn
 }
