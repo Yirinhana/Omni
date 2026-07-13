@@ -55,6 +55,7 @@ export const CANON_FILE = 'story_canon.json'
 export const STATUS_FILE = 'story_status.json'
 export const ACTIONS_FILE = 'story_actions.json'
 export const LIBRARY_INDEX_FILE = 'library_index.json'
+export const AUTHORED_SETTING_FILE = 'authored_setting.md'
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -459,6 +460,13 @@ async function loadStudioContext(): Promise<{ profileText: string; bibleText: st
       profileText = formatStudioProjectProfile(normalizeStudioProjectProfile(JSON.parse(raw)))
     }
   } catch { /* 无画像不影响 */ }
+  // ★ authored 优先：用户逐字定稿的散文即权威圣经，原样注入，不结构化、不翻译
+  try {
+    const authored = await readSharedFile(AUTHORED_SETTING_FILE)
+    if (authored && authored.trim()) {
+      return { profileText, bibleText: authored, hasBible: true }
+    }
+  } catch { /* 无 authored 圣经就走结构化 bible */ }
   try {
     const raw = await readSharedFile('studio_bible.json')
     if (raw && raw.trim() && raw.trim() !== '{}') {
@@ -471,6 +479,11 @@ async function loadStudioContext(): Promise<{ profileText: string; bibleText: st
     }
   } catch { /* 无 bible 不影响 */ }
   return { profileText, bibleText, hasBible }
+}
+
+/** 逐字保存用户定稿的散文设定为权威圣经。原样落盘，不做任何改写。 */
+async function saveAuthoredSetting(prose: string): Promise<void> {
+  await writeSharedFile(AUTHORED_SETTING_FILE, prose)
 }
 
 /**
