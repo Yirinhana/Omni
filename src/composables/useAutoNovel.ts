@@ -1247,8 +1247,9 @@ async function applyChapterDraft(index: number, draft: { body: string; summary: 
   try { await mirrorToPublishingState() } catch { /* 忽略 */ }
 }
 
-/** 定向重生成一章（不置 running，供 UI 的 regenerateChapter 与续跑补占位章复用）。注入 canon 保证与全书一致。 */
-async function regenerateChapterCore(index: number) {
+/** 定向重生成一章（不置 running，供 UI 的 regenerateChapter 与续跑补占位章复用）。注入 canon 保证与全书一致。
+ *  directive：可选的重写指令（如"打斗写激烈些"），追加到史官 prompt 末尾。 */
+async function regenerateChapterCore(index: number, directive?: string) {
   const st = state.value
   if (index < 0 || index >= st.chapters.length || !st.seed || !st.outline) return
   const flat = flattenChapters(st.outline)
@@ -1260,8 +1261,8 @@ async function regenerateChapterCore(index: number) {
     cum += st.outline.acts[a].chapters.length
   }
   const prev = st.chapters.slice(Math.max(0, index - 3), index)
-  pushLog(`重写第 ${index + 1} 章…`)
-  const written = await callChronicler(chap, st.outline.acts[actIndex], actIndex, st.outline, prev, st.seed.targetWordsPerChapter, undefined, st.seed)
+  pushLog(`重写第 ${index + 1} 章…${directive ? `（指令：${directive.slice(0, 30)}）` : ''}`)
+  const written = await callChronicler(chap, st.outline.acts[actIndex], actIndex, st.outline, prev, st.seed.targetWordsPerChapter, undefined, st.seed, directive)
   if (st.canon) { const fix = correctChapterAgainstCanon(written.body, st.canon); written.body = fix.corrected }
   await applyChapterDraft(index, written, chap.title)
   pushLog(`第 ${index + 1} 章已重写（${written.body.length} 字）`)
@@ -2258,11 +2259,11 @@ export function useAutoNovel() {
     await persistState()
   }
 
-  async function regenerateChapter(index: number) {
-    if (running.value) return
+  async function regenerateChapter(index: number, directive?: string): Promise<boolean> {
+    if (running.value) return false
     running.value = true
-    try { await regenerateChapterCore(index) }
-    catch (e: any) { pushLog(`重写第 ${index + 1} 章失败：${e?.message || e}`) }
+    try { await regenerateChapterCore(index, directive); return true }
+    catch (e: any) { pushLog(`重写第 ${index + 1} 章失败：${e?.message || e}`); return false }
     finally { running.value = false }
   }
 

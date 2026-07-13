@@ -374,6 +374,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   forget: ['agent_memory.json'],
   switch_profile: ['agent_memory.json'],
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
+  rewrite_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rename_book: ['auto_novel_state.json', 'library_index.json'],
   web_search: [],
   web_fetch: [],
@@ -412,6 +413,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'switch_profile': return `切换记忆档案（${String(a.profile ?? '')}）`
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
+    case 'rewrite_chapter': return `重写第 ${a.number ?? '?'} 章`
     case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
     case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
@@ -574,6 +576,8 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
     }
     case 'draw_chapter':
       return drawChapter(Number(a.number), a.count !== undefined ? Number(a.count) : undefined)
+    case 'rewrite_chapter':
+      return rewriteChapter(Number(a.number), typeof a.instruction === 'string' ? a.instruction : undefined)
     case 'rename_book':
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     case 'web_search':
@@ -761,6 +765,23 @@ async function drawChapter(number: number, count?: number): Promise<ActionOutcom
   } catch (e: any) {
     return { observation: `抽卡失败：${e?.message || e}` }
   }
+}
+
+/** rewrite_chapter：定向重写某一章（注入完整 canon 保证一致），可带指令。长操作，先垫 note。 */
+async function rewriteChapter(number: number, instruction?: string): Promise<ActionOutcome> {
+  const ctl = auto()
+  const index = number - 1
+  const s = ctl.state.value
+  const chap = s.chapters.find(c => c.index === index)
+  if (!chap) return { observation: `没有第 ${number} 章可重写（当前共 ${s.chapters.length} 章）` }
+  if (s.phase !== 'idle' && s.phase !== 'completed' && !s.phase.startsWith('awaiting')) {
+    return { observation: `管线正在忙（${s.phase}），等它停靠或完本后再重写第 ${number} 章` }
+  }
+  push({ role: 'note', text: `重写第 ${number} 章中${instruction ? `（按公子的意思：${instruction}）` : ''}，史官带着全书设定重新落笔…` })
+  const ok = await ctl.regenerateChapter(index, instruction)
+  if (!ok) return { observation: `第 ${number} 章重写失败（管线可能正忙或出错），稍后再试` }
+  const updated = ctl.state.value.chapters.find(c => c.index === index)
+  return { observation: `第 ${number} 章已重写完（${updated?.wordCount || 0} 字）。右侧资产栏点开可读、可再改；不满意可再重写或抽卡换稿。` }
 }
 
 /** 校验并应用某角色的模型路由改动，落盘到 factory_config.json。 */

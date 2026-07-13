@@ -223,6 +223,14 @@ describe('validateAction', () => {
     expect(validateAction('switch_profile', {})).toContain('profile')
   })
 
+  it('rewrite_chapter 校验 number 与可选 instruction', () => {
+    expect(validateAction('rewrite_chapter', { number: 5 })).toBeNull()
+    expect(validateAction('rewrite_chapter', { number: 5, instruction: '打斗激烈些' })).toBeNull()
+    expect(validateAction('rewrite_chapter', { number: 0 })).toContain('number')
+    expect(validateAction('rewrite_chapter', { number: 1.5 })).toContain('number')
+    expect(validateAction('rewrite_chapter', {})).toContain('number')
+    expect(validateAction('rewrite_chapter', { number: 3, instruction: 5 })).toContain('instruction')
+  })
   it('draw_chapter 校验 number 与可选 count', () => {
     expect(validateAction('draw_chapter', { number: 5 })).toBeNull()
     expect(validateAction('draw_chapter', { number: 5, count: 3 })).toBeNull()

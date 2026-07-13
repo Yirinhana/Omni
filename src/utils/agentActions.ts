@@ -31,6 +31,7 @@ export type AgentActionName =
   | 'archive_book'
   | 'set_approval_mode'
   | 'draw_chapter'
+  | 'rewrite_chapter'
   | 'rename_book'
   | 'web_search'
   | 'web_fetch'
@@ -43,7 +44,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'draw_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
+  'archive_book', 'set_approval_mode', 'draw_chapter', 'rewrite_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -153,6 +154,12 @@ export function validateAction(name: string, args: Record<string, unknown>): str
           return `draw_chapter 的 count 必须是 1-${DRAW_CHAPTER_MAX} 的整数`
         }
       }
+      return null
+    }
+    case 'rewrite_chapter': {
+      const n = args.number
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return 'rewrite_chapter 的 number 必须是 ≥1 的整数'
+      if (args.instruction !== undefined && typeof args.instruction !== 'string') return 'rewrite_chapter 的 instruction 必须是文字'
       return null
     }
     case 'rename_book': {
