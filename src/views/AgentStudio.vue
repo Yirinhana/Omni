@@ -8,7 +8,7 @@
           <template v-if="state.seed">
             <span>{{ state.chapters.length }} / {{ state.totalChapters || '?' }} 章</span>
             <span>·</span>
-            <span>{{ phaseText }}</span>
+            <span :title="(state.phase === 'error' || state.phase === 'insufficient-balance') ? (state.lastError || '') : ''">{{ phaseText }}</span>
             <span v-if="currentVolume">·</span>
             <span v-if="currentVolume">{{ currentVolume }}</span>
             <span class="progress-inline" v-if="showProgress">

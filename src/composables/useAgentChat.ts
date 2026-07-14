@@ -17,6 +17,7 @@ import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@
 import { useProjectStore } from '@/stores/project'
 import { extractReplySoFar } from '@/utils/streamingReply'
 import { pickAuthoredSettingText } from '@/utils/authoredSetting'
+import { explainPipelineError } from '@/utils/errorExplain'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -1057,17 +1058,11 @@ function startPhaseWatcher() {
         ]
       })
     } else if (p === 'insufficient-balance') {
-      push({
-        role: 'assistant',
-        text: 'API 余额不足，管线已安全暂停（进度已保存，一个字都不会丢）。充值后点下面按钮或说"继续"。',
-        options: [{ label: '充好了，继续', send: '继续写' }]
-      })
+      const ex = explainPipelineError(s.lastError || '余额不足')
+      push({ role: 'assistant', text: ex.summary, options: ex.options })
     } else if (p === 'error') {
-      push({
-        role: 'assistant',
-        text: `管线出错停止：${s.lastError || '未知错误'}。可以直接重试续跑；反复出错的话告诉我细节。`,
-        options: [{ label: '重试续跑', send: '继续写' }]
-      })
+      const ex = explainPipelineError(s.lastError || '')
+      push({ role: 'assistant', text: ex.summary, options: ex.options })
     }
   })
 }
