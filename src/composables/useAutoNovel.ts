@@ -236,6 +236,9 @@ const state = ref<AutoNovelState>(createInitialState())
 const running = ref(false)  // 必须响应式：canStart/canResume 依赖它，普通变量不触发重算（黑盒实测按钮灰死的真凶）
 let pauseRequested = false
 let cancelRequested = false
+// 用户是否为"即将开写的这本书"刚定过稿（author_setting）。start() 据此决定用 authored 模式，
+// 还是清掉上一本残留的 authored 设定——避免新书顶着旧书的世界观/canon 写（跨书污染）。
+let authoredPending = false
 // 管线世代号：黑盒实测发现"章节流式生成中回滚"会让旧管线卡死在某个 await 上，
 // running 永不释放。世代号让 reset 能强制作废旧管线：僵尸醒来后所有写入点
 // 都会发现自己过期，静默退出，不会污染新一轮的状态。
@@ -1012,6 +1015,7 @@ async function authorSetting(prose: string): Promise<StoryCanon> {
   state.value.canon = canon
   await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
   await persistState()
+  authoredPending = true   // 这份定稿是给接下来开的这本书用的
   pushLog(`设定已定稿：散文圣经 ${text.length} 字，canon ${canon.cards.length} 张卡，主角=${canon.protagonist}`)
   return canon
 }
@@ -2044,19 +2048,32 @@ export function useAutoNovel() {
       // 旧书归档进藏本书库：新书会覆盖 publishing_state，不归档旧书就从书架消失了
       await archiveToLibrary('开新书前自动归档')
     }
-    // ★ authored 模式：用户已逐字定稿散文设定，管线不得清除、不得自动生成
+    // ★ authored 模式：仅当用户为"这本书"刚定过稿（authoredPending）才启用；否则清掉上一本残留的
+    // authored 设定/成品，避免新书顶着旧书的世界观与 canon 写（跨书污染，真机实测踩过）。
     let authoredMode = false
     let preloadedCanon: StoryCanon | null = null
-    try {
-      const authored = await readSharedFile(AUTHORED_SETTING_FILE)
-      if (authored && authored.trim()) {
-        authoredMode = true
-        const rawCanon = await readSharedFile(CANON_FILE)
-        if (rawCanon && rawCanon.trim() && rawCanon.trim() !== '{}') {
-          preloadedCanon = JSON.parse(rawCanon) as StoryCanon
+    if (authoredPending) {
+      try {
+        const authored = await readSharedFile(AUTHORED_SETTING_FILE)
+        if (authored && authored.trim()) {
+          authoredMode = true
+          const rawCanon = await readSharedFile(CANON_FILE)
+          if (rawCanon && rawCanon.trim() && rawCanon.trim() !== '{}') {
+            preloadedCanon = JSON.parse(rawCanon) as StoryCanon
+          }
         }
-      }
-    } catch { /* 无 authored 就走常规 */ }
+      } catch { /* 读不到就走常规 */ }
+    } else {
+      // 没有为这本书定稿：清掉可能残留的旧书 authored 设定与成品包装
+      try {
+        const stale = await readSharedFile(AUTHORED_SETTING_FILE)
+        if (stale && stale.trim()) {
+          await writeSharedFile(AUTHORED_SETTING_FILE, '')
+          await writeSharedFile(BOOK_META_FILE, '{}')
+        }
+      } catch { /* 清不掉不影响 */ }
+    }
+    authoredPending = false
     // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
     // 老版本残留的工作区走这里兜底）。authored 模式下设定是定稿，绝不清。
     const prevSeedSentence = state.value.seed?.seedSentence
@@ -2068,6 +2085,7 @@ export function useAutoNovel() {
         await writeSharedFile(CANON_FILE, '{}')
         await writeSharedFile(STATUS_FILE, '{}')
         await writeSharedFile(ACTIONS_FILE, '{}')
+        await writeSharedFile(BOOK_META_FILE, '{}')
         clearedForNewSeed = true
       } catch { /* 清不掉就靠 worldbuilder 重新覆盖 */ }
     }
