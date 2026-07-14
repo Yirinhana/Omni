@@ -262,6 +262,11 @@
             <span class="asset-name">世界状态</span>
             <span class="asset-badge badge-info">已更新</span>
           </div>
+          <div class="asset-item" v-if="state.canon" @click="openRoster">
+            <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+            <span class="asset-name">人物</span>
+            <span class="asset-badge badge-count">{{ state.canon.cards.length }} 人</span>
+          </div>
           <div class="asset-item" @click="openMeta">
             <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
             <span class="asset-name">简介</span>
@@ -341,6 +346,7 @@ import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { renderMdLite } from '@/utils/mdLite'
 import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
 import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type StoryStatus } from '@/utils/storyCanon'
+import { canonToRosterText } from '@/utils/canonRoster'
 import { formatWorldStateForPrompt } from '@/prompts/agents/longform'
 import ChapterDrawModal from '@/components/ChapterDrawModal.vue'
 import { usePanelWidth, restorePanelWidth } from '@/composables/usePanelWidth'
@@ -640,6 +646,11 @@ function metaToText(meta: any): string {
     Array.isArray(meta.titles) && meta.titles.length ? `\n【书名候选】\n${meta.titles.map((t: string, i: number) => `${i + 1}. ${t}`).join('\n')}` : '',
     Array.isArray(meta.tags) && meta.tags.length ? `\n【标签】\n${meta.tags.join('、')}` : ''
   ].filter(Boolean).join('\n')
+}
+function openRoster() {
+  previewKind.value = 'readonly'
+  previewTitle.value = '人物'
+  previewText.value = canonToRosterText(state.value.canon as StoryCanon | null)
 }
 async function openMeta() {
   previewTitle.value = '简介'
