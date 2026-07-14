@@ -717,15 +717,8 @@ async function webSearch(query: string): Promise<ActionOutcome> {
 const STYLE_SAMPLE_MAX_CHARS = 20000
 const SKILL_FILE_MAX_CHARS = 4000
 
-/** import_style：读样本文件 → LLM 归纳成文风分析文档 → 写入 factoryConfig.styleTemplate 并启用。 */
-async function importStyle(path: string): Promise<ActionOutcome> {
-  push({ role: 'note', text: '研墨中，小女子细读公子这份文稿……' })
-  let raw: string
-  try {
-    raw = await readUserFile(path)
-  } catch (e: any) {
-    return { observation: `文风样本读取失败：${e?.message || e}` }
-  }
+/** 从一段正文内容归纳文风 → 写入 factoryConfig.styleTemplate 并启用（供路径导入与文件上传共用）。 */
+async function importStyleFromContent(raw: string): Promise<ActionOutcome> {
   const sample = raw.slice(0, STYLE_SAMPLE_MAX_CHARS)
   chatStream.reset()
   const r = await chatStream.invokeStream('concierge', {
@@ -747,6 +740,32 @@ async function importStyle(path: string): Promise<ActionOutcome> {
   }
   const preview = doc.slice(0, 200)
   return { observation: `文风样本共 ${sample.length} 字，已归纳并启用。要点节选：\n${preview}${doc.length > 200 ? '…' : ''}\n此后史官写章都会带上这份文风。`, followUp: true }
+}
+
+/** import_style（路径版）：读样本文件 → 归纳。 */
+async function importStyle(path: string): Promise<ActionOutcome> {
+  push({ role: 'note', text: '研墨中，小女子细读公子这份文稿……' })
+  let raw: string
+  try {
+    raw = await readUserFile(path)
+  } catch (e: any) {
+    return { observation: `文风样本读取失败：${e?.message || e}` }
+  }
+  return importStyleFromContent(raw)
+}
+
+/** 文风上传（内容版）：UI 上传文件后浏览器读到的内容直接归纳，绕开"必须绝对路径"。 */
+async function importStyleFromText(content: string): Promise<void> {
+  if (!content || !content.trim()) return
+  if (busy.value) return
+  busy.value = true
+  push({ role: 'note', text: '研墨中，小女子细读公子上传的这份文稿……' })
+  try {
+    const outcome = await importStyleFromContent(content)
+    if (outcome.observation) push({ role: 'note', text: outcome.observation })
+  } finally {
+    busy.value = false
+  }
 }
 
 /** import_skill：读全文（超长截断）存为一条庐中技能。 */
@@ -1400,6 +1419,7 @@ export function useAgentChat() {
     loadChatState,
     sendUserMessage,
     clickOption,
+    importStyleFromText,
     confirmSeed,
     switchConversation,
     newConversation,

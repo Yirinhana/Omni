@@ -144,6 +144,11 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 新书
               </button>
+              <button class="new-book-btn" @click="pickStyleFile" title="上传一篇 txt/md 范文，让史官学这个笔法">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                文风
+              </button>
+              <input ref="styleFileInput" type="file" accept=".txt,.md,text/plain,text/markdown" style="display:none" @change="onStyleFile" />
               <div class="toolbar-spacer"></div>
               <button class="approval-pill" :class="{ auto: approvalMode === 'auto' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '全自动：点击切回逐步审批' : '逐步审批：圣经/大纲/每章都会停下等你过目，点击切完全访问'">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -530,6 +535,18 @@ function send() {
   draft.value = ''
   slashMenuOpen.value = false
   void chat.sendUserMessage(t)
+}
+
+// 文风上传：浏览器读文件内容（无需绝对路径、无新依赖），交砚秋归纳
+const styleFileInput = ref<HTMLInputElement | null>(null)
+function pickStyleFile() { styleFileInput.value?.click() }
+async function onStyleFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const f = input.files?.[0]
+  input.value = ''
+  if (!f) return
+  try { await chat.importStyleFromText(await f.text()) }
+  catch (err) { console.error('[AgentStudio] 读取文风文件失败', err) }
 }
 
 // ─── 斜杠命令面板 ───────────────────────────────────────
