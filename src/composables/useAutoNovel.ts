@@ -2052,6 +2052,7 @@ export function useAutoNovel() {
     // authored 设定/成品，避免新书顶着旧书的世界观与 canon 写（跨书污染，真机实测踩过）。
     let authoredMode = false
     let preloadedCanon: StoryCanon | null = null
+    let clearedForNewSeed = false
     if (authoredPending) {
       try {
         const authored = await readSharedFile(AUTHORED_SETTING_FILE)
@@ -2064,22 +2065,11 @@ export function useAutoNovel() {
         }
       } catch { /* 读不到就走常规 */ }
     } else {
-      // 没有为这本书定稿：清掉可能残留的旧书 authored 设定与成品包装
+      // 非 authored 的新书：无条件清掉所有 per-book 残留（authored 设定/圣经/世界状态/canon/
+      // 状态/行动/成品），让新书从干净地基重建。start() 只用于开新书（续跑走 resume），无条件清
+      // 是安全的——否则复用同一句种子开第二本时会顶着上一本残留写（Frankenstein，真机实测踩过）。
       try {
-        const stale = await readSharedFile(AUTHORED_SETTING_FILE)
-        if (stale && stale.trim()) {
-          await writeSharedFile(AUTHORED_SETTING_FILE, '')
-          await writeSharedFile(BOOK_META_FILE, '{}')
-        }
-      } catch { /* 清不掉不影响 */ }
-    }
-    authoredPending = false
-    // 换了种子还留着旧圣经 = 新书顶着旧世界观开写（回滚清理只覆盖新版本，
-    // 老版本残留的工作区走这里兜底）。authored 模式下设定是定稿，绝不清。
-    const prevSeedSentence = state.value.seed?.seedSentence
-    let clearedForNewSeed = false
-    if (!authoredMode && (options?.autoBuildBible ?? true) && prevSeedSentence && prevSeedSentence !== seed.seedSentence) {
-      try {
+        await writeSharedFile(AUTHORED_SETTING_FILE, '')
         await writeSharedFile('studio_bible.json', '{}')
         await writeSharedFile('world_state.json', '{}')
         await writeSharedFile(CANON_FILE, '{}')
@@ -2087,8 +2077,9 @@ export function useAutoNovel() {
         await writeSharedFile(ACTIONS_FILE, '{}')
         await writeSharedFile(BOOK_META_FILE, '{}')
         clearedForNewSeed = true
-      } catch { /* 清不掉就靠 worldbuilder 重新覆盖 */ }
+      } catch { /* 清不掉靠 worldbuilder 覆盖 */ }
     }
+    authoredPending = false
     state.value = {
       ...createInitialState(),
       seed,
@@ -2105,7 +2096,7 @@ export function useAutoNovel() {
     }
     pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
     if (authoredMode) pushLog('检测到已定稿设定：管线跳过世界构建与 canon 生成，直接进入卷纲/正文')
-    if (clearedForNewSeed) pushLog('检测到新种子：已清空旧设定圣经/世界状态，将重新构建')
+    if (clearedForNewSeed) pushLog('新书起手：已清空旧书残留（圣经/世界状态/canon），从干净地基重建')
     await persistState()
     void runPipeline()
   }
