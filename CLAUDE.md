@@ -16,7 +16,7 @@
 用户都要能看见"她到底做了什么"。用户是资深网文读者/作者，对连贯性极度敏感，也对"agent
 嘴上说做了但其实没做"零容忍——这类问题优先级高于新功能。
 
-### 当前状态（v0.7.0，2026-07-14）—— **agent 为根**：砚秋是圆心，管线是她的工具
+### 当前状态（v0.7.0，2026-07-15）—— **agent 为根**：砚秋是圆心，管线是她的工具
 
 **最新范式（2026-07-13/14 拍板，最重要，覆盖此前一切"管线为中心"的假设）：**
 NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不是管线。砚秋 = 网文
@@ -80,6 +80,38 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
 `awaiting-canon-review` / `awaiting-volume-review` 等已有停靠。停在闸时顶栏有赭黄"等你放行"指示条（`isAwaitingReview`），
 跑批时有活动条——两态明确区分，别再混淆。
 
+### v0.7.0 稳定化交接（2026-07-15，后续 agent 先读）
+
+正式稳定化提交是 `f991975`，注释标签是 `v0.7.0`。这次不是再加一层 UI，而是把
+**Agent 可靠性、桌面可移植性和发布安全边界**补齐：
+
+- **产品形态**：只交付 Windows Tauri 桌面应用（exe / NSIS / MSI），不维护或部署独立 Web
+  产品。Vue 仍是 exe 内嵌渲染层，**不要误解成可以删除 Vue 前端源码**。
+- **会话与取消**：`useAgentChat.ts` 用 turn id + chat id 阻断旧异步回写，所有入口先锁
+  `busy`；会话和索引经 `SerialTaskQueue` 串行落盘，关窗前 `flushPersistence()`。用户点
+  “停止”会从 `useAgentStream.cancel()` 一路调用 Rust `cancel_llm_stream` / `AbortHandle`，
+  同 stream id 的旧任务清理也不能误删新注册项。
+- **完全访问**：`approvalMode: 'auto'` 是真全自动，会跳过 canon、圣经、大纲、章节和卷间
+  全部审核闸；运行中从 step 切 auto 会立即释放现有停靠。默认值仍必须是 `step`。
+- **Agent 工具边界**：`import_style` / `import_skill` 两个“读取用户给出的任意本地绝对路径”
+  工具是用户明确要求保留的核心能力，**不准删除或改成只能读工作区**。Rust 仍只允许
+  `txt/md`、最大 2 MB。网页正文标为 external，不进入后续普通历史；external 只可继续
+  `web_fetch` 同一次搜索结果里的精确 URL，绝不能借提示注入调用本地文件或写入工具。
+- **联网安全**：`search.rs` 拒绝凭据 URL、本机/私网/链路本地/CGNAT/基准网段，DNS 与每跳
+  重定向都校验；curl 默认走系统网络，失败才使用 `OMNI_HTTP_PROXY` 或可达的本地 3067
+  兼容代理。同一次搜索可安全细读多篇已列结果。
+- **桌面可移植性**：个人 `C:\Users\...` / `E:\Omni-Factory-UI` 运行时硬编码已移除。
+  `factory_config.json` 的唯一写入位置是共享工作区，旧项目根配置会首次读取后迁移；流日志
+  统一走 `tracing`。API key 仍在 OS 凭据管理器，keyring service 和数据层标识不得改名。
+- **生产收口**：回复流、会话写盘、CSP、devtools、窗口下限、SSRF、无用 IPC 与 Tauri
+  shell/fs 插件都已处理；版本只在 `src-tauri/Cargo.toml` 维护。301 项 Vitest、20 项 Rust
+  测试、类型检查、Vite 生产构建、Tauri release 和桌面黑盒均通过。
+
+最终产物在 `src-tauri/target/release/novgen.exe` 与 `target/release/bundle/{nsis,msi}`。
+唯一已知非阻断警告是 bundle identifier `com.omni-factory.app` 以 `.app` 结尾；Windows 无碍，
+为避免改变安装身份本次没改。远端 URL 仍含内联凭据且当前分支大幅领先远端，清理凭据和
+push 前必须重新向用户确认。MimoCode 审查生成的 `.mimocode/` 临时目录已在用户确认后删除。
+
 **这轮改造踩过的真实 bug 类别**（都已修复，但同类模式要警惕，别在新功能里重犯）：
 1. **空口应承**：LLM 在 reply 里说"这便去搜"但 action 字段是 null，工具根本没被调用。
    现有四层防线（事前提醒 / 事后督促 / 双重上下文隔离 / 链尾强制收口），仍会有漏网——
@@ -116,7 +148,7 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
 **没有正式 P0/P1 清单了**——这轮是持续对话驱动的迭代，用户会在下一轮黑盒测试后带着
 具体问题回来。**收到问题时**：
 1. 先复现（真机 CDP 驱动优先于纯代码审查——见 §0 底部"本机怎么跑"）
-2. 找**根因**而不是加 if 分支贴创可贴（上面 5 类踩坑就是前车之鉴）
+2. 找**根因**而不是加 if 分支贴创可贴（上面 8 类踩坑就是前车之鉴）
 3. 修完必须**真机验证**：`taskkill //IM novgen.exe //F` → `vite build` →
    `cargo build --release` → 带 `--remote-debugging-port` 启动 → CDP 驱动实际操作一遍
 4. commit 到当前分支（不 push），message 里写清楚"用户报的什么现象 → 根因 → 怎么修"
@@ -413,11 +445,14 @@ v0.5.x 的老全自动模式。**长篇阈值**在 `useAutoNovel.ts::LONG_FORM_T
 # 装依赖（pnpm 11，见 ENGINEERING.md）
 pnpm install --no-frozen-lockfile
 
-# 全套本地校验（tsc + tauri check + vitest + rust test）
-npm run check
+# 全套本地校验（本机 npm wrapper 已损坏，使用项目 bin + cargo）
+& "node_modules/.bin/vue-tsc.cmd" --noEmit
+& "node_modules/.bin/vitest.cmd" run
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --lib --manifest-path src-tauri/Cargo.toml
 
-# 起 dev（web 端；桌面壳走 tauri dev）
-npm run dev
+# 起桌面 dev；Vite 只作 Tauri 内嵌渲染层
+& "node_modules/.bin/tauri.cmd" dev
 ```
 
 启动 dev 端口 1420；HMR 生效。改 Rust 需要重启。
@@ -426,14 +461,14 @@ npm run dev
 
 ```powershell
 # 1. 版本号只改 src-tauri/Cargo.toml；tauri.conf 不重复维护，package.json 也不放版本号
-# 2. 全套检查 + 正式桌面打包：
-npm run check
-npm run tauri-build
+# 2. 跑上面的全套检查，再正式桌面打包：
+& "node_modules/.bin/vite.cmd" build
+& "node_modules/.bin/tauri.cmd" build
 # 3. exe 在 src-tauri/target/release/novgen.exe，安装包在 target/release/bundle/
 # 4. 验证 exe 可启动后，git commit + git tag -a v0.x.y -m "..."
 ```
 
-Tauri 打包 msi/nsis 走 `npm run tauri-build`，很慢，只在正式发行时跑。
+Tauri 打包会生成 msi/nsis，较慢，只在正式发行时跑。
 
 ### CI
 
@@ -681,7 +716,7 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
     （`drain_valid_utf8`）· DDG 反爬（改用 Tavily 主引擎 + 系统 curl）
   - 遗留 backlog：`docs/superpowers/specs/2026-07-11-user-audit-backlog.md`
     （自定义工作区路径、记忆分层、商业化预备）
-- **v0.7.0**（2026-07-13 ~ 14）—— **agent 为根重定位 + 四刀，全程真机验证**：
+- **v0.7.0**（2026-07-13 ~ 15）—— **agent 为根重定位 + 四刀 + 稳定化发布，全程真机验证**：
   - **范式翻转**：从"管线为中心+砚秋遥控器"翻成"砚秋为中心（作者/主编/导师）+管线是工具"。
     方向宪章 `docs/.../2026-07-13-novgen-agent-rooted-charter.md`；记忆 `project-agent-rooted-vision.md`。
   - 刀一 设定制作权：`author_setting` 逐字定稿 + 译官 `structor` 接地派生 canon + 管线跳过生成 +
@@ -694,8 +729,9 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
     人物一览 · 导航 tooltip · **发车过程可视化活动条**（脉冲+最新日志+每秒跳计时器）
   - 根修 bug（详见 §0 第 6-8 条）：跨书污染（start 无条件清 per-book 文件）· M3 工具调用不可靠
     （代码侧代调兜底）· 完全访问真全自动（闸门跟随模式，修 reviewCanon 硬编码）· 模型天生写长
-  - 发布前审计修复（2026-07-14）：流式回复前后端可取消 · 会话 turn token 隔离 · 连点并发锁 ·
+  - 发布前审计修复（2026-07-14/15）：流式回复前后端可取消 · 会话 turn token 隔离 · 连点并发锁 ·
     会话写入串行队列与关闭刷新 · 外部网页提示注入工具白名单 · 私网/重定向 SSRF 防护 ·
+    系统网络优先/代理回退 · 运行时配置迁移到共享工作区 · 个人硬编码路径清理 ·
     生产 CSP/devtools/窗口约束 · 旧硬编码 IPC 与未用 Tauri 插件清理。Agent 的本地路径文风/技能工具保留。
   - spec/plan：`docs/superpowers/specs/2026-07-13-slice1-setting-authoring-design.md` +
     `plans/2026-07-13-slice1-setting-authoring.md`；当前 301 项 Vitest + 20 项 Rust 测试全绿
