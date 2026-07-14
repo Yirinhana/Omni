@@ -26,6 +26,7 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
+import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
@@ -58,6 +59,9 @@ export const STATUS_FILE = 'story_status.json'
 export const ACTIONS_FILE = 'story_actions.json'
 export const LIBRARY_INDEX_FILE = 'library_index.json'
 export const AUTHORED_SETTING_FILE = 'authored_setting.md'
+export const BOOK_META_FILE = 'book_meta.json'
+
+export interface BookMeta { blurb: string; titles: string[]; tags: string[]; updatedAt: string }
 
 export interface AutoNovelSeed {
   seedSentence: string
@@ -1010,6 +1014,38 @@ async function authorSetting(prose: string): Promise<StoryCanon> {
   await persistState()
   pushLog(`设定已定稿：散文圣经 ${text.length} 字，canon ${canon.cards.length} 张卡，主角=${canon.protagonist}`)
   return canon
+}
+
+/** 成品打包：据设定/canon 生成简介 + 书名候选 + 标签，落 book_meta.json。 */
+async function packageBook(): Promise<BookMeta> {
+  const st = state.value
+  if (!st.seed) throw new Error('还没有书可打包')
+  const { bibleText } = await loadStudioContext()
+  const canon = st.canon
+  const canonDigest = canon ? [
+    `主角：${canon.protagonist}`,
+    canon.cards.length ? `角色：${canon.cards.map(c => `${c.name}（${c.role === 'major' ? '主要' : '次要'}${c.motivation?.core ? '，' + c.motivation.core : ''}）`).join('；')}` : '',
+    canon.endingDirection ? `结局走向：${canon.endingDirection}` : '',
+    canon.mysteries?.length ? `悬念：${canon.mysteries.map(m => m.question).join('；')}` : ''
+  ].filter(Boolean).join('\n') : ''
+  streamClient.reset()
+  const result = await streamClient.invokeStream('analyst', {
+    system: buildPackagerSystemPrompt(),
+    messages: [{ role: 'user', content: buildPackagerUserPrompt({ seedSentence: st.seed.seedSentence, genre: st.seed.genre, canonDigest, bibleExcerpt: bibleText }) }],
+    temperature: 0.7, maxTokens: 4096
+  }, 120_000, 'auto-packager')
+  if (!result.success) throw new Error(`成品包装生成失败：${result.error || '未知错误'}`)
+  const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
+  if (!parsed || typeof parsed !== 'object' || !String(parsed.blurb || '').trim()) throw new Error('成品包装输出无法解析（缺 blurb）')
+  const meta: BookMeta = {
+    blurb: String(parsed.blurb || '').trim(),
+    titles: Array.isArray(parsed.titles) ? parsed.titles.map(String).filter(Boolean).slice(0, 8) : [],
+    tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).filter(Boolean).slice(0, 12) : [],
+    updatedAt: new Date().toISOString()
+  }
+  await writeSharedFile(BOOK_META_FILE, JSON.stringify(meta, null, 2))
+  pushLog(`成品包装已生成：简介 ${meta.blurb.length} 字、${meta.titles.length} 个书名、${meta.tags.length} 个标签`)
+  return meta
 }
 
 function coerceCard(c: any): CanonCard {
@@ -2309,6 +2345,7 @@ export function useAutoNovel() {
     setApprovalMode,
     authorSetting,
     deriveCanonFromProse,
+    packageBook,
     updateChapterContent,
     undoChapter,
     updateVolume,

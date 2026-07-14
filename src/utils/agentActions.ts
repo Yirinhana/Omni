@@ -33,6 +33,7 @@ export type AgentActionName =
   | 'draw_chapter'
   | 'rewrite_chapter'
   | 'undo_chapter'
+  | 'package_book'
   | 'rename_book'
   | 'web_search'
   | 'web_fetch'
@@ -45,7 +46,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
+  'archive_book', 'set_approval_mode', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */

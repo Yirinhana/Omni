@@ -262,6 +262,10 @@
             <span class="asset-name">世界状态</span>
             <span class="asset-badge badge-info">已更新</span>
           </div>
+          <div class="asset-item" @click="openMeta">
+            <svg class="asset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span class="asset-name">简介</span>
+          </div>
 
           <div class="asset-divider" v-if="state.volumes.length"></div>
 
@@ -630,6 +634,26 @@ function openVolume(i: number) {
     v.chapters?.length ? `\n已展开 ${v.chapters.length} 章：\n${v.chapters.map(c => `${c.number}. ${c.title}`).join('\n')}` : '\n（章纲未展开）'
   ].join('\n')
 }
+function metaToText(meta: any): string {
+  return [
+    meta.blurb ? `【简介】\n${meta.blurb}` : '',
+    Array.isArray(meta.titles) && meta.titles.length ? `\n【书名候选】\n${meta.titles.map((t: string, i: number) => `${i + 1}. ${t}`).join('\n')}` : '',
+    Array.isArray(meta.tags) && meta.tags.length ? `\n【标签】\n${meta.tags.join('、')}` : ''
+  ].filter(Boolean).join('\n')
+}
+async function openMeta() {
+  previewTitle.value = '简介'
+  try {
+    const raw = await readSharedFile('book_meta.json')
+    if (!raw || !raw.trim() || raw.trim() === '{}') {
+      previewKind.value = 'readonly'
+      previewText.value = '（还没有简介——跟砚秋说"写个简介"，或完本时她会主动提议）'
+      return
+    }
+    previewKind.value = isArchivedBookActive.value ? 'readonly' : 'meta'
+    previewText.value = metaToText(JSON.parse(raw))
+  } catch { previewKind.value = 'readonly'; previewText.value = '（读取失败）' }
+}
 function openChapter(index: number) {
   const c = state.value.chapters.find(x => x.index === index)
   if (!c) return
@@ -647,7 +671,7 @@ function closePreview() {
 }
 
 // ── 分栏手动编辑：章节改正文，圣经/canon 改原始 JSON（校验后落盘）────────
-const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon' | 'authored'>('readonly')
+const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon' | 'authored' | 'meta'>('readonly')
 const previewChapterIndex = ref(-1)
 const previewEditing = ref(false)
 const previewDraft = ref('')
@@ -674,6 +698,8 @@ async function beginPreviewEdit() {
     previewDraft.value = JSON.stringify(state.value.canon, null, 2)
   } else if (previewKind.value === 'authored') {
     previewDraft.value = previewText.value
+  } else if (previewKind.value === 'meta') {
+    try { previewDraft.value = JSON.parse(await readSharedFile('book_meta.json')).blurb || '' } catch { previewDraft.value = '' }
   }
   previewEditing.value = true
 }
@@ -696,6 +722,13 @@ async function savePreviewEdit() {
     } else if (previewKind.value === 'authored') {
       await writeSharedFile('authored_setting.md', previewDraft.value)
       previewText.value = previewDraft.value
+    } else if (previewKind.value === 'meta') {
+      let meta: any = {}
+      try { meta = JSON.parse(await readSharedFile('book_meta.json')) } catch { /* 空 meta 从头写 */ }
+      meta.blurb = previewDraft.value
+      meta.updatedAt = new Date().toISOString()
+      await writeSharedFile('book_meta.json', JSON.stringify(meta, null, 2))
+      previewText.value = metaToText(meta)
     }
     previewEditing.value = false
   } catch (e: any) {

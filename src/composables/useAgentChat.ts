@@ -385,6 +385,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rewrite_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   undo_chapter: ['auto_novel_state.json', 'publishing_state.json'],
+  package_book: ['book_meta.json'],
   rename_book: ['auto_novel_state.json', 'library_index.json'],
   web_search: [],
   web_fetch: [],
@@ -425,6 +426,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
     case 'rewrite_chapter': return `重写第 ${a.number ?? '?'} 章`
     case 'undo_chapter': return `恢复第 ${a.number ?? '?'} 章上一版`
+    case 'package_book': return '生成简介·书名·标签'
     case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
     case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
@@ -593,6 +595,8 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       const ok = await ctl.undoChapter(Number(a.number) - 1)
       return { observation: ok ? `第 ${a.number} 章已恢复上一版（再说一次"撤销第 ${a.number} 章"可切回）` : `第 ${a.number} 章没有可恢复的上一版（只有重写或手改过的章才有）` }
     }
+    case 'package_book':
+      return packageBook()
     case 'rename_book':
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     case 'web_search':
@@ -779,6 +783,21 @@ async function drawChapter(number: number, count?: number): Promise<ActionOutcom
     return { observation: `已抽 ${candidates.length} 稿，待公子挑选` }
   } catch (e: any) {
     return { observation: `抽卡失败：${e?.message || e}` }
+  }
+}
+
+/** package_book：生成简介/书名候选/标签，落 book_meta.json。长操作，先垫 note。 */
+async function packageBook(): Promise<ActionOutcome> {
+  const ctl = auto()
+  if (!ctl.state.value.seed) return { observation: '还没有书可打包——先开书、写点内容再来' }
+  push({ role: 'note', text: '正在给这本书写简介、取书名、配标签…' })
+  try {
+    const meta = await ctl.packageBook()
+    const titles = meta.titles.length ? `\n书名候选：${meta.titles.join(' / ')}` : ''
+    const tags = meta.tags.length ? `\n标签：${meta.tags.join('、')}` : ''
+    return { observation: `成品包装好了。\n简介：${meta.blurb}${titles}${tags}\n右侧资产栏点「简介」可看全文、可改。` }
+  } catch (e: any) {
+    return { observation: `打包失败：${e?.message || e}` }
   }
 }
 
@@ -1028,7 +1047,15 @@ function startPhaseWatcher() {
         ]
       })
     } else if (p === 'completed') {
-      push({ role: 'assistant', text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。可以去藏本阅读，或让精修工厂过一遍去 AI 味。` })
+      push({
+        role: 'assistant',
+        text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。`,
+        options: [
+          { label: '写简介取书名', send: '给这本书写个简介、取几个书名和标签' },
+          { label: '去藏本读', send: '带我去藏本' },
+          { label: '导出成 txt', send: '把这本书导出成 txt' }
+        ]
+      })
     } else if (p === 'insufficient-balance') {
       push({
         role: 'assistant',
