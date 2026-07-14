@@ -15,6 +15,7 @@
               <span class="mini-progress-bar"><span class="mini-progress-fill" :style="{ width: Math.round(state.progress * 100) + '%' }"></span></span>
               <span class="progress-pct">{{ Math.round(state.progress * 100) }}%</span>
             </span>
+            <span v-if="sessionCost > 0" class="cost-chip" title="本次累计 API 花费">· 已花 ¥{{ sessionCost.toFixed(2) }}</span>
           </template>
           <template v-else>
             <span>还没开书 · 跟砚秋说一句话就行</span>
@@ -80,6 +81,7 @@
                       <span class="seed-label">每章字数</span><span class="seed-value">{{ m.seedDraft.targetWordsPerChapter || 2500 }}</span>
                       <span class="seed-label">风格档</span><span class="seed-value highlight">{{ m.seedDraft.marketStyle || 'tomato' }}</span>
                     </div>
+                    <div class="seed-estimate">{{ seedEstimateText(m.seedDraft) }}</div>
                   </div>
                   <div class="embed-card-footer" v-if="chat.pendingSeed.value">
                     <button class="btn" @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
@@ -328,6 +330,8 @@ import { ref, computed, onMounted, onUnmounted, onActivated, watch, nextTick } f
 import { useAutoNovel } from '@/composables/useAutoNovel'
 import { useAgentChat } from '@/composables/useAgentChat'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
+import { useProjectStore } from '@/stores/project'
+import { estimateBook, formatEstimate } from '@/utils/costEstimate'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { renderMdLite } from '@/utils/mdLite'
 import { formatStudioBibleForPrompt } from '@/utils/novelStudioArchitecture'
@@ -367,7 +371,22 @@ function worldStateToText(ws: unknown): string {
 const auto = useAutoNovel()
 const chat = useAgentChat()
 const factoryConfig = useFactoryConfigStore()
+const projectStore = useProjectStore()
 const state = auto.state
+
+/** 本次累计已花费（元），供顶栏成本片。 */
+const sessionCost = computed(() => projectStore.apiUsage.estimatedCost)
+
+/** seed 确认卡的成本/时长预估（按当前模型单价）。 */
+function seedEstimateText(seed: { targetChapters?: number; targetWordsPerChapter?: number }): string {
+  const u = projectStore.apiUsage
+  return formatEstimate(estimateBook({
+    targetChapters: seed.targetChapters || 0,
+    targetWordsPerChapter: seed.targetWordsPerChapter || 2500,
+    promptPrice: u.promptPrice,
+    completionPrice: u.completionPrice
+  }))
+}
 const isRunning = auto.isRunning
 const canResume = auto.canResume
 const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
@@ -860,6 +879,7 @@ onUnmounted(() => {
   transition: width 0.3s;
 }
 .progress-pct { font-family: var(--font-mono); font-size: 11px; }
+.cost-chip { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
 /* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
 .task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
 .assets-toggle-btn.is-active { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
@@ -1035,6 +1055,7 @@ onUnmounted(() => {
 .seed-grid .seed-label { color: var(--text-muted); font-weight: 500; white-space: nowrap; }
 .seed-grid .seed-value { color: var(--text); }
 .seed-grid .seed-value.highlight { color: var(--accent); font-weight: 600; }
+.seed-estimate { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12px; color: var(--text-muted); }
 .embed-card-footer {
   padding: 10px 14px;
   border-top: 1px solid var(--border);

@@ -14,6 +14,7 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
 import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, type MemoryStore } from '@/utils/agentMemory'
 import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
+import { useProjectStore } from '@/stores/project'
 import { extractReplySoFar } from '@/utils/streamingReply'
 import { pickAuthoredSettingText } from '@/utils/authoredSetting'
 
@@ -173,8 +174,16 @@ function currentDigest(): string {
   // 会话归属：让砚秋知道自己此刻在哪本书的项目里说话。
   // 归档书会话必须屏蔽管线 digest——否则她满脑子都是当前书的进度/观点，答非所问（用户实测投诉）
   const activeMeta = chatIndex.value.find(c => c.id === activeChatId.value)
+  let costLine = ''
+  try {
+    const usage = useProjectStore().apiUsage
+    if (usage && (usage.totalTokens > 0 || usage.estimatedCost > 0)) {
+      const pct = usage.budget > 0 ? Math.round((usage.totalTokens / usage.budget) * 100) : 0
+      costLine = `\n本次累计已耗用：约 ¥${usage.estimatedCost.toFixed(2)}，${usage.totalTokens} token（占预算 ${pct}%）。公子问花费/用量时据此人话作答。`
+    }
+  } catch { /* store 未就绪不影响 */ }
   const tail = `权限模式：${s.approvalMode === 'auto' ? '完全访问（全自动）' : '逐步审批（圣经/大纲/每章停靠）'}
-庐中技能：${skillCount} 条生效${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+庐中技能：${skillCount} 条生效${costLine}${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
   if (activeMeta?.bookId && !(s.seed && activeMeta.bookId === currentBookLibraryId())) {
     const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
     const archLines = [
