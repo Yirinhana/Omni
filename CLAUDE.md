@@ -16,20 +16,50 @@
 用户都要能看见"她到底做了什么"。用户是资深网文读者/作者，对连贯性极度敏感，也对"agent
 嘴上说做了但其实没做"零容忍——这类问题优先级高于新功能。
 
-### 当前状态（v0.6.0，2026-07-12）—— 从"自动化管线"改造成"对话式 Agent 产品"
+### 当前状态（v0.7.0，2026-07-14）—— **agent 为根**：砚秋是圆心，管线是她的工具
 
-**大局：项目经历了一次范式转变。** v0.5.2 的"一键长篇管线"（见下方 §3/§6 仍详细记录，
-管线本体完全没变、仍是连贯性的地基）之上，长出了一整套 **agent 化外壳**：砚秋
-（concierge 角色）现在是应用的**唯一主入口**——全屏三栏工作台（书架 / 对话 / 资产），
-旧的表单式 `/auto` 精控多工厂界面全部退居幕后（路由保留、导航隐藏）。这次改造从
-`docs/superpowers/specs/2026-07-10-agent-mode-design.md` 起步，45+ commit 陆续落地，
-**没有正式版本号里程碑，只有连续迭代**——读 `git log ce2ee09..HEAD` 比读版本号准。
+**最新范式（2026-07-13/14 拍板，最重要，覆盖此前一切"管线为中心"的假设）：**
+NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不是管线。砚秋 = 网文
+**作者 + 主编 + 所有文件（设定/canon/章节/状态）的制作者**本人；管线/译官/史官只是她
+差遣的手。此前把管线当引擎、砚秋当"外面按按钮的操作员"的架构被判定为**方向性错误**。
+方向宪章见 `docs/superpowers/specs/2026-07-13-novgen-agent-rooted-charter.md`，**新会话
+动砚秋/管线相关设计前先读它**。配套记忆：`memory/project-agent-rooted-vision.md`。
+
+**砚秋的两段式人设（硬设计）**：分界线是"出文件"这个动作。① **出文件前**（谈种子/剧情/
+设定的构思期）= **主动引导的导师**，抛差异化方案、教门道、给 Claude Code 式选择卡，不必
+事事请示；② **出文件后**（定稿设定/圣经/大纲/每章落稿）= **审批者**，交用户过目、附建议。
+声口"小女子"不变。
+
+**这两天落地的四刀（都真机验证过）**：
+- **刀一·设定制作权 + 译官 subagent**：砚秋把谈定的散文设定**逐字定稿**（`author_setting`
+  → `authored_setting.md`），内部译官（`structor.ts`，复用 Architect role）从散文**接地**
+  派生结构化 canon（禁止发明、分段防截断、接地校验）；管线检测到已定稿即跳过生成。
+  spec：`docs/.../2026-07-13-slice1-setting-authoring-design.md`。
+- **刀二·主动引导人设**：重写 `concierge.ts`（作者/主编/导师）+ mdLite 表格渲染 +
+  选择卡纵向堆叠 + 只呈自然语言。**M3 常不吐 `options`/不套 JSON**——用
+  `agentActions.ts::synthesizeChoiceOptions` 从正文"名字——说明"格式**兜底合成**可点选项
+  （接进 parseAgentTurn 全部三条路径：正常/salvage/fallback）。见 memory
+  `project-minimax-m3-options-resist.md`。
+- **刀三·章节创作权**：`rewrite_chapter`（对话式定向重写任意章，复用 `regenerateChapter`）+
+  `undo_chapter`（`AutoNovelChapter.previousContent`，内容↔上一版互换=redo）。
+- **刀四·补 8 块 naive 用户缺失功能**：成本预估（`costEstimate.ts`）+ 成本片 + 成品打包
+  `package_book`（简介/书名/标签→`book_meta.json`，`packager.ts`）+ 文风文件上传（HTML
+  file input，无新依赖）+ 出错人话化自愈（`errorExplain.ts`）+ 人物一览
+  （`canonRoster.ts`）+ 导航 tooltip + **发车过程可视化活动条**（跑批时脉冲+最新日志+每秒
+  跳动计时器，证明"没卡死"）。
+
+**（历史）v0.6.0 agent 化外壳**：v0.5.2 的长篇管线（§3/§6 仍是连贯性地基）之上长出三栏
+工作台（书架/对话/资产）主入口，旧 `/auto` 精控界面退居幕后（路由保留、导航隐藏）。
 
 **砚秋现在真正拥有的能力**（`src/utils/agentActions.ts` 白名单，~30 个工具，一律五处
 同步：白名单 + validateAction + executeAction + humanizeToolName + concierge.ts 工具表）：
+- **设定制作**（v0.7.0）：`author_setting`（逐字定稿散文设定→派生 canon）、`update_canon`
+- **章节创作/编辑**（v0.7.0）：`rewrite_chapter`（定向重写，可带指令）、`undo_chapter`
+  （恢复上一版）、`draw_chapter`（同章多稿）
+- **成品打包**（v0.7.0）：`package_book`（简介/书名候选/标签→`book_meta.json`）
 - **管线操控**：开书（set_seed 引导+确认卡）/ 暂停继续停止 / 观点注入（章级即熄灭，
   按 id 精确消耗防竞态）/ 改卷纲 / 卷间与逐章审批放行
-- **权限模式**（v0.6.0 新增，见下）：`set_approval_mode`
+- **权限模式**：`set_approval_mode`
 - **书籍管理**：`delete_book`（当前书可删，双确认+清 publishing 镜像+自动翻新页）、
   `archive_book`、`rename_book`、`export_book`
 - **真联网**：`web_search`（Tavily 主引擎 + DDG 备胎，key 存 `factory_config.json`）、
@@ -43,6 +73,10 @@
 设定圣经出稿停、大纲/卷纲出稿停、**每章写完都停**，等用户放行才继续；`'auto'`（完全访问）
 才是老的全自动。输入卡上有权限药丸随时切换（全自动态显赭黄警示）。**这是硬性产品要求，
 不是可选项**——新会话改动 gate 逻辑前先确认没有破坏这个默认。
+**（v0.7.0 修）完全访问=真·全自动**：所有闸（含 canon/卷间）一律跟随权限模式——
+`confirmSeed` 里 `reviewCanon`/`volumeReview` 曾硬编码 true，导致 auto 下仍停在"圣经待检阅"。
+现改为 `stepMode = mode === 'step'` 决定。停在闸时顶栏有赭黄"等你放行"指示条（`isAwaitingReview`），
+跑批时有活动条——两态明确区分，别再混淆。
 
 **这轮改造踩过的真实 bug 类别**（都已修复，但同类模式要警惕，别在新功能里重犯）：
 1. **空口应承**：LLM 在 reply 里说"这便去搜"但 action 字段是 null，工具根本没被调用。
@@ -60,6 +94,20 @@
 5. **流式乱码**：Rust 端逐 chunk `from_utf8_lossy` 会把跨 TCP 分包的中文字符切成两个
    U+FFFD 永久写进正文（全库曾有 2000+ 处历史损伤）。`llm.rs::drain_valid_utf8` 已修，
    新加流式读取代码必须复用这个模式，不许自己写 lossy 解码
+6. **跨书污染**（v0.7.0）：全局工作区文件（`authored_setting.md`/`studio_bible`/`world_state`/
+   `story_canon`/`book_meta` 等）只在"种子句变化"时清，复用同句种子开第二本就漏残留，写出
+   Frankenstein 书（陈默种子顶着神尸 canon）。教训：`start()` 非 authored 的新书**无条件清
+   全部 per-book 文件**（start 只开新书、续跑走 resume，无条件清安全）；authored 设定用
+   `authoredPending` 标志绑定"即将开的这本"。
+7. **M3 不吐 options / 不套 JSON**（v0.7.0）：MiniMax-M3（deepseek 亦然）引导回合常直接吐
+   markdown 纯文本、不套 `{"reply":...}`，或列了选项却不填 `options`。堆 prompt/换模型都
+   无效。代码侧兜底：`escapeControlCharsInJsonStrings`（裸换行 JSON 修复）+ `synthesizeChoiceOptions`
+   （正文"名字——说明"合成选项）接进 parseAgentTurn 全部路径；打包类指令 M3 爱自己写进对话，
+   `runAgentTurn` 里加"用户明确要打包却没调工具→系统直接代调 `package_book`"的兜底。
+   **教训：M3 工具调用不可靠是通病，别指望 prompt——关键动作要有代码侧代调兜底。**
+8. **模型天生写长**（v0.7.0）：字数 prompt 约束无效（目标 800 写 2566），硬闸门重写也压不到
+   很小的目标。已提到最多 2 轮压缩重写，但根治不了——realistic 目标（2000-2500）匹配模型
+   天然长度就没事，别设过小目标。
 
 ### 你（下一个会话）该干什么
 
@@ -212,14 +260,21 @@ E:\Omni-Factory-UI\
 │   │   ├── factoryConfig.ts   # 每个角色的 provider/model/temp（含 concierge + tavilyApiKey）
 │   │   └── agent.ts           # 角色元信息（icon/color/displayName）
 │   ├── prompts/agents/
-│   │   ├── concierge.ts       # ★★★ 砚秋的 system prompt：人设 + 完整工具表 + 行动铁律
+│   │   ├── concierge.ts       # ★★★ 砚秋 system prompt：两段式人设(导师/审批)+工具表+行动铁律
+│   │   ├── structor.ts        # ★ 刀一 译官：散文设定→结构化 canon 的接地翻译（禁止发明）
+│   │   ├── packager.ts        # 刀四：据设定/canon 生成简介/书名/标签
 │   │   ├── seed.ts chronicler.ts director.ts adversarial.ts worldbuilder.ts longform.ts
 │   │   │                        # 管线各角色 prompt（精控层同源，agent 模式也复用）
 │   ├── utils/                 # 纯函数 utilities（都有 vitest，243+ spec）
-│   │   ├── agentActions.ts    # ★★★ 工具协议：白名单 + 参数校验 + JSON 抢救解析
+│   │   ├── agentActions.ts    # ★★★ 工具协议：白名单+校验+JSON 抢救解析+裸换行修复+选项合成
 │   │   ├── agentSkills.ts agentMemory.ts  # 技能库 / 三层记忆纯函数
+│   │   ├── canonFromProse.ts  # ★ 刀一：JSON 截断判定 + canon 接地校验（禁止译官发明）
+│   │   ├── authoredSetting.ts # ★ 刀一：逐字捕获定稿散文（取用户原文，不经 concierge 复述）
+│   │   ├── costEstimate.ts    # 刀四：开书前成本/时长预估
+│   │   ├── errorExplain.ts    # 刀四：管线错误人话化 + 自愈选项
+│   │   ├── canonRoster.ts     # 刀四：canon→人物一览可读文本
 │   │   ├── streamingReply.ts  # 流式打字机效果：半截 JSON 里抽取 reply 字段
-│   │   ├── mdLite.ts          # 气泡内轻量 Markdown 渲染（先转义防 XSS 再变换）
+│   │   ├── mdLite.ts          # 气泡内轻量 Markdown 渲染（先转义防 XSS 再变换，支持表格）
 │   │   ├── viewpoints.ts      # 小观点注入（按 id 精确消耗，防写作中途竞态）
 │   │   ├── productionParsers.ts productionSnapshot.ts productionFormatters.ts
 │   │   │   sceneAuditParser.ts projectHealth.ts novelStudioArchitecture.ts diff.ts
@@ -304,7 +359,10 @@ E:\Omni-Factory-UI\
 **关键文件**：
 - `auto_novel_state.json` — 管线核心状态（phase/chapters/canon/viewpoints/approvalMode…）
 - `world_state.json` — 长篇档案师维护
-- `studio_bible.json` — 设定圣经（六段结构）
+- `authored_setting.md` — ★ 刀一：用户逐字定稿的散文世界观（存在即"已定稿"，`start()` authored
+  模式用它当权威圣经、跳过世界构建）。**开非 authored 新书时 `start()` 无条件清它**（防跨书污染）
+- `book_meta.json` — 刀四：成品打包（简介/书名候选/标签），资产栏「简介」的数据源
+- `studio_bible.json` — 设定圣经（六段结构；authored 路径下不用它、用 authored_setting.md）
 - `story_canon.json` / `story_status.json` / `story_actions.json` — 故事圣经三件套
 - `publishing_state.json` — ★ 藏本"当前书"视图的真实数据源（每章实时镜像）；
   **删书/清空当前书时必须连它一起清，否则藏本显示"删了但还在"**（真实踩过的坑）
@@ -622,6 +680,21 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
     （`drain_valid_utf8`）· DDG 反爬（改用 Tavily 主引擎 + 系统 curl）
   - 遗留 backlog：`docs/superpowers/specs/2026-07-11-user-audit-backlog.md`
     （自定义工作区路径、记忆分层、商业化预备）
+- **v0.7.0**（2026-07-13 ~ 14）—— **agent 为根重定位 + 四刀，全程真机验证**：
+  - **范式翻转**：从"管线为中心+砚秋遥控器"翻成"砚秋为中心（作者/主编/导师）+管线是工具"。
+    方向宪章 `docs/.../2026-07-13-novgen-agent-rooted-charter.md`；记忆 `project-agent-rooted-vision.md`。
+  - 刀一 设定制作权：`author_setting` 逐字定稿 + 译官 `structor` 接地派生 canon + 管线跳过生成 +
+    canon 截断误诊根治 + 逐字捕获（取用户原文不经复述）
+  - 刀二 主动引导人设：concierge 两段式重写 + mdLite 表格 + 选择卡 + 只呈自然语言 +
+    `synthesizeChoiceOptions` 从正文兜底合成选项（治 M3 不吐 options）+ 裸换行 JSON 修复
+  - 刀三 章节创作权：`rewrite_chapter` + `undo_chapter`（previousContent 互换）
+  - 刀四 补 naive 用户 8 缺口：成本预估+成本片 · 成品打包 `package_book`（含用户明确要打包
+    却没调工具时系统代调兜底）· 文风文件上传（HTML input 无新依赖）· 出错人话化自愈 ·
+    人物一览 · 导航 tooltip · **发车过程可视化活动条**（脉冲+最新日志+每秒跳计时器）
+  - 根修 bug（详见 §0 第 6-8 条）：跨书污染（start 无条件清 per-book 文件）· M3 工具调用不可靠
+    （代码侧代调兜底）· 完全访问真全自动（闸门跟随模式，修 reviewCanon 硬编码）· 模型天生写长
+  - spec/plan：`docs/superpowers/specs/2026-07-13-slice1-setting-authoring-design.md` +
+    `plans/2026-07-13-slice1-setting-authoring.md`；~290 vitest 全绿
 
 发布检查见 §4 的 "发 release"。**当前无正式 tag 计划——用户处于持续黑盒测试反馈循环，
 按对话驱动迭代，不按版本号里程碑走。**
