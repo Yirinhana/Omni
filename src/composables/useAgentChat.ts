@@ -325,6 +325,12 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
           const outcome = await runToolAndLog({ name: 'web_search', args: { query } })
           if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
           await runAgentTurn(MAX_CHAIN_DEPTH, `系统已代你执行了搜索，结果如下，请基于结果向公子汇报（这次只需 reply，不用 action）：\n${outcome.observation || '（无结果）'}`)
+        } else if (/简介|文案|包装|书名|取名|标签/.test(lastUser) && !!auto().state.value.seed) {
+          // 打包类指令实测常被她"自己写进对话"绕过，不落资产——系统代调 package_book 落盘
+          push({ role: 'note', text: '（砚秋没接上指令，系统代为生成简介/书名/标签，落进资产栏「简介」）' })
+          const outcome = await runToolAndLog({ name: 'package_book', args: {} })
+          if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
+          await runAgentTurn(MAX_CHAIN_DEPTH, `系统已把简介/书名/标签生成好并落进资产栏「简介」了。请据此向公子简短汇报（只需 reply，不用 action）：\n${outcome.observation || ''}`)
         } else {
           push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
         }

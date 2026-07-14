@@ -1209,21 +1209,22 @@ async function callChronicler(
   const inRange = (n: number) => n >= min * 0.8 && n <= max * 1.2
   const distance = (n: number) => (n < min ? min - n : n > max ? n - max : 0)
   let out = await invokeOnce()
-  if (!inRange(out.body.length)) {
-    pushLog(`字数越界（${out.body.length} 字，硬性区间 ${min}-${max}），带反馈重写一次`)
+  // 模型天生写长、一轮压不到位（尤其目标字数偏小时）——最多带反馈重写 2 次，每次取更接近区间的稿
+  for (let wc = 1; !inRange(out.body.length) && wc <= 2; wc++) {
+    pushLog(`字数越界（${out.body.length} 字，硬性区间 ${min}-${max}），第 ${wc}/2 次带反馈重写`)
     try {
-      const second = await invokeOnce(
+      const retry = await invokeOnce(
         `【字数返工】你上一稿写了 ${out.body.length} 字，硬性区间是 ${min}-${max} 字，这是不合格的。` +
         (out.body.length > max
-          ? `重写全章并大幅压缩到区间内：砍掉副线场景、合并对话、删除装饰性描写，只保留细纲要求的核心事件与钩子。`
+          ? `重写全章并大幅压缩到区间内：砍掉副线场景、合并对话、删除装饰性描写，只保留细纲要求的核心事件与钩子。宁可短，绝不能超 ${max} 字。`
           : `重写全章并扩写到区间内：增加事件密度与对话，不要注水描写。`) +
         `只输出正文和最后一行【摘要】。`
       )
-      if (distance(second.body.length) < distance(out.body.length)) out = second
-    } catch { /* 返工失败就用第一稿 */ }
-    if (!inRange(out.body.length)) {
-      pushLog(`返工后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
-    }
+      if (distance(retry.body.length) < distance(out.body.length)) out = retry
+    } catch { break /* 返工失败就用当前稿 */ }
+  }
+  if (!inRange(out.body.length)) {
+    pushLog(`重写后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
   }
 
   // 去AI腔硬闸门：★★★★ prompt 禁令实测摁不住（实跑 20 章 77 处「不是A。是B。」），
