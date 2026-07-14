@@ -181,6 +181,7 @@
           <strong>{{ previewTitle }}</strong>
           <span class="preview-actions">
             <button class="btn" v-if="previewEditable && !previewEditing" @click="beginPreviewEdit">编辑</button>
+            <button class="btn" v-if="canRestorePreview && !previewEditing" @click="restorePreviewChapter">恢复上一版</button>
             <button class="btn btn-primary" v-if="previewEditing" @click="savePreviewEdit">保存</button>
             <button class="btn" v-if="previewEditing" @click="previewEditing = false">取消</button>
             <button class="btn" @click="closePreview">关闭</button>
@@ -650,6 +651,17 @@ const previewKind = ref<'readonly' | 'chapter' | 'bible' | 'canon' | 'authored'>
 const previewChapterIndex = ref(-1)
 const previewEditing = ref(false)
 const previewDraft = ref('')
+
+/** 当前预览章是否有上一版可恢复。 */
+const canRestorePreview = computed(() => {
+  if (previewKind.value !== 'chapter' || previewChapterIndex.value < 0 || isArchivedBookActive.value) return false
+  const ch = state.value.chapters.find(c => c.index === previewChapterIndex.value)
+  return !!(ch?.previousContent && ch.previousContent.trim())
+})
+async function restorePreviewChapter() {
+  const idx = previewChapterIndex.value
+  if (await auto.undoChapter(idx)) openChapter(idx)
+}
 const previewEditable = computed(() => previewKind.value !== 'readonly')
 
 async function beginPreviewEdit() {

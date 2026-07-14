@@ -384,6 +384,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   switch_profile: ['agent_memory.json'],
   draw_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rewrite_chapter: ['auto_novel_state.json', 'publishing_state.json'],
+  undo_chapter: ['auto_novel_state.json', 'publishing_state.json'],
   rename_book: ['auto_novel_state.json', 'library_index.json'],
   web_search: [],
   web_fetch: [],
@@ -423,6 +424,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
     case 'draw_chapter': return `第 ${a.number ?? '?'} 章抽稿`
     case 'rewrite_chapter': return `重写第 ${a.number ?? '?'} 章`
+    case 'undo_chapter': return `恢复第 ${a.number ?? '?'} 章上一版`
     case 'web_search': return `联网搜索「${String(a.query ?? '')}」`
     case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
@@ -587,6 +589,10 @@ async function executeAction(action: AgentAction): Promise<ActionOutcome> {
       return drawChapter(Number(a.number), a.count !== undefined ? Number(a.count) : undefined)
     case 'rewrite_chapter':
       return rewriteChapter(Number(a.number), typeof a.instruction === 'string' ? a.instruction : undefined)
+    case 'undo_chapter': {
+      const ok = await ctl.undoChapter(Number(a.number) - 1)
+      return { observation: ok ? `第 ${a.number} 章已恢复上一版（再说一次"撤销第 ${a.number} 章"可切回）` : `第 ${a.number} 章没有可恢复的上一版（只有重写或手改过的章才有）` }
+    }
     case 'rename_book':
       return { observation: await renameBook(String(a.title), typeof a.id === 'string' ? a.id : undefined) }
     case 'web_search':

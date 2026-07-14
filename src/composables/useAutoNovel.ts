@@ -137,6 +137,7 @@ export interface AutoNovelChapter {
   summary: string
   wordCount: number
   writtenAt: string
+  previousContent?: string   // 上一版正文（重写/手改前的旧稿），供撤销/恢复
 }
 
 export interface AutoOutlineChapter {
@@ -1241,7 +1242,9 @@ function flattenLongOutline(
 async function applyChapterDraft(index: number, draft: { body: string; summary: string }, title: string) {
   const st = state.value
   const next = [...st.chapters]
-  next[index] = { index, title, content: draft.body, summary: draft.summary, wordCount: draft.body.length, writtenAt: new Date().toISOString() }
+  // 重写覆盖前留存旧稿供撤销（首次写入无旧稿则不留）
+  const prev = st.chapters[index]?.content
+  next[index] = { index, title, content: draft.body, summary: draft.summary, wordCount: draft.body.length, writtenAt: new Date().toISOString(), previousContent: prev && prev.trim() ? prev : undefined }
   st.chapters = next
   await persistState()
   try { await mirrorToPublishingState() } catch { /* 忽略 */ }
@@ -2158,11 +2161,27 @@ export function useAutoNovel() {
     const at = state.value.chapters.findIndex(c => c.index === index)
     if (at < 0) return false
     const next = [...state.value.chapters]
-    next[at] = { ...next[at], content, wordCount: content.length }
+    const prev = next[at].content
+    next[at] = { ...next[at], content, wordCount: content.length, previousContent: prev && prev.trim() && prev !== content ? prev : next[at].previousContent }
     state.value.chapters = next
     await persistState()
     try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截 */ }
     pushLog(`第 ${index + 1} 章正文已手动修订（${content.length} 字）`)
+    return true
+  }
+
+  /** 撤销/恢复某章上一版：content 与 previousContent 互换，可反复切换（相当于 redo）。 */
+  async function undoChapter(index: number): Promise<boolean> {
+    const at = state.value.chapters.findIndex(c => c.index === index)
+    if (at < 0) return false
+    const ch = state.value.chapters[at]
+    if (!ch.previousContent || !ch.previousContent.trim()) return false
+    const next = [...state.value.chapters]
+    next[at] = { ...ch, content: ch.previousContent, wordCount: ch.previousContent.length, previousContent: ch.content }
+    state.value.chapters = next
+    await persistState()
+    try { await mirrorToPublishingState() } catch { /* 忽略 */ }
+    pushLog(`第 ${index + 1} 章已恢复上一版（${ch.previousContent.length} 字）`)
     return true
   }
 
@@ -2291,6 +2310,7 @@ export function useAutoNovel() {
     authorSetting,
     deriveCanonFromProse,
     updateChapterContent,
+    undoChapter,
     updateVolume,
     pause,
     cancel,

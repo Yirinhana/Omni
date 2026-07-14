@@ -231,6 +231,11 @@ describe('validateAction', () => {
     expect(validateAction('rewrite_chapter', {})).toContain('number')
     expect(validateAction('rewrite_chapter', { number: 3, instruction: 5 })).toContain('instruction')
   })
+  it('undo_chapter 校验 number', () => {
+    expect(validateAction('undo_chapter', { number: 5 })).toBeNull()
+    expect(validateAction('undo_chapter', { number: 0 })).toContain('number')
+    expect(validateAction('undo_chapter', {})).toContain('number')
+  })
   it('draw_chapter 校验 number 与可选 count', () => {
     expect(validateAction('draw_chapter', { number: 5 })).toBeNull()
     expect(validateAction('draw_chapter', { number: 5, count: 3 })).toBeNull()
