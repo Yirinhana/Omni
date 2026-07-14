@@ -287,6 +287,17 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
 
   if (!turn.action) {
     push({ role: 'assistant', text: turn.reply, options: turn.options })
+    // 打包类明确指令她却没调 package_book（实测：M3 常自己把简介写进对话、不落资产）——
+    // 直接代调落盘。只在链首、明确祈使、有书、非否定/提问时触发，避免误伤。
+    const PKG_CMD_RE = /(写|生成|做|来|取|起|搞|整|弄|给|要).{0,6}(简介|文案|书名|标签)|包装(一下|这本?|成品|下)?/
+    const lastUserForPkg = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+    if (depth === 0 && PKG_CMD_RE.test(lastUserForPkg) && !/[？?]$/.test(lastUserForPkg.trim())
+        && !/(不用|不要|别|无需)/.test(lastUserForPkg) && !!auto().state.value.seed) {
+      push({ role: 'note', text: '（系统代为把简介/书名/标签落进资产栏「简介」）' })
+      const outcome = await runToolAndLog({ name: 'package_book', args: {} })
+      if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
+      return
+    }
     // 指令校验失败不许静默吞掉（实测坑：砚秋嘴上说"我来删"，action 缺 id 被拦，
     // 用户和她自己都不知道没执行）——回填让她自纠一轮，纠不动就如实交代
     if (turn.problems.length && depth === 0) {
@@ -325,12 +336,6 @@ async function runAgentTurn(depth = 0, observation?: string): Promise<void> {
           const outcome = await runToolAndLog({ name: 'web_search', args: { query } })
           if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
           await runAgentTurn(MAX_CHAIN_DEPTH, `系统已代你执行了搜索，结果如下，请基于结果向公子汇报（这次只需 reply，不用 action）：\n${outcome.observation || '（无结果）'}`)
-        } else if (/简介|文案|包装|书名|取名|标签/.test(lastUser) && !!auto().state.value.seed) {
-          // 打包类指令实测常被她"自己写进对话"绕过，不落资产——系统代调 package_book 落盘
-          push({ role: 'note', text: '（砚秋没接上指令，系统代为生成简介/书名/标签，落进资产栏「简介」）' })
-          const outcome = await runToolAndLog({ name: 'package_book', args: {} })
-          if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
-          await runAgentTurn(MAX_CHAIN_DEPTH, `系统已把简介/书名/标签生成好并落进资产栏「简介」了。请据此向公子简短汇报（只需 reply，不用 action）：\n${outcome.observation || ''}`)
         } else {
           push({ role: 'note', text: '（砚秋两次都没能给出有效的工具指令——这件事实际没有执行。请换个说法再吩咐一次，或去对应页面手动操作）' })
         }
