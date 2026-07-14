@@ -1329,7 +1329,9 @@ async function confirmSeed() {
   pendingSeed.value = null
   push({ role: 'note', text: `发车：《${seed.title || '未定名'}》 ${seed.genre} · ${seed.targetChapters} 章 · ${seed.targetWordsPerChapter} 字/章 · 风格档 ${seed.marketStyle}` })
   const mode = (localStorage.getItem('novgen.ui.approvalMode') === 'auto' ? 'auto' : 'step') as 'step' | 'auto'
-  await auto().start(seed, { reviewCanon: true, volumeReview: true, approvalMode: mode })
+  // 完全访问=真·全自动：canon/卷间等闸一律跟随模式，别在 auto 下还停下等放行（用户实测投诉）
+  const stepMode = mode === 'step'
+  await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode })
   // start() 完成后 startedAt 才落定，新书 id 由它派生：把当前开书会话改绑到新书项目，
   // 这样开书对话不再挂在"闲话"节点下，而是自动归入新书项目（用户投诉的根因）
   const newBookId = currentBookLibraryId()

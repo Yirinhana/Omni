@@ -41,6 +41,11 @@
       <span class="pa-elapsed">已运行 {{ runElapsedLabel }}</span>
       <span class="pa-eta" v-if="etaLabel">· {{ etaLabel }}</span>
     </div>
+    <!-- 停在审批闸时：明确告诉用户"在等你"，别和"在干活"混淆 -->
+    <div class="pipeline-waiting" v-else-if="isAwaitingReview">
+      <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="10" y1="4" x2="10" y2="20"/><line x1="14" y1="4" x2="14" y2="20"/></svg>
+      <span>停下了，正等你过目放行——看下面砚秋的消息，点「通过，继续」就接着写；想改直接说。</span>
+    </div>
 
     <div class="body-row">
       <!-- Center: chat column -->
@@ -514,6 +519,7 @@ const PHASE_TEXT: Record<string, string> = {
 }
 const phaseText = computed(() => PHASE_TEXT[state.value.phase] || state.value.phase)
 const showProgress = computed(() => state.value.phase !== 'idle' && state.value.phase !== 'completed')
+const isAwaitingReview = computed(() => state.value.phase.startsWith('awaiting'))
 
 // 发车后过程可视化：最新活动日志 + 每秒跳动的计时器（证明没卡死）+ ETA
 const latestLog = computed(() => {
@@ -999,6 +1005,14 @@ onUnmounted(() => {
 .pa-spacer { flex: 1; }
 .pa-elapsed { font-family: var(--font-mono); white-space: nowrap; }
 .pa-eta { white-space: nowrap; color: var(--text-muted); }
+.pipeline-waiting {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 20px; font-size: 12px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border-bottom: 1px solid var(--warning);
+  color: var(--warning);
+}
+.pipeline-waiting .pw-icon { width: 14px; height: 14px; flex-shrink: 0; }
 /* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
 .task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
 .assets-toggle-btn.is-active { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
