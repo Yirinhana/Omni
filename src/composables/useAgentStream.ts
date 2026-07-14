@@ -12,6 +12,7 @@
 import { ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invokeAgentStream } from '@/api/llm'
+import { cancelLlmStream } from '@/api/ipc'
 import { useProjectStore } from '@/stores/project'
 
 // ★★★ 过滤 thinking 内容 — 白名单方式 ★★★
@@ -81,6 +82,8 @@ export function useAgentStream() {
   let idleHandle: ReturnType<typeof setTimeout> | null = null
   let maxTotalHandle: ReturnType<typeof setTimeout> | null = null
   let resolveHandle: ((result: { success: boolean; content: string; usage?: any; error?: string }) => void) | null = null
+  let invocationVersion = 0
+  let explicitlyCancelled = false
 
   // ★ 超时参数
   const IDLE_TIMEOUT_MS = 600_000   // 10分钟无任何输出（chunk/reasoning）→ 判定超时
@@ -106,11 +109,8 @@ export function useAgentStream() {
     idleHandle = setTimeout(() => {
       console.warn(`[useAgentStream] idle timeout after ${IDLE_TIMEOUT_MS}ms (no output)`)
       const partial = content.value
+      cleanup(`stream idle timeout after ${IDLE_TIMEOUT_MS / 1000}s (${partial.length} chars received)`)
       isStreaming.value = false
-      if (resolveHandle) {
-        resolveHandle({ success: false, content: partial, error: `stream idle timeout after ${IDLE_TIMEOUT_MS / 1000}s (${partial.length} chars received)` })
-        resolveHandle = null
-      }
     }, IDLE_TIMEOUT_MS)
   }
 
@@ -126,10 +126,12 @@ export function useAgentStream() {
     timeoutMs?: number,  // ★ 不再使用固定总超时，仅作为绝对最大时长（默认2小时）
     workspace?: string
   ): Promise<{ success: boolean; content: string; usage?: any; error?: string }> {
+    explicitlyCancelled = false
     let lastResult: { success: boolean; content: string; usage?: any; error?: string } = { success: false, content: '', error: 'no attempt made' }
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       const result = await _invokeStreamOnce(role, request, timeoutMs, workspace)
+      if (explicitlyCancelled) return { success: false, content: result.content, error: 'cancelled by user' }
       if (result.success) return result
 
       // ★ 保留已生成的最长内容（防止重试清零）
@@ -145,6 +147,7 @@ export function useAgentStream() {
       if (isRetryable && attempt < MAX_RETRIES) {
         console.warn(`[useAgentStream] attempt ${attempt}/${MAX_RETRIES} failed (${errMsg}), retrying in 2s...`)
         await new Promise(r => setTimeout(r, 2000))
+        if (explicitlyCancelled) return { success: false, content: lastResult.content, error: 'cancelled by user' }
         continue
       }
 
@@ -168,6 +171,7 @@ export function useAgentStream() {
     workspace?: string
   ): Promise<{ success: boolean; content: string; usage?: any; error?: string }> {
     cleanup()
+    const attemptVersion = invocationVersion
 
     const absoluteMaxMs = timeoutMs || MAX_TOTAL_MS
 
@@ -183,11 +187,8 @@ export function useAgentStream() {
     maxTotalHandle = setTimeout(() => {
       console.warn(`[useAgentStream] absolute max timeout after ${absoluteMaxMs}ms`)
       const partial = content.value
+      cleanup(`absolute max timeout after ${absoluteMaxMs / 1000}s (${partial.length} chars received)`)
       isStreaming.value = false
-      if (resolveHandle) {
-        resolveHandle({ success: false, content: partial, error: `absolute max timeout after ${absoluteMaxMs / 1000}s (${partial.length} chars received)` })
-        resolveHandle = null
-      }
     }, absoluteMaxMs)
 
     return new Promise(async (resolve) => {
@@ -260,6 +261,15 @@ export function useAgentStream() {
         }
       )
 
+      if (attemptVersion !== invocationVersion) {
+        unlistenChunk?.()
+        unlistenDone?.()
+        unlistenError?.()
+        unlistenReasoning?.()
+        resolve({ success: false, content: content.value, error: 'cancelled by user' })
+        return
+      }
+
       // 监听就绪后才发起 invoke
       let taskId: string
       try {
@@ -273,11 +283,19 @@ export function useAgentStream() {
         return
       }
 
+      if (attemptVersion !== invocationVersion) {
+        try { await cancelLlmStream(streamId) } catch { /* 已在本地取消 */ }
+        resolve({ success: false, content: content.value, error: 'cancelled by user' })
+        return
+      }
       currentTaskId.value = taskId
     })
   }
 
-  function cleanup() {
+  function cleanup(reason = 'cleaned up', cancelBackend = true) {
+    invocationVersion += 1
+    const streamId = currentStreamId.value
+    if (cancelBackend && streamId) void cancelLlmStream(streamId).catch(() => undefined)
     if (maxTotalHandle) { clearTimeout(maxTotalHandle); maxTotalHandle = null }
     if (idleHandle) { clearTimeout(idleHandle); idleHandle = null }
     unlistenChunk?.()
@@ -289,12 +307,26 @@ export function useAgentStream() {
     unlistenError = null
     unlistenReasoning = null
     if (resolveHandle) {
-      resolveHandle({ success: false, content: content.value, error: 'cleaned up' })
+      resolveHandle({ success: false, content: content.value, error: reason })
       resolveHandle = null
     }
   }
 
+  async function cancel() {
+    explicitlyCancelled = true
+    const streamId = currentStreamId.value
+    cleanup('cancelled by user', false)
+    if (streamId) {
+      try { await cancelLlmStream(streamId) } catch { /* 本地已结束即可 */ }
+    }
+    error.value = null
+    isStreaming.value = false
+    currentTaskId.value = null
+    currentStreamId.value = null
+  }
+
   function reset() {
+    explicitlyCancelled = true
     cleanup()
     content.value = ''
     error.value = null
@@ -303,5 +335,5 @@ export function useAgentStream() {
     currentStreamId.value = null
   }
 
-  return { content, isStreaming, error, invokeStream, cleanup, reset, currentTaskId, currentStreamId }
+  return { content, isStreaming, error, invokeStream, cleanup, cancel, reset, currentTaskId, currentStreamId }
 }

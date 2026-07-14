@@ -153,14 +153,22 @@ pub fn default_factory_config() -> FactoryConfig {
 }
 
 fn load_factory_config_impl() -> FactoryConfig {
-    let candidates = [
-        std::path::Path::new("factory_config.json"),
-        std::path::Path::new("E:\\Omni-Factory-UI\\factory_config.json"),
-    ];
+    let canonical = crate::state::shared_workspace_path(Some("factory_config.json")).ok();
+    let mut candidates = canonical.iter().cloned().collect::<Vec<_>>();
+    candidates.extend(crate::state::legacy_project_file_candidates("factory_config.json"));
     for path in &candidates {
         if let Ok(content) = std::fs::read_to_string(path) {
             if let Ok(cfg) = serde_json::from_str::<FactoryConfig>(&content) {
                 tracing::info!(target = "omni::config", path = %path.display(), "Loaded factory config");
+                if canonical.as_ref().is_some_and(|target| target != path && !target.exists()) {
+                    if let (Some(target), Ok(json)) = (&canonical, serde_json::to_string_pretty(&cfg)) {
+                        if let Err(error) = std::fs::write(target, json) {
+                            tracing::warn!(target = "omni::config", path = %target.display(), error = %error, "Legacy config migration failed");
+                        } else {
+                            tracing::info!(target = "omni::config", path = %target.display(), "Migrated legacy factory config");
+                        }
+                    }
+                }
                 return cfg;
             }
         }
@@ -333,11 +341,11 @@ pub fn load_factory_config_cmd() -> Result<String, String> {
 
 /// Tauri 命令：保存工厂配置
 #[tauri::command]
-pub fn save_factory_config_cmd(state: String) -> Result<(), String> {
+pub async fn save_factory_config_cmd(state: String) -> Result<(), String> {
     let cfg: FactoryConfig = serde_json::from_str(&state).map_err(|e| format!("Parse error: {}", e))?;
-    let path = std::path::Path::new("E:\\Omni-Factory-UI\\factory_config.json");
+    let path = crate::state::shared_workspace_path(Some("factory_config.json"))?;
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-    std::fs::write(path, &json).map_err(|e| format!("Write error: {}", e))?;
+    crate::state::atomic_write(&path, &json).await?;
     let stored = get_factory_config();
     let mut guard = stored.lock().map_err(|e| e.to_string())?;
     *guard = cfg;

@@ -62,8 +62,9 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
 - **权限模式**：`set_approval_mode`
 - **书籍管理**：`delete_book`（当前书可删，双确认+清 publishing 镜像+自动翻新页）、
   `archive_book`、`rename_book`、`export_book`
-- **真联网**：`web_search`（Tavily 主引擎 + DDG 备胎，key 存 `factory_config.json`）、
-  `web_fetch`（curl 直取正文，非 reqwest——reqwest 被目标站 TLS 指纹识别为爬虫）
+- **真联网**：`web_search`（Tavily 主引擎 + DDG 备胎，key 存共享工作区的
+  `factory_config.json`）、`web_fetch`（curl 直取正文，默认系统网络；失败时兼容
+  `OMNI_HTTP_PROXY` / 本地 3067 代理）
 - **文件读取**：`import_style` / `import_skill`（Rust `read_user_file` 白名单 txt/md）
 - **抽卡**：`draw_chapter`（同章多稿并行，各自独立 `useAgentStream` 实例）
 - **庐务**：技能库（`add_skill` 等）、三层记忆（`remember`/`forget`/`switch_profile`）、
@@ -75,7 +76,8 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
 不是可选项**——新会话改动 gate 逻辑前先确认没有破坏这个默认。
 **（v0.7.0 修）完全访问=真·全自动**：所有闸（含 canon/卷间）一律跟随权限模式——
 `confirmSeed` 里 `reviewCanon`/`volumeReview` 曾硬编码 true，导致 auto 下仍停在"圣经待检阅"。
-现改为 `stepMode = mode === 'step'` 决定。停在闸时顶栏有赭黄"等你放行"指示条（`isAwaitingReview`），
+现改为 `stepMode = mode === 'step'` 决定；运行中切到 auto 会清掉 canon/卷间检阅标记，并立即释放
+`awaiting-canon-review` / `awaiting-volume-review` 等已有停靠。停在闸时顶栏有赭黄"等你放行"指示条（`isAwaitingReview`），
 跑批时有活动条——两态明确区分，别再混淆。
 
 **这轮改造踩过的真实 bug 类别**（都已修复，但同类模式要警惕，别在新功能里重犯）：
@@ -141,8 +143,8 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
   但 keyring service / 共享工作区路径 / `OMNI_SHARED_WORKSPACE` 等数据层标识**故意没跟着改**，
   改了等于丢用户的 key 和存量数据）
 - `MINIMAX_BASE_URL` 是 `api.minimaxi.com/v1`（Token Plan），**别改回** `api.minimax.chat/v1`
-- 根目录 `factory_config.json` 是用户的运行时配置（含 Tavily key、砚秋模型选择等），
-  **永远不进 git**（.gitignore 已排除），别 `git add` 它，改配置就地改文件本身
+- `factory_config.json` 是共享工作区里的用户运行时配置（含 Tavily key、砚秋模型选择等），
+  **永远不进 git**；旧根目录文件只作首次迁移来源，后续统一由 `atomic_write` 写入共享工作区
 - 权限模式默认必须是 `'step'`（逐步审批）——这是用户明确拍板的产品级硬要求，
   改 `createInitialState()`/`start()` 的默认值前必须跟用户确认
 
@@ -304,7 +306,7 @@ E:\Omni-Factory-UI\
 ├── design-prototypes/DESIGN-SPEC.md  # 书斋现代化视觉规范（三栏布局/token/组件）
 ├── .github/workflows/ci.yml   # frontend + rust 两个 job
 ├── package.json               # name="novgen-ui"，npm run check 本机跑不了见 §0
-├── vitest.config.ts           # 前端测试（243+ spec）
+├── vitest.config.ts           # 前端测试（301 spec）
 └── .npmrc                     # only-built-dependencies（esbuild + vue-demi）
 ```
 
@@ -369,8 +371,8 @@ E:\Omni-Factory-UI\
 - `library_index.json` — 藏本归档索引；`library_book_<id>.json` — 单本归档快照
 - `agent_chats_index.json` + `agent_chat_<id>.json` — 砚秋多会话（一书一项目多会话）
 - `agent_skills.json` — 庐中技能库；`agent_memory.json` — 三层记忆
-- `factory_config.json`（**根目录，不在 shared_workspace，也不进 git**）— provider/model
-  路由 + Tavily key，运行时读写，用户数据
+- `factory_config.json` — provider/model 路由 + Tavily key，位于共享工作区；旧根目录配置首次
+  读取后自动迁移
 
 **写盘一律走 `atomic_write`**（tmp + rename），从不直接 `tokio::fs::write`。
 
@@ -423,13 +425,12 @@ npm run dev
 ### 发 release
 
 ```powershell
-# 1. 版本号三处同步：package.json / src-tauri/Cargo.toml / src-tauri/tauri.conf.json
-# 2. README.md 顶部"当前版本"和"构建产物"行同步
-# 3. 前端 + Rust release build：
-"node_modules/.bin/vite.cmd" build
-cd src-tauri && cargo build --release
-# 4. exe 在 src-tauri/target/release/novgen.exe（~16 MB）
-# 5. git commit + git tag -a v0.x.y -m "..."
+# 1. 版本号只改 src-tauri/Cargo.toml；tauri.conf 不重复维护，package.json 也不放版本号
+# 2. 全套检查 + 正式桌面打包：
+npm run check
+npm run tauri-build
+# 3. exe 在 src-tauri/target/release/novgen.exe，安装包在 target/release/bundle/
+# 4. 验证 exe 可启动后，git commit + git tag -a v0.x.y -m "..."
 ```
 
 Tauri 打包 msi/nsis 走 `npm run tauri-build`，很慢，只在正式发行时跑。
@@ -693,8 +694,10 @@ v0.3.0 之前用户全屏亮蓝色（AI 味标志之一）。改成 paper/ink �
     人物一览 · 导航 tooltip · **发车过程可视化活动条**（脉冲+最新日志+每秒跳计时器）
   - 根修 bug（详见 §0 第 6-8 条）：跨书污染（start 无条件清 per-book 文件）· M3 工具调用不可靠
     （代码侧代调兜底）· 完全访问真全自动（闸门跟随模式，修 reviewCanon 硬编码）· 模型天生写长
+  - 发布前审计修复（2026-07-14）：流式回复前后端可取消 · 会话 turn token 隔离 · 连点并发锁 ·
+    会话写入串行队列与关闭刷新 · 外部网页提示注入工具白名单 · 私网/重定向 SSRF 防护 ·
+    生产 CSP/devtools/窗口约束 · 旧硬编码 IPC 与未用 Tauri 插件清理。Agent 的本地路径文风/技能工具保留。
   - spec/plan：`docs/superpowers/specs/2026-07-13-slice1-setting-authoring-design.md` +
-    `plans/2026-07-13-slice1-setting-authoring.md`；~290 vitest 全绿
+    `plans/2026-07-13-slice1-setting-authoring.md`；当前 301 项 Vitest + 20 项 Rust 测试全绿
 
-发布检查见 §4 的 "发 release"。**当前无正式 tag 计划——用户处于持续黑盒测试反馈循环，
-按对话驱动迭代，不按版本号里程碑走。**
+发布检查见 §4 的 "发 release"。v0.7.0 以通过全套检查、桌面打包和真机黑盒验证的提交为正式 tag。

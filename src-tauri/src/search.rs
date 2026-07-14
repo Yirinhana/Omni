@@ -1,10 +1,43 @@
 //! 联网搜索：DuckDuckGo HTML 版（html.duckduckgo.com/html/，POST），不需要 API key。
 //!
-//! 走本地 127.0.0.1:3067 代理（用户环境自带）。返回 JSON 字符串给前端。
+//! 默认使用系统网络；直连失败时兼容 `OMNI_HTTP_PROXY` 或已运行的本地 3067 代理。
 //!
 //! 为什么不用 lite 版 GET：实测 lite.duckduckgo.com 对该代理出口返回 HTTP 202
 //! 反爬验证页（anomaly-modal），零结果；旧代码的纯文本降级把验证页碎句包装成
 //! "结果1（空URL）"糊弄用户。html 版 POST 实测返回 10 条真实结果。
+
+async fn fallback_proxy_url() -> Option<String> {
+    if let Ok(proxy) = std::env::var("OMNI_HTTP_PROXY") {
+        if !proxy.trim().is_empty() {
+            return Some(proxy);
+        }
+    }
+    let reachable = tokio::time::timeout(
+        std::time::Duration::from_millis(250),
+        tokio::net::TcpStream::connect("127.0.0.1:3067"),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .is_some();
+    reachable.then(|| "http://127.0.0.1:3067".to_string())
+}
+
+async fn run_curl(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let direct = tokio::process::Command::new("curl").args(args).output().await?;
+    if direct.status.success() {
+        return Ok(direct);
+    }
+    let Some(proxy) = fallback_proxy_url().await else {
+        return Ok(direct);
+    };
+    tracing::debug!(target = "omni::search", %proxy, "direct curl failed; retrying through configured compatibility proxy");
+    tokio::process::Command::new("curl")
+        .args(["-x", proxy.as_str()])
+        .args(args)
+        .output()
+        .await
+}
 
 #[tauri::command]
 pub async fn search_web(query: String, max_results: Option<usize>) -> Result<String, String> {
@@ -92,15 +125,12 @@ async fn ddg_search(query: &str, max: usize) -> Result<String, String> {
     // 10 条结果，reqwest 被 DDG 按 TLS/HTTP2 指纹识别为爬虫塞 anomaly 验证页，
     // 补什么请求头都没用。
     let body_arg = format!("q={}", urlencoding::encode(query));
-    let output = tokio::process::Command::new("curl")
-        .args([
-            "-s", "-m", "15",
-            "-x", "http://127.0.0.1:3067",
+    let output = run_curl(&[
+            "-sS", "--fail", "-m", "15",
             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "-d", &body_arg,
             "https://html.duckduckgo.com/html/",
         ])
-        .output()
         .await
         .map_err(|e| format!("搜索请求失败（curl 不可用）: {}", e))?;
 
@@ -160,27 +190,118 @@ fn parse_ddg_html(html: &str, max: usize) -> Vec<serde_json::Value> {
     results
 }
 
-/// 读取网页正文：搜索只给标题摘要，这个命令让砚秋能点进链接读全文再综合作答。
-/// 同 search_web 的理由用系统 curl（-L 跟随重定向）；HTML 剥标签 + 空白折叠，
-/// 上限 12000 字符（超出截断并标注）。
-#[tauri::command]
-pub async fn fetch_web_page(url: String) -> Result<String, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let octets = ip.octets();
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || octets[0] == 0
+                || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+        }
+        std::net::IpAddr::V6(ip) => {
+            let first = ip.segments()[0];
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+                || ip.to_ipv4().is_some_and(|v4| is_private_ip(v4.into()))
+        }
+    }
+}
+
+fn validate_public_web_url(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw).map_err(|_| "网页链接格式无效".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
         return Err("只支持 http/https 链接".to_string());
     }
-    let output = tokio::process::Command::new("curl")
-        .args([
-            "-s", "-m", "20", "-L", "--max-redirs", "5",
-            "-x", "http://127.0.0.1:3067",
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("网页链接不能包含账号凭据".to_string());
+    }
+    let host = url.host_str().ok_or_else(|| "网页链接缺少主机名".to_string())?;
+    let lower = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+        return Err("禁止访问本机或局域网地址".to_string());
+    }
+    if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
+        if is_private_ip(ip) {
+            return Err("禁止访问本机或局域网地址".to_string());
+        }
+    }
+    Ok(url)
+}
+
+async fn validate_resolved_host(url: &reqwest::Url) -> Result<(), String> {
+    let Some(host) = url.host_str() else { return Err("网页链接缺少主机名".to_string()) };
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(());
+    }
+    let port = url.port_or_known_default().unwrap_or(80);
+    if let Ok(addresses) = tokio::net::lookup_host((host, port)).await {
+        if addresses.into_iter().any(|address| is_private_ip(address.ip())) {
+            return Err("域名解析到了本机或局域网地址，已拒绝访问".to_string());
+        }
+    }
+    Ok(())
+}
+
+async fn curl_redirect_target(url: &reqwest::Url) -> Result<Option<String>, String> {
+    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let output = run_curl(&[
+            "-sS", "--fail", "-m", "15", "--max-redirs", "0",
+            "--proto", "=http,https", "--proto-redir", "=http,https",
+            "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "-o", null_device, "--write-out", "%{redirect_url}", url.as_str(),
+        ])
+        .await
+        .map_err(|e| format!("网页重定向检查失败（curl 不可用）：{}", e))?;
+    if !output.status.success() {
+        return Err("网页请求失败（网络或代理不可达）".to_string());
+    }
+    let target = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok((!target.is_empty()).then_some(target))
+}
+
+async fn resolve_public_redirects(raw: &str) -> Result<reqwest::Url, String> {
+    let mut current = validate_public_web_url(raw)?;
+    for hop in 0..=5 {
+        validate_resolved_host(&current).await?;
+        let Some(target) = curl_redirect_target(&current).await? else { return Ok(current) };
+        if hop == 5 {
+            return Err("网页重定向次数过多".to_string());
+        }
+        let next = current.join(&target).map_err(|_| "网页重定向地址无效".to_string())?;
+        current = validate_public_web_url(next.as_str())?;
+    }
+    Err("网页重定向次数过多".to_string())
+}
+
+/// 读取网页正文：每一跳重定向都先做公网地址校验，再由 curl 读取最终正文。
+/// HTML 剥标签 + 空白折叠；上限 12000 字符（超出截断并标注）。
+#[tauri::command]
+pub async fn fetch_web_page(url: String) -> Result<String, String> {
+    let final_url = resolve_public_redirects(&url).await?;
+    let output = run_curl(&[
+            "-sS", "--fail", "-m", "20", "--max-redirs", "0",
+            "--proto", "=http,https", "--proto-redir", "=http,https",
             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "-H", "Accept-Language: zh-CN,zh;q=0.9",
-            &url,
+            final_url.as_str(),
         ])
-        .output()
         .await
         .map_err(|e| format!("网页请求失败（curl 不可用）: {}", e))?;
     if !output.status.success() {
-        tracing::warn!(target = "omni::search", code = ?output.status.code(), %url, "fetch_web_page curl failed");
+        tracing::warn!(target = "omni::search", code = ?output.status.code(), url = %final_url, "fetch_web_page curl failed");
         return Err("网页请求失败（网络或代理不可达）".to_string());
     }
     let html = String::from_utf8_lossy(&output.stdout).to_string();
@@ -280,7 +401,7 @@ mod tests {
 
 #[cfg(test)]
 mod fetch_tests {
-    use super::extract_page_text;
+    use super::{extract_page_text, validate_public_web_url};
 
     #[test]
     fn strips_scripts_and_collapses() {
@@ -294,6 +415,32 @@ mod fetch_tests {
     #[test]
     fn empty_for_script_only_page() {
         assert!(extract_page_text("<script>app()</script>").is_empty());
+    }
+
+    #[test]
+    fn blocks_local_and_private_web_targets() {
+        for url in [
+            "http://localhost:3000/",
+            "http://127.0.0.1/",
+            "http://10.0.0.2/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/",
+            "http://[fc00::1]/",
+        ] {
+            assert!(validate_public_web_url(url).is_err(), "should block {url}");
+        }
+    }
+
+    #[test]
+    fn allows_public_http_urls() {
+        assert!(validate_public_web_url("https://example.com/article?q=1").is_ok());
+        assert!(validate_public_web_url("http://1.1.1.1/").is_ok());
+    }
+
+    #[test]
+    fn rejects_credentials_and_non_http_schemes() {
+        assert!(validate_public_web_url("https://user:pass@example.com/").is_err());
+        assert!(validate_public_web_url("file:///C:/Windows/win.ini").is_err());
     }
 }
 

@@ -64,6 +64,11 @@ export async function invokeLlmStream(
   })
 }
 
+/** 中止指定流；返回 false 表示该流已结束或尚未注册。 */
+export async function cancelLlmStream(streamId: string): Promise<boolean> {
+  return invoke<boolean>('cancel_llm_stream', { streamId })
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // 共享工作区文件读写（走 shared_workspace_root 解析）
 // ─────────────────────────────────────────────────────────────────────
@@ -191,44 +196,8 @@ export async function fetchWebPage(url: string): Promise<string> {
 // 元信息 / 诊断
 // ─────────────────────────────────────────────────────────────────────
 
-export interface AgentInfo {
-  id: string
-  name: string
-  displayName: string
-  icon: string
-  color: string
-  workspace: string
-}
-
-export async function listAgents(): Promise<AgentInfo[]> {
-  return invoke<AgentInfo[]>('list_agents')
-}
-
 export async function getLogs(): Promise<string[]> {
   return invoke<string[]>('get_logs')
-}
-
-export async function frontendLog(msg: string): Promise<void> {
-  await invoke('frontend_log', { msg })
-}
-
-export async function readProductionLog(lines?: number): Promise<string> {
-  return invoke<string>('read_production_log', { lines })
-}
-
-export interface ProductionStatus {
-  state?: unknown
-  last_stream?: string | null
-  running?: boolean
-  [key: string]: unknown
-}
-
-export async function getProductionStatus(): Promise<ProductionStatus> {
-  return invoke<ProductionStatus>('get_production_status')
-}
-
-export async function restartOmniIfNeeded(): Promise<string> {
-  return invoke<string>('restart_omni_if_needed')
 }
 
 // ─────────────────────────────────────────────────────────────────────

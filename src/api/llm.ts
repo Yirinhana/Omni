@@ -4,9 +4,7 @@ import {
   invokeLlmStream,
   readSharedFile as ipcReadSharedFile,
   writeSharedFile as ipcWriteSharedFile,
-  listAgents as ipcListAgents,
   getLogs as ipcGetLogs,
-  type AgentInfo,
   type LlmMessage,
   type LlmUsage
 } from '@/api/ipc'
@@ -102,15 +100,6 @@ export async function writeSharedFile(filename: string, content: string): Promis
   } catch (error) {
     console.error('[LLM] 写入文件失败:', error)
     return false
-  }
-}
-
-export async function listAgents(): Promise<AgentInfo[]> {
-  try {
-    return await ipcListAgents()
-  } catch (error) {
-    console.error('[LLM] 获取Agent列表失败:', error)
-    return []
   }
 }
 

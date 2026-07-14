@@ -113,7 +113,13 @@
           </template>
 
           <div class="msg msg--agent" v-if="chat.busy.value">
-            <div class="msg-label"><span class="label-dot"></span>砚秋</div>
+            <div class="busy-message-head">
+              <div class="msg-label"><span class="label-dot"></span>砚秋</div>
+              <button class="stop-reply-btn" type="button" title="停止本轮回复" @click="chat.cancelActiveResponse()">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
+                停止
+              </button>
+            </div>
             <div class="msg-bubble" v-if="chat.streamingText.value">
               <span class="msg-text" v-html="renderMdLite(chat.streamingText.value)"></span>
             </div>
@@ -1078,6 +1084,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 24px 32px;
   display: flex;
   flex-direction: column;
@@ -1090,7 +1097,10 @@ onUnmounted(() => {
 .msg {
   display: flex;
   flex-direction: column;
-  max-width: 720px;
+  min-width: 0;
+  width: fit-content;
+  max-width: min(720px, 100%);
+  box-sizing: border-box;
   animation: msg-appear 0.3s ease;
 }
 @keyframes msg-appear {
@@ -1107,6 +1117,7 @@ onUnmounted(() => {
   font-size: 14px;
   line-height: 1.65;
   word-break: break-word;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
@@ -1166,6 +1177,20 @@ onUnmounted(() => {
   gap: 4px;
 }
 .msg-label .label-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.busy-message-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stop-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.stop-reply-btn:hover { color: var(--danger); }
+.stop-reply-btn svg { width: 10px; height: 10px; }
 
 .embed-card {
   margin-top: 10px;
@@ -1283,7 +1308,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 720px;
+  max-width: min(720px, 100%);
+  min-width: 0;
+  box-sizing: border-box;
   padding: 5px 10px;
   font-size: 12px;
   color: var(--text-muted);
@@ -1294,8 +1321,8 @@ onUnmounted(() => {
 .tool-log-icon { width: 14px; height: 14px; flex-shrink: 0; }
 .tool-log-name { font-family: var(--font-mono); flex-shrink: 0; color: var(--text-secondary); }
 .tool-log .msg-delete-btn { position: static; flex-shrink: 0; margin-left: auto; }
-.tool-log-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-log-files { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.tool-log-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-log-files { display: inline-flex; gap: 4px; max-width: 42%; overflow: hidden; flex-shrink: 1; }
 .file-chip {
   font-size: 11px;
   padding: 1px 8px;

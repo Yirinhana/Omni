@@ -49,6 +49,33 @@ pub fn shared_workspace_path(filename: Option<&str>) -> Result<std::path::PathBu
     }
 }
 
+/// Locate legacy project-root files without baking a developer machine path into the binary.
+/// The current directory supports source runs; executable ancestors support `target/release` runs.
+pub fn legacy_project_file_candidates(filename: &str) -> Vec<std::path::PathBuf> {
+    let candidate = std::path::Path::new(filename);
+    if candidate.is_absolute() || candidate.components().count() != 1 {
+        return Vec::new();
+    }
+
+    let mut paths = Vec::new();
+    let mut push_unique = |path: std::path::PathBuf| {
+        if !paths.iter().any(|existing| existing == &path) {
+            paths.push(path);
+        }
+    };
+    if let Ok(cwd) = std::env::current_dir() {
+        push_unique(cwd.join(filename));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for ancestor in parent.ancestors().take(6) {
+                push_unique(ancestor.join(filename));
+            }
+        }
+    }
+    paths
+}
+
 /// 已知状态文件的封装，避免每个 Tauri 命令都拼字符串。
 pub fn state_file(name: &str) -> Result<std::path::PathBuf, String> {
     shared_workspace_path(Some(name))

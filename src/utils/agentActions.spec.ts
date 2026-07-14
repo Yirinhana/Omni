@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions } from './agentActions'
+import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions, shouldAutoPackageBook, isExternalActionAllowed } from './agentActions'
 
 describe('escapeControlCharsInJsonStrings', () => {
   it('转义字符串内的裸换行/制表符，字符串外不动', () => {
@@ -276,6 +276,34 @@ describe('validateAction', () => {
     expect(validateAction('import_skill', { path: 'skill.md' })).toContain('path')
     expect(validateAction('import_skill', {})).toContain('path')
     expect(validateAction('import_skill', { path: 'C:\\Users\\me\\skill.md', name: '' })).toContain('name')
+  })
+
+})
+
+describe('shouldAutoPackageBook', () => {
+  it.each(['写个简介', '给这本书生成一套上架文案', '取几个书名和标签', '包装一下这本书'])(
+    '识别明确的生成意图：%s',
+    (text) => expect(shouldAutoPackageBook(text)).toBe(true)
+  )
+
+  it.each(['给我看看简介', '打开现在的书名', '简介是什么？', '不要写简介', '已有标签有哪些'])(
+    '不会把查看、疑问或否定误判为写入：%s',
+    (text) => expect(shouldAutoPackageBook(text)).toBe(false)
+  )
+})
+
+describe('isExternalActionAllowed', () => {
+  const allowed = ['https://example.com/article', 'https://news.example.org/a?q=1']
+
+  it('只允许读取搜索结果中的原链接', () => {
+    expect(isExternalActionAllowed({ name: 'web_fetch', args: { url: allowed[0] } }, allowed)).toBe(true)
+    expect(isExternalActionAllowed({ name: 'web_fetch', args: { url: allowed[1] } }, allowed)).toBe(true)
+    expect(isExternalActionAllowed({ name: 'web_fetch', args: { url: 'https://evil.example/' } }, allowed)).toBe(false)
+  })
+
+  it('拒绝外部资料发起本地文件和写入型工具', () => {
+    expect(isExternalActionAllowed({ name: 'import_skill', args: { path: 'C:\\notes\\skill.md' } }, allowed)).toBe(false)
+    expect(isExternalActionAllowed({ name: 'delete_book', args: { id: 'book-1' } }, allowed)).toBe(false)
   })
 })
 

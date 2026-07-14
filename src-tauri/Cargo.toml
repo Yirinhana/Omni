@@ -1,6 +1,6 @@
 [package]
 name = "omni-factory"
-version = "0.6.0"
+version = "0.7.0"
 description = "Omni-Factory 网文自动化编写系统"
 authors = ["Omni-Factory Team"]
 license = "MIT"
@@ -19,9 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["devtools"] }
-tauri-plugin-shell = "2"
-tauri-plugin-fs = "2"
+tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

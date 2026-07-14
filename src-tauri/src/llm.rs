@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use futures_util::future::{AbortHandle, Abortable};
 use tauri::{Emitter, Manager, State};
 
 use crate::factory_config::{provider_for_role, DEEPSEEK_BASE_URL};
@@ -10,6 +11,13 @@ use crate::state::{atomic_write, state_file};
 use super::{log_append, LogBuffer};
 
 pub type PendingMap = Arc<Mutex<HashMap<String, PendingResult>>>;
+
+pub struct ActiveStreamRegistration {
+    registration_id: uuid::Uuid,
+    abort_handle: AbortHandle,
+}
+
+pub type ActiveStreamMap = Arc<Mutex<HashMap<String, ActiveStreamRegistration>>>;
 
 /// 已完成调用的结果缓存。字段目前无处直接读取（前端走事件而非 poll），
 /// 但保留完整字段以支持后续可能加的 `query_pending` 命令。
@@ -205,6 +213,7 @@ pub fn invoke_llm_stream(
     _agentWorkspace: String,
     request: serde_json::Value,
     _pending: State<'_, PendingMap>,
+    active_streams: State<'_, ActiveStreamMap>,
     stream_id: Option<String>,
 ) -> Result<String, String> {
     let task_id = uuid::Uuid::new_v4().to_string();
@@ -212,18 +221,24 @@ pub fn invoke_llm_stream(
     // stream_id: factory isolation. Frontend passes it to distinguish streams from different factories
     let effective_id = stream_id.unwrap_or_else(|| task_id.clone());
 
-    let log_path = std::path::PathBuf::from("C:\\Users\\Yirin\\.qclaw\\workspace\\omni-openclaw.log");
     // ★ 根据 role 选择 provider
     let keys = load_api_keys();
     let (provider_base_url, provider_api_key, provider_model, thinking_enabled) = provider_for_role(&_agentWorkspace, &request, &keys.minimax_key, &keys.deepseek_key);
     // &'static str can be captured by async move
     let provider_name = if provider_base_url == DEEPSEEK_BASE_URL { "DeepSeek" } else { "MiniMax" };
-    let log_line = format!("[{}] [STREAM START] task_id={} provider={} model={}\n",
-        chrono::Local::now().format("%H:%M:%S"), tid, provider_name, provider_model);
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).and_then(|mut f| std::io::Write::write_all(&mut f, log_line.as_bytes()));
     tracing::info!(target = "omni::stream", task_id = %tid, provider = %provider_name, model = %provider_model, "stream start");
 
+    let stream_key = effective_id.clone();
+    let registration_id = uuid::Uuid::new_v4();
+    let (abort_handle, abort_registration) = AbortHandle::new_pair();
+    active_streams
+        .lock()
+        .map_err(|_| "active stream registry poisoned".to_string())?
+        .insert(stream_key.clone(), ActiveStreamRegistration { registration_id, abort_handle });
+    let active_streams = active_streams.inner().clone();
+
     tauri::async_runtime::spawn(async move {
+      let aborted = Abortable::new(async {
         let mut req_json: serde_json::Value = match serde_json::from_str(&serde_json::to_string(&request).unwrap_or_default()) {
             Ok(v) => v,
             Err(e) => {
@@ -261,9 +276,41 @@ pub fn invoke_llm_stream(
 
         let _ = app.emit("llm-started", serde_json::json!({ "taskId": tid.clone(), "streamId": effective_id }));
         call_minimax_stream(app.clone(), tid.clone(), effective_id, &req_json, &provider_base_url, &provider_api_key).await;
+      }, abort_registration).await.is_err();
+
+      if aborted {
+          let _ = app.emit("llm-error", serde_json::json!({
+              "taskId": tid,
+              "streamId": stream_key,
+              "error": "cancelled by user"
+          }));
+      }
+      if let Ok(mut streams) = active_streams.lock() {
+          if streams.get(&stream_key).is_some_and(|entry| entry.registration_id == registration_id) {
+              streams.remove(&stream_key);
+          }
+      }
     });
 
     Ok(task_id)
+}
+
+#[tauri::command]
+pub fn cancel_llm_stream(
+    stream_id: String,
+    active_streams: State<'_, ActiveStreamMap>,
+) -> Result<bool, String> {
+    let handle = active_streams
+        .lock()
+        .map_err(|_| "active stream registry poisoned".to_string())?
+        .remove(&stream_id)
+        .map(|entry| entry.abort_handle);
+    if let Some(handle) = handle {
+        handle.abort();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 /// ★ 直连 MiniMax API 流式调用（不再经过 Gateway）
@@ -327,22 +374,9 @@ async fn call_minimax_stream(
     };
 
     let url = format!("{}/chat/completions", base_url);
-    let log_path = std::path::PathBuf::from("C:\\Users\\Yirin\\.qclaw\\workspace\\omni-openclaw.log");
 
-    fn write_log(log_path: &std::path::Path, msg: &str) {
-        // ★ 日志 rotate：超过 10MB 时截断保留末尾 4MB
-        if let Ok(metadata) = std::fs::metadata(log_path) {
-            if metadata.len() > 10 * 1024 * 1024 {
-                if let Ok(content) = std::fs::read_to_string(log_path) {
-                    let keep = content.len().saturating_sub(4 * 1024 * 1024);
-                    let _ = std::fs::write(log_path, &content[keep..]);
-                }
-            }
-        }
-        let _ = std::fs::OpenOptions::new().create(true).append(true).open(log_path).and_then(|mut f| {
-            use std::io::Write;
-            writeln!(f, "[{}] {}", chrono::Local::now().format("%H:%M:%S%.3f"), msg)
-        });
+    fn write_stream_log(msg: &str) {
+        tracing::debug!(target = "omni::stream", "{}", msg);
     }
 
     // ★ 流式 API 认证（支持多 provider）
@@ -356,7 +390,7 @@ async fn call_minimax_stream(
     {
         Ok(r) => r,
         Err(e) => {
-            write_log(&log_path, &format!("[STREAM CONNECT ERROR] {}", e));
+            write_stream_log(&format!("[STREAM CONNECT ERROR] {}", e));
             let _ = app.emit(
                 "llm-error",
                 serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": format!("connection failed: {}", e) })
@@ -369,7 +403,7 @@ async fn call_minimax_stream(
         let status_code = resp.status().as_u16();
         let body_bytes = resp.bytes().await.unwrap_or_default();
         let body_text = String::from_utf8_lossy(&body_bytes).to_string();
-        write_log(&log_path, &format!("[STREAM HTTP ERROR] {}: {}", status_code, &body_text[..body_text.len().min(200)]));
+        write_stream_log(&format!("[STREAM HTTP ERROR] {}: {}", status_code, &body_text[..body_text.len().min(200)]));
         let _ = app.emit(
             "llm-error",
             serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": format!("{}: {}", status_code, body_text) })
@@ -402,7 +436,7 @@ async fn call_minimax_stream(
             Ok(Some(Ok(chunk_data))) => {
                 byte_buffer.extend_from_slice(&chunk_data);
                 let text = drain_valid_utf8(&mut byte_buffer);
-                write_log(&log_path, &format!("[STREAM READ] {} bytes, {} lines", chunk_data.len(), text.lines().count()));
+                write_stream_log(&format!("[STREAM READ] {} bytes, {} lines", chunk_data.len(), text.lines().count()));
                 // ★ 行缓冲：TCP 分包可能导致 SSE 行被截断，累积到完整行再处理
                 line_buffer.push_str(&text);
                 while let Some(newline_pos) = line_buffer.find('\n') {
@@ -428,7 +462,7 @@ async fn call_minimax_stream(
                             let delta_content = json.pointer("/choices/0/delta/content")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
-                            write_log(&log_path, &format!("[SSE DATA] has_content={} has_reasoning={} delta_len={}", has_content, has_reasoning, delta_content.len()));
+                            write_stream_log(&format!("[SSE DATA] has_content={} has_reasoning={} delta_len={}", has_content, has_reasoning, delta_content.len()));
                             if has_reasoning && delta_content.is_empty() {
                                 // ★ reasoning-only chunk：发心跳事件 + 空chunk事件，双保险重置前端静默计时器
                                 let _ = app.emit("llm-reasoning", serde_json::json!({
@@ -451,27 +485,27 @@ async fn call_minimax_stream(
                                     "fullContent": &cleaned_sofar,
                                 });
                                 let emit_result = app.emit("llm-chunk", chunk_payload);
-                                write_log(&log_path, &format!("[EMIT CHUNK] full_len={} status={}", full_content.len(), if emit_result.is_ok() { "ok" } else { "err" }));
+                                write_stream_log(&format!("[EMIT CHUNK] full_len={} status={}", full_content.len(), if emit_result.is_ok() { "ok" } else { "err" }));
                                 if let Err(e) = emit_result {
-                                    write_log(&log_path, &format!("[STREAM EMIT FAILED] {}", e));
+                                    write_stream_log(&format!("[STREAM EMIT FAILED] {}", e));
                                 }
                             }
                         }
                         Err(e) => {
                             let preview = if data.len() > 80 { &data[..80] } else { data };
-                            write_log(&log_path, &format!("[STREAM JSON ERR] {} data={}", e, preview));
+                            write_stream_log(&format!("[STREAM JSON ERR] {} data={}", e, preview));
                         }
                     }
                 } // end for line
             }
             Ok(Some(Err(e))) => {
-                write_log(&log_path, &format!("[STREAM READ ERROR] {} full_content_len={}", e, full_content.len()));
+                write_stream_log(&format!("[STREAM READ ERROR] {} full_content_len={}", e, full_content.len()));
                 stream_aborted = true;
                 break;
             }
             Ok(None) => break, // 流正常结束
             Err(_) => {
-                write_log(&log_path, &format!("[STREAM CHUNK TIMEOUT] no data for {:?}, treating as connection lost, full_content_len={}", chunk_timeout, full_content.len()));
+                write_stream_log(&format!("[STREAM CHUNK TIMEOUT] no data for {:?}, treating as connection lost, full_content_len={}", chunk_timeout, full_content.len()));
                 stream_aborted = true;
                 break;
             }
@@ -483,7 +517,7 @@ async fn call_minimax_stream(
         if full_content.len() > 5000 {
             // ★ 大量内容已生成（>5K字符），说明是网络中断而非模型问题
             // 自动重连续传：将已有内容放入 assistant message，请求模型继续
-            write_log(&log_path, &format!("[STREAM RECONNECT] attempting auto-continue with {} chars of partial content", full_content.len()));
+            write_stream_log(&format!("[STREAM RECONNECT] attempting auto-continue with {} chars of partial content", full_content.len()));
 
             let cleaned_partial = clean_minimax_content(&full_content);
             // 构造续写请求：在原始 messages 末尾追加 assistant 的 partial 输出 + user 的续写指令
@@ -499,7 +533,7 @@ async fn call_minimax_stream(
 
             // 发出续写请求
             let continue_task_id = format!("{}-cont", task_id);
-            write_log(&log_path, &format!("[STREAM RECONNECT] new task_id={}", continue_task_id));
+            write_stream_log(&format!("[STREAM RECONNECT] new task_id={}", continue_task_id));
 
             // 先把 partial 内容发给前端，让它知道进度没丢
             let _ = app.emit("llm-chunk", serde_json::json!({
@@ -514,7 +548,7 @@ async fn call_minimax_stream(
             let continue_body = match serde_json::to_string(&continue_req) {
                 Ok(b) => b,
                 Err(e) => {
-                    write_log(&log_path, &format!("[RECONNECT JSON ERROR] {}", e));
+                    write_stream_log(&format!("[RECONNECT JSON ERROR] {}", e));
                     // fallback to partial
                     let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage }));
                     return;
@@ -533,13 +567,13 @@ async fn call_minimax_stream(
                     let status = r.status().as_u16();
                     let err_body = r.bytes().await.unwrap_or_default();
                     let err_text = String::from_utf8_lossy(&err_body);
-                    write_log(&log_path, &format!("[RECONNECT HTTP ERROR] {} {}", status, &err_text[..err_text.len().min(200)]));
+                    write_stream_log(&format!("[RECONNECT HTTP ERROR] {} {}", status, &err_text[..err_text.len().min(200)]));
                     // fallback to partial
                     let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect HTTP {}", status), "usage": &usage }));
                     return;
                 }
                 Err(e) => {
-                    write_log(&log_path, &format!("[RECONNECT CONNECT ERROR] {}", e));
+                    write_stream_log(&format!("[RECONNECT CONNECT ERROR] {}", e));
                     // fallback to partial
                     let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage }));
                     return;
@@ -547,7 +581,7 @@ async fn call_minimax_stream(
             };
 
             // 成功建立续写流，读取续写内容并追加到 full_content
-            write_log(&log_path, "[RECONNECT STREAM START] reading continuation...");
+            write_stream_log("[RECONNECT STREAM START] reading continuation...");
             let continue_stream = continue_resp.bytes_stream();
             futures_util::pin_mut!(continue_stream);
             let mut continue_content = String::new();
@@ -600,19 +634,19 @@ async fn call_minimax_stream(
                                     }
                                 }
                                 Err(e) => {
-                                    write_log(&log_path, &format!("[RECONNECT JSON ERR] {}", e));
+                                    write_stream_log(&format!("[RECONNECT JSON ERR] {}", e));
                                 }
                             }
                         }
                     }
                     Ok(Some(Err(e))) => {
-                        write_log(&log_path, &format!("[RECONNECT READ ERROR] {} continue_content_len={}", e, continue_content.len()));
+                        write_stream_log(&format!("[RECONNECT READ ERROR] {} continue_content_len={}", e, continue_content.len()));
                         continue_aborted = true;
                         break;
                     }
                     Ok(None) => break, // 正常结束
                     Err(_) => {
-                        write_log(&log_path, &format!("[RECONNECT CHUNK TIMEOUT] continue_content_len={}", continue_content.len()));
+                        write_stream_log(&format!("[RECONNECT CHUNK TIMEOUT] continue_content_len={}", continue_content.len()));
                         continue_aborted = true;
                         break;
                     }
@@ -622,7 +656,7 @@ async fn call_minimax_stream(
             // 合并原始内容 + 续写内容
             let final_content = format!("{}{}", full_content, continue_content);
             let final_cleaned = clean_minimax_content(&final_content);
-            write_log(&log_path, &format!("[RECONNECT RESULT] original={} continue={} final={} aborted={}",
+            write_stream_log(&format!("[RECONNECT RESULT] original={} continue={} final={} aborted={}",
                 full_content.len(), continue_content.len(), final_content.len(), continue_aborted));
 
             if continue_aborted && continue_content.is_empty() {
@@ -639,7 +673,7 @@ async fn call_minimax_stream(
             }
             return;
         } else if full_content.len() > 100 {
-            write_log(&log_path, &format!("[STREAM PARTIAL DONE] using {} chars as partial result", full_content.len()));
+            write_stream_log(&format!("[STREAM PARTIAL DONE] using {} chars as partial result", full_content.len()));
             let cleaned = clean_minimax_content(&full_content);
             let _ = app.emit("llm-chunk", serde_json::json!({
                 "taskId": task_id,
@@ -657,21 +691,21 @@ async fn call_minimax_stream(
             }));
             return;
         } else {
-            write_log(&log_path, &format!("[FALLBACK CURL] stream got {} chars, retrying non-streaming", full_content.len()));
+            write_stream_log(&format!("[FALLBACK CURL] stream got {} chars, retrying non-streaming", full_content.len()));
             let mut nonstream_req = request.clone();
             nonstream_req["stream"] = serde_json::Value::Bool(false);
             match call_minimax_curl(&nonstream_req, base_url, api_key).await {
                 Ok((full, fallback_usage)) if full.len() > 5 => {
-                    write_log(&log_path, &format!("[FALLBACK OK] len={}", full.len()));
+                    write_stream_log(&format!("[FALLBACK OK] len={}", full.len()));
                     let _ = app.emit("llm-chunk", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &full, "fullContent": &full }));
                     let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &full, "usage": fallback_usage }));
                 }
                 Ok((full, _)) => {
-                    write_log(&log_path, &format!("[FALLBACK EMPTY] curl returned {} bytes, treating as error", full.len()));
+                    write_stream_log(&format!("[FALLBACK EMPTY] curl returned {} bytes, treating as error", full.len()));
                     let _ = app.emit("llm-error", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": format!("stream truncated; fallback returned empty content ({} bytes)", full.len()) }));
                 }
                 Err(e2) => {
-                    write_log(&log_path, &format!("[FALLBACK FAIL] {}", e2));
+                    write_stream_log(&format!("[FALLBACK FAIL] {}", e2));
                     let _ = app.emit("llm-error", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": format!("stream truncated; fallback also failed: {}", e2) }));
                 }
             }
@@ -679,20 +713,20 @@ async fn call_minimax_stream(
         }
     }
 
-    write_log(&log_path, &format!("[STREAM DONE] len={} empty={}", full_content.len(), full_content.is_empty()));
+    write_stream_log(&format!("[STREAM DONE] len={} empty={}", full_content.len(), full_content.is_empty()));
     // ★ 安全截取前200字符用于日志（避免按字节截断 UTF-8 导致 panic）
     let raw_preview: String = full_content.chars().take(200).collect();
-    write_log(&log_path, &format!("[RAW PREVIEW] {}...(total {} chars)", raw_preview, full_content.len()));
+    write_stream_log(&format!("[RAW PREVIEW] {}...(total {} chars)", raw_preview, full_content.len()));
 
     let clean_content = clean_minimax_content(&full_content);
     let clean_preview: String = clean_content.chars().take(200).collect();
-    write_log(&log_path, &format!("[CLEAN PREVIEW] {}...(total {} chars)", clean_preview, clean_content.len()));
+    write_stream_log(&format!("[CLEAN PREVIEW] {}...(total {} chars)", clean_preview, clean_content.len()));
 
     let done_result = app.emit(
         "llm-done",
         serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &clean_content, "usage": &usage }),
     );
-    write_log(&log_path, &format!("[EMIT DONE] raw={} clean={} status={}", full_content.len(), clean_content.len(), if done_result.is_ok() { "ok" } else { "err" }));
+    write_stream_log(&format!("[EMIT DONE] raw={} clean={} status={}", full_content.len(), clean_content.len(), if done_result.is_ok() { "ok" } else { "err" }));
 }
 
 /// ★ 直连 MiniMax API 非流式 curl 调用（fallback 用）

@@ -1428,7 +1428,7 @@ async function runPipeline() {
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
         // 评审闸门：开了就停下等用户 approveCanon()；逐步审批模式强制停
-        if (state.value.reviewCanon || state.value.approvalMode === 'step') {
+        if (state.value.approvalMode === 'step') {
           state.value.phase = 'awaiting-canon-review'
           await persistState()
           running.value = false
@@ -1957,7 +1957,7 @@ async function runPipeline() {
       }
 
       // 卷间停靠：本卷最后一章写完且开了检阅，就停下等放行（agent 或旧 UI 的"继续"）
-      if (written && isLong && state.value.volumeReview) {
+      if (written && isLong && state.value.approvalMode !== 'auto' && state.value.volumeReview) {
         const locEnd = locateVolume(i)
         const vol = state.value.volumes[locEnd.volumeIndex]
         const volLen = vol.chapters?.length || vol.chapters_target
@@ -2195,10 +2195,16 @@ export function useAutoNovel() {
   /** 权限模式即时切换：step=逐步审批，auto=完全访问。停靠在审批 gate 上时切 auto 立即放行。 */
   async function setApprovalMode(mode: 'step' | 'auto') {
     state.value.approvalMode = mode
+    if (mode === 'auto') {
+      state.value.reviewCanon = false
+      state.value.volumeReview = false
+    }
     await persistState()
     pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : '完全访问（全自动）'}`)
-    if (mode === 'auto' && ['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase)) {
-      await resume()
+    if (mode === 'auto') {
+      if (state.value.phase === 'awaiting-canon-review') await approveCanon()
+      else if (state.value.phase === 'awaiting-volume-review') await approveVolume()
+      else if (['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase)) await resume()
     }
   }
 

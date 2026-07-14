@@ -75,10 +75,7 @@ pub fn keys() -> &'static ApiKeys {
         }
 
         // 3. 兼容遗留 api_keys.json
-        let candidates = [
-            std::path::PathBuf::from("api_keys.json"),
-            std::path::PathBuf::from("E:\\Omni-Factory-UI\\api_keys.json"),
-        ];
+        let candidates = crate::state::legacy_project_file_candidates("api_keys.json");
         for path in &candidates {
             if let Ok(content) = std::fs::read_to_string(path) {
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(&content) {

@@ -49,6 +49,19 @@ const ACTION_NAMES: readonly string[] = [
   'archive_book', 'set_approval_mode', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
+/** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
+export function shouldAutoPackageBook(text: string): boolean {
+  const value = text.trim()
+  if (!value) return false
+  if (/(不用|不要|别|无需|先不|暂不).{0,8}(简介|文案|书名|标题|标签|包装)/.test(value)) return false
+  if (/(看看|查看|读一下|读读|展示|打开|现有|已有|现在的).{0,8}(简介|文案|书名|标题|标签)/.test(value)) return false
+  if (/[？?]\s*$/.test(value) || /(是什么|有哪些|有没有|写了吗|做好了吗)/.test(value)) return false
+
+  const explicitPackage = /(上架|投稿|成品)?包装(一下|一套|这本书?|成品)?/.test(value)
+  const creationVerb = /(写|生成|做|拟|起|取|来|搞|整|弄|创作|准备|配).{0,8}(简介|文案|书名|标题|标签)/.test(value)
+  return explicitPackage || creationVerb
+}
+
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
 export const DRAW_CHAPTER_MAX = 3
 
@@ -74,6 +87,17 @@ export interface AgentQuickOption {
 export interface AgentAction {
   name: AgentActionName
   args: Record<string, unknown>
+}
+
+/** 外部网页内容只能继续读取搜索结果中的公开链接，不能借提示注入调用本地/写入工具。 */
+export function isExternalActionAllowed(action: AgentAction, allowedFetchUrls: readonly string[]): boolean {
+  if (action.name !== 'web_fetch') return false
+  try {
+    const requested = new URL(String(action.args.url)).href
+    return allowedFetchUrls.some(url => new URL(url).href === requested)
+  } catch {
+    return false
+  }
 }
 
 export interface ParsedAgentTurn {

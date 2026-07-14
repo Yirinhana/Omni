@@ -35,7 +35,7 @@
 
       <nav class="sidebar-nav">
         <div class="nav-section-label">项目</div>
-        <button type="button" class="nav-item nav-item-new" @click="startNewBook">
+        <button type="button" class="nav-item nav-item-new" :disabled="chat.busy.value" @click="startNewBook">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           <span class="nav-label">新建项目</span>
         </button>
@@ -62,7 +62,7 @@
                 @dblclick.stop="p.id !== null && startRename(p.id, p.title)"
               >{{ p.title }}</span>
               <span v-if="p.inProgress" class="nav-dot"></span>
-              <button type="button" class="project-add-btn" title="在此项目新建会话" @click.stop="addChatToProject(p.id)">
+              <button type="button" class="project-add-btn" title="在此项目新建会话" :disabled="chat.busy.value" @click.stop="addChatToProject(p.id)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               </button>
             </div>
@@ -71,12 +71,13 @@
                 class="chat-row"
                 v-for="c in p.chats"
                 :key="c.id"
-                :class="{ active: c.id === chat.activeChatId.value }"
+                :class="{ active: c.id === chat.activeChatId.value, locked: chat.busy.value }"
+                :aria-disabled="chat.busy.value"
                 @click="openChat(c.id)"
               >
                 <span class="chat-title">{{ c.title }}</span>
                 <span class="chat-time">{{ relativeTime(c.updatedAt) }}</span>
-                <button type="button" class="chat-delete-btn" title="删除对话" @click.stop="removeChat(c.id)">
+                <button type="button" class="chat-delete-btn" title="删除对话" :disabled="chat.busy.value" @click.stop="removeChat(c.id)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
                 </button>
               </div>
@@ -154,7 +155,13 @@ const sidebarResize = usePanelWidth({
 // 无边框窗口控制（浏览器 dev 环境下调用会失败，静默吞掉）
 function winMinimize() { try { void getCurrentWindow().minimize() } catch { /* 非 Tauri 环境 */ } }
 function winToggleMaximize() { try { void getCurrentWindow().toggleMaximize() } catch { /* 非 Tauri 环境 */ } }
-function winClose() { try { void getCurrentWindow().close() } catch { /* 非 Tauri 环境 */ } }
+async function winClose() {
+  try {
+    await chat.cancelActiveResponse(true)
+    await chat.flushPersistence()
+    await getCurrentWindow().close()
+  } catch { /* 非 Tauri 环境 */ }
+}
 // ★ 直连 MiniMax API 后不再需要 Gateway/Agent 管理
 
 const route = useRoute()
@@ -166,6 +173,7 @@ const chat = useAgentChat()
 const mobileNavOpen = ref(false)
 
 function startNewBook() {
+  if (chat.busy.value) return
   mobileNavOpen.value = false
   router.push('/')
   window.dispatchEvent(new CustomEvent('novgen:new-book'))
@@ -247,18 +255,21 @@ function toggleProject(id: string | null) {
 }
 
 function openChat(id: string) {
+  if (chat.busy.value) return
   mobileNavOpen.value = false
   void chat.switchConversation(id)
   router.push('/')
 }
 
 function addChatToProject(id: string | null) {
+  if (chat.busy.value) return
   mobileNavOpen.value = false
   void chat.newConversation(id)
   router.push('/')
 }
 
 function removeChat(id: string) {
+  if (chat.busy.value) return
   void chat.deleteConversation(id)
 }
 
@@ -633,6 +644,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .nav-item-new:hover {
   color: var(--accent-hover);
 }
+.nav-item-new:disabled { opacity: 0.45; cursor: default; }
 
 .nav-item.active {
   background: var(--accent-subtle);
@@ -734,6 +746,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .project-add-btn svg { width: 12px; height: 12px; }
 .project-row:hover .project-add-btn { opacity: 0.7; }
 .project-add-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--accent); }
+.project-add-btn:disabled { cursor: default; pointer-events: none; }
 
 .chat-list { display: flex; flex-direction: column; padding-left: 8px; }
 .chat-row {
@@ -748,6 +761,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 .chat-row:hover { background: var(--accent-subtle); color: var(--text); }
+.chat-row.locked { cursor: default; opacity: 0.65; }
 .chat-row.active {
   background: var(--accent-subtle);
   border-left-color: var(--accent);
@@ -781,6 +795,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .chat-delete-btn svg { width: 10px; height: 10px; }
 .chat-row:hover .chat-delete-btn { opacity: 0.6; }
 .chat-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
+.chat-delete-btn:disabled { cursor: default; pointer-events: none; }
 .chat-row-empty { padding: 6px 16px 6px 32px; font-size: 12px; color: var(--text-muted); font-style: italic; }
 
 .sidebar-cost {
