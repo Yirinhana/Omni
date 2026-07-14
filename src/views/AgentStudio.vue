@@ -32,6 +32,16 @@
       </div>
     </div>
 
+    <!-- 发车后过程可视化：跑批时的活动条，证明"她在干活、没卡死" -->
+    <div class="pipeline-activity" v-if="auto.isRunning.value">
+      <span class="pa-pulse"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
+      <span class="pa-phase">{{ phaseText }}</span>
+      <span class="pa-detail" v-if="latestLog">{{ latestLog }}</span>
+      <span class="pa-spacer"></span>
+      <span class="pa-elapsed">已运行 {{ runElapsedLabel }}</span>
+      <span class="pa-eta" v-if="etaLabel">· {{ etaLabel }}</span>
+    </div>
+
     <div class="body-row">
       <!-- Center: chat column -->
       <div class="chat-col">
@@ -504,6 +514,29 @@ const PHASE_TEXT: Record<string, string> = {
 }
 const phaseText = computed(() => PHASE_TEXT[state.value.phase] || state.value.phase)
 const showProgress = computed(() => state.value.phase !== 'idle' && state.value.phase !== 'completed')
+
+// 发车后过程可视化：最新活动日志 + 每秒跳动的计时器（证明没卡死）+ ETA
+const latestLog = computed(() => {
+  const lines = state.value.lastLogLines
+  return lines?.length ? lines[lines.length - 1] : ''
+})
+const runElapsed = ref(0)
+let runTimer: ReturnType<typeof setInterval> | null = null
+watch(() => auto.isRunning.value, (running) => {
+  if (runTimer) { clearInterval(runTimer); runTimer = null }
+  if (running) { runElapsed.value = 0; runTimer = setInterval(() => { runElapsed.value++ }, 1000) }
+}, { immediate: true })
+onUnmounted(() => { if (runTimer) clearInterval(runTimer) })
+const runElapsedLabel = computed(() => {
+  const s = runElapsed.value
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+})
+const etaLabel = computed(() => {
+  const e = auto.etaSeconds.value
+  if (!e || e <= 0) return ''
+  const m = Math.round(e / 60)
+  return m >= 1 ? `约剩 ${m} 分钟` : '快好了'
+})
 const recentChapters = computed(() => state.value.chapters.slice(-5))
 const taskTitle = computed(() => state.value.outline?.title || state.value.seed?.title || '砚秋 · 主理人')
 const currentVolume = computed(() => {
@@ -953,6 +986,19 @@ onUnmounted(() => {
 }
 .progress-pct { font-family: var(--font-mono); font-size: 11px; }
 .cost-chip { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.pipeline-activity {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 20px; font-size: 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.pa-pulse { display: inline-flex; gap: 3px; align-items: center; }
+.pa-phase { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.pa-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.pa-spacer { flex: 1; }
+.pa-elapsed { font-family: var(--font-mono); white-space: nowrap; }
+.pa-eta { white-space: nowrap; color: var(--text-muted); }
 /* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
 .task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
 .assets-toggle-btn.is-active { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
