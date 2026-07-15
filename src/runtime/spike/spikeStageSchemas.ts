@@ -274,6 +274,7 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
         for (const field of ['code', 'target', 'evidence', 'instruction'] as const) {
           expectNonEmptyString(item[field], `$.requiredRevisions[${index}].${field}`, issues)
         }
+        rejectPlaceholderCode(item.code, `$.requiredRevisions[${index}].code`, issues)
       })
       if (data.approved === false && data.requiredRevisions.length === 0) {
         issue(issues, '$.requiredRevisions', '不通过时必须至少有一项返修')
@@ -301,8 +302,15 @@ function validateFindings(
     for (const field of ['code', 'evidence', 'message', 'fix'] as const) {
       expectNonEmptyString(item[field], `${path}[${index}].${field}`, issues)
     }
+    rejectPlaceholderCode(item.code, `${path}[${index}].code`, issues)
   })
   return value as SpikeFinding[]
+}
+
+function rejectPlaceholderCode(value: unknown, path: string, issues: StructuredValidationIssue[]): void {
+  if (value === 'stable-code' || value === 'EXAMPLE_ISSUE_DO_NOT_COPY') {
+    issue(issues, path, '必须按实际问题生成稳定编码，不得复制输出示例')
+  }
 }
 
 function expectObject(

@@ -140,6 +140,17 @@ describe('spike stage schemas', () => {
       globalImpact: '修正后不影响后续逃生'
     })
     expect(valid.ok).toBe(true)
+
+    const placeholder = reviewValidator(4, 'continuity')({
+      chapterIndex: 4,
+      dimension: 'continuity',
+      approved: false,
+      summary: '存在问题',
+      findings: [{ severity: 'high', code: 'stable-code', evidence: '第八段', message: '问题', fix: '修复' }],
+      requiredRevisions: ['修复第八段'],
+      globalImpact: '无'
+    })
+    expect(placeholder.ok).toBe(false)
   })
 
   it('汇合结果不通过时必须形成可执行返修条目', () => {
@@ -151,5 +162,14 @@ describe('spike stage schemas', () => {
       retainedStrengths: ['母亲声音损失承接自然']
     })
     expect(result.ok).toBe(true)
+
+    const placeholder = reviewMergeValidator(5)({
+      chapterIndex: 5,
+      approved: false,
+      summary: '需要修订',
+      requiredRevisions: [{ code: 'EXAMPLE_ISSUE_DO_NOT_COPY', target: '正文', evidence: '原文', instruction: '修订' }],
+      retainedStrengths: ['结构']
+    })
+    expect(placeholder.ok).toBe(false)
   })
 })

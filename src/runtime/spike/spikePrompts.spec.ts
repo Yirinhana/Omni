@@ -5,6 +5,7 @@ import {
   buildBriefRevisionRequest,
   buildDraftRequest,
   buildEditRequest,
+  buildMergeRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -149,5 +150,43 @@ describe('spike prompt isolation', () => {
 
     expect(request.messages[0].content).toContain('不得缩写、概述或删减既有事件')
     expect(request.messages[0].content).toContain('去除空白后不得少于')
+  })
+
+  it('砚秋汇合审查时拥有全局权威事实并必须驳回无来源推断', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [{ roleId: 'lin-yan', knows: ['sister-existed'], mustNotAssume: ['影像中的人影身份'] }],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }
+    const text = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '完整正文。'.repeat(400),
+      summary: '获得线索',
+      changes: ['锁定地点']
+    }
+    const request = buildMergeRequest(chapter.index, brief, text, [{
+      chapterIndex: chapter.index,
+      dimension: 'supervision',
+      approved: false,
+      summary: '体态不符',
+      findings: [{ severity: 'high', code: 'IDENTITY_GUESS', evidence: '瘦高', message: '不是姐姐', fix: '明确否定身份' }],
+      requiredRevisions: ['明确不是姐姐'],
+      globalImpact: '动机'
+    }], primary, true)
+
+    expect(request.messages[0].content).toContain('【全局权威事实】')
+    expect(request.messages[0].content).toContain('审查只是待核证意见，不是权威事实')
+    expect(request.messages[0].content).toContain('否定性身份认定')
+    expect(request.messages[0].content).toContain('EXAMPLE_ISSUE_DO_NOT_COPY')
   })
 })

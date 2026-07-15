@@ -232,13 +232,15 @@ export function buildReviewRequest(
     ? '你是听雪庐序监。检查上下章连续性、角色认知越权、设定、伏笔、场景状态和证据链。'
     : '你是听雪庐监制。从全局主线、人物行为逻辑、章节价值、终局方向、悬念层级、文风和 AI 痕迹验收。'
   return request(
-    `${role} 不得仅给分数或空泛评价；不通过时必须引用正文证据并给出不改变锁定事实的定向修法。`,
+    `${role} 不得仅给分数或空泛评价；不通过时必须引用正文证据并给出不改变锁定事实的定向修法。不得补造未提供的人物外貌、经历、关系或身份信息来证明问题。`,
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【已通过章节】\n${json(prior)}`,
       `【ChapterBrief】\n${json(brief)}`,
       `【待审正文】\n${json(text)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, dimension))}`,
+      'blocker/high 的结论必须能同时由“全局权威事实、已通过章节、ChapterBrief、待审正文”中的明确内容支持；若推理依赖未提供的外貌、性别、关系或身份细节，该问题无效。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
+      'code 必须按问题语义生成稳定的大写英文下划线编码，例如 MOTIVE_GAP；不得复制输出结构中的 EXAMPLE_ISSUE_DO_NOT_COPY。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -255,15 +257,20 @@ export function buildMergeRequest(
   finalPass = false,
   mechanical?: SpikeMechanicalArtifact
 ): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
   return request(
     `你是砚秋，听雪庐主人，也是唯一最终创作决策者。${finalPass ? '这是返修后的最终门禁。' : '汇合序监与监制的独立意见。'}你必须自己核验证据，不能机械投票；人物行为逻辑、锁定事实、信息边界和终局方向优先。`,
     [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【本章固定契约】\n${json(chapter)}`,
       `【ChapterBrief】\n${json(brief)}`,
       `【当前正文】\n${json(text)}`,
       `【独立审查】\n${json(reviews)}`,
       mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
       `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
       mechanical ? '程序机械检查中的 blocker 或 high 必须进入 requiredRevisions，并将 approved 设为 false；不得以文风判断覆盖确定性门禁。' : '',
+      '独立审查只是待核证意见，不是权威事实。逐项核对 blocker/high：若它依赖输入中不存在的人物外貌、经历、关系或身份细节，必须驳回，不得进入 requiredRevisions。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
+      'requiredRevisions.code 必须按问题语义生成稳定的大写英文下划线编码；不得复制输出结构中的 EXAMPLE_ISSUE_DO_NOT_COPY。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -401,7 +408,7 @@ function reviewShape(chapterIndex: number, dimension: SpikeReviewDimension): Spi
     dimension,
     approved: false,
     summary: '审查结论',
-    findings: [{ severity: 'high', code: 'stable-code', evidence: '正文原句或明确契约项', message: '具体问题', fix: '可执行修法' }],
+    findings: [{ severity: 'high', code: 'EXAMPLE_ISSUE_DO_NOT_COPY', evidence: '正文原句或明确契约项', message: '具体问题', fix: '可执行修法' }],
     requiredRevisions: ['必须执行的定向修改'],
     globalImpact: '对后续因果、角色、伏笔或终局的影响；无则说明无'
   }
@@ -412,7 +419,7 @@ function reviewMergeShape(chapterIndex: number): ReviewMergeArtifact {
     chapterIndex,
     approved: false,
     summary: '砚秋汇合裁决',
-    requiredRevisions: [{ code: 'stable-code', target: '具体段落或事件', evidence: '原文证据', instruction: '不改锁定事实的修订指令' }],
+    requiredRevisions: [{ code: 'EXAMPLE_ISSUE_DO_NOT_COPY', target: '具体段落或事件', evidence: '原文证据', instruction: '不改锁定事实的修订指令' }],
     retainedStrengths: ['返修时必须保留的优点']
   }
 }
