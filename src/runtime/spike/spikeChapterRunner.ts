@@ -47,6 +47,7 @@ import {
   chapterBriefValidator,
   chapterTextValidator,
   minimumCompleteChapterCharacters,
+  revisionTextValidator,
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator,
@@ -379,7 +380,12 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision',
         objective: '执行砚秋裁定的定向返修',
         modelRole: 'chronicler',
-        validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
+        validate: revisionTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumCompleteChapterCharacters(chapter.targetCharacters),
+          decision.requiredRevisions.map(item => item.code)
+        ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -416,7 +422,12 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision',
         objective: '执行砚秋第二轮裁定的有限返修',
         modelRole: 'chronicler',
-        validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
+        validate: revisionTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumCompleteChapterCharacters(chapter.targetCharacters),
+          decision.requiredRevisions.map(item => item.code)
+        ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),

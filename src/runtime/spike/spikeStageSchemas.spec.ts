@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   chapterBriefValidator,
   chapterTextValidator,
+  revisionTextValidator,
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator
@@ -121,6 +122,45 @@ describe('spike stage schemas', () => {
       summary: '空白不计入长度。',
       changes: ['无']
     }).ok).toBe(false)
+  })
+
+  it('返修正文必须逐条执行砚秋裁决并提供唯一回执', () => {
+    const validator = revisionTextValidator(3, '没有编号的站台', 4, [
+      'RESTORE_RUST_EVIDENCE',
+      'PRESERVE_KNOWLEDGE_BOUNDARY'
+    ])
+    const base = {
+      chapterIndex: 3,
+      title: '没有编号的站台',
+      chapter: '林砚先看见锈粉，再把结论压回疑问。',
+      summary: '锈粉补全证据链。',
+      changes: ['补回锈粉证据']
+    }
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [{
+        code: 'RESTORE_RUST_EVIDENCE',
+        applied: true,
+        evidence: '林砚先看见锈粉'
+      }]
+    }).ok).toBe(false)
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [
+        { code: 'RESTORE_RUST_EVIDENCE', applied: false, evidence: '仍待处理' },
+        { code: 'PRESERVE_KNOWLEDGE_BOUNDARY', applied: true, evidence: '把结论压回疑问' }
+      ]
+    }).ok).toBe(false)
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [
+        { code: 'RESTORE_RUST_EVIDENCE', applied: true, evidence: '林砚先看见锈粉' },
+        { code: 'PRESERVE_KNOWLEDGE_BOUNDARY', applied: true, evidence: '把结论压回疑问' }
+      ]
+    }).ok).toBe(true)
   })
 
   it('审查不通过时必须给证据和定向修法', () => {

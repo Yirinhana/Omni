@@ -4,6 +4,7 @@ import type {
   ChapterBriefArtifact,
   ChapterTextArtifact,
   ReviewMergeArtifact,
+  RevisionTextArtifact,
   RoleSimulationArtifact,
   SpikeReviewArtifact,
   SpikeReviewDimension
@@ -296,8 +297,9 @@ export function buildRevisionRequest(
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【砚秋裁决】\n${json(decision)}`,
       `【当前正文】\n${json(text)}`,
-      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
-      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。章级约束中的 mustHappen 必须全部保留或落实。`,
+      'revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应，不得漏项、合并或新增。每项 applied 必须为 true，evidence 必须引用返修后正文中实际落实该指令的句子或事件；若尚未落实，先修改正文再填写回执。回执不是审查结论，后续侍从仍会独立复核。',
+      `【输出结构】\n${json(revisionTextShape(chapter, decision))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -396,6 +398,20 @@ function chapterTextShape(chapter: SpikeChapterContract): ChapterTextArtifact {
     chapter: '完整正文，段落间使用两个换行符',
     summary: '只含本章已公开事实的摘要',
     changes: ['本章造成的可观察状态变化']
+  }
+}
+
+function revisionTextShape(
+  chapter: SpikeChapterContract,
+  decision: ReviewMergeArtifact
+): RevisionTextArtifact {
+  return {
+    ...chapterTextShape(chapter),
+    revisionReceipts: decision.requiredRevisions.map(revision => ({
+      code: revision.code,
+      applied: true,
+      evidence: '返修后正文中落实该指令的具体句子或事件'
+    }))
   }
 }
 

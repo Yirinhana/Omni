@@ -57,6 +57,16 @@ export interface ChapterTextArtifact {
   changes: string[]
 }
 
+export interface RevisionReceipt {
+  code: string
+  applied: boolean
+  evidence: string
+}
+
+export interface RevisionTextArtifact extends ChapterTextArtifact {
+  revisionReceipts: RevisionReceipt[]
+}
+
 export type SpikeReviewDimension = 'preflight' | 'continuity' | 'supervision'
 
 export interface SpikeReviewArtifact {
@@ -238,6 +248,43 @@ export function chapterTextValidator(
   }
 }
 
+export function revisionTextValidator(
+  expectedChapter: number,
+  expectedTitle: string,
+  minCharacters: number,
+  requiredCodes: string[]
+): StructuredValidator<RevisionTextArtifact> {
+  const validateChapter = chapterTextValidator(expectedChapter, expectedTitle, minCharacters)
+  return value => {
+    const chapterResult = validateChapter(value)
+    const issues: StructuredValidationIssue[] = chapterResult.ok ? [] : [...chapterResult.issues]
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+
+    if (!Array.isArray(data.revisionReceipts)) {
+      issue(issues, '$.revisionReceipts', '必须是数组')
+    } else {
+      const codes: string[] = []
+      data.revisionReceipts.forEach((receipt, index) => {
+        const item = expectObject(receipt, `$.revisionReceipts[${index}]`, issues)
+        if (!item) return
+        expectNonEmptyString(item.code, `$.revisionReceipts[${index}].code`, issues)
+        if (typeof item.code === 'string') codes.push(item.code)
+        if (item.applied !== true) {
+          issue(issues, `$.revisionReceipts[${index}].applied`, '必须为 true；未执行的裁决不得消耗返修轮次')
+        }
+        expectNonEmptyString(item.evidence, `$.revisionReceipts[${index}].evidence`, issues)
+      })
+      expectExactSet(codes, requiredCodes, '$.revisionReceipts[*].code', issues)
+      if (codes.length !== new Set(codes).size) {
+        issue(issues, '$.revisionReceipts[*].code', '每个返修编码必须且只能回执一次')
+      }
+    }
+
+    return issues.length > 0 ? failed(issues) : passed(value as RevisionTextArtifact)
+  }
+}
+
 export function minimumCompleteChapterCharacters(targetCharacters: number): number {
   return Math.max(900, Math.floor(targetCharacters * 0.4))
 }
@@ -283,6 +330,7 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
     if (!Array.isArray(data.requiredRevisions)) {
       issue(issues, '$.requiredRevisions', '必须是数组')
     } else {
+      const codes: string[] = []
       data.requiredRevisions.forEach((revision, index) => {
         const item = expectObject(revision, `$.requiredRevisions[${index}]`, issues)
         if (!item) return
@@ -290,7 +338,11 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
           expectNonEmptyString(item[field], `$.requiredRevisions[${index}].${field}`, issues)
         }
         rejectPlaceholderCode(item.code, `$.requiredRevisions[${index}].code`, issues)
+        if (typeof item.code === 'string') codes.push(item.code)
       })
+      if (codes.length !== new Set(codes).size) {
+        issue(issues, '$.requiredRevisions[*].code', '返修编码不得重复')
+      }
       if (data.approved === false && data.requiredRevisions.length === 0) {
         issue(issues, '$.requiredRevisions', '不通过时必须至少有一项返修')
       }

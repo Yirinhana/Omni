@@ -19,6 +19,14 @@ function prose(): string {
   ].join('\n\n')).join('\n\n')
 }
 
+function requiredRevisionCodes(prompt: string): string[] {
+  const start = prompt.indexOf('【砚秋裁决】')
+  const end = prompt.indexOf('【当前正文】', start)
+  if (start < 0 || end < 0) return []
+  return [...prompt.slice(start, end).matchAll(/"code":\s*"([^"]+)"/g)]
+    .map(match => match[1])
+}
+
 function responseFor(
   request: SubagentStreamRequest,
   finalRejected: boolean,
@@ -29,7 +37,8 @@ function responseFor(
   initialRejected: boolean,
   firstRevisionMechanicalFailure: boolean,
   revisionCalls: { value: number },
-  preflightArbitrationRejected: boolean
+  preflightArbitrationRejected: boolean,
+  firstRevisionReceiptIncomplete: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -75,7 +84,18 @@ function responseFor(
       title: chapter.title,
       chapter: chapterText,
       summary: '林砚确认钥匙在一夜之间重新生锈，并留下可复查的锈样。',
-      changes: ['保存锈样', '决定核对旧照片']
+      changes: ['保存锈样', '决定核对旧照片'],
+      ...(isRevision ? {
+        revisionReceipts: (
+          firstRevisionReceiptIncomplete && revisionCalls.value === 1
+            ? []
+            : requiredRevisionCodes(prompt).map(code => ({
+              code,
+              applied: true,
+              evidence: '正文已按裁决保留锈迹表象并限制解释'
+            }))
+        )
+      } : {})
     }
   }
   if (system.includes('你是砚秋')) {
@@ -139,7 +159,8 @@ async function setup(
   preflightStaysRejected = false,
   initialRejected = false,
   firstRevisionMechanicalFailure = false,
-  preflightArbitrationRejected = false
+  preflightArbitrationRejected = false,
+  firstRevisionReceiptIncomplete = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -178,7 +199,8 @@ async function setup(
             initialRejected,
             firstRevisionMechanicalFailure,
             revisionCalls,
-            preflightArbitrationRejected
+            preflightArbitrationRejected,
+            firstRevisionReceiptIncomplete
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -288,6 +310,26 @@ describe('runSpikeChapter', () => {
     expect(invocations.filter(request => (
       request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
     ))).toHaveLength(2)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('返修漏掉裁决回执时在同一轮触发语义修复后再进入复审', async () => {
+    const { result, state, invocations } = await setup(
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(2)
+    expect(invocations.some(request => request.messages[0].content.includes('必须严格覆盖：KNOWLEDGE_BOUNDARY'))).toBe(true)
+    expect(state?.assets?.chapters[0].firstRevision).toMatchObject({
+      revisionReceipts: [{ code: 'KNOWLEDGE_BOUNDARY', applied: true }]
+    })
     expect(state?.snapshot.version).toBe(1)
   })
 

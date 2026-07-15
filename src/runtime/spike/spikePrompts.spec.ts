@@ -6,6 +6,7 @@ import {
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
+  buildRevisionRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -190,5 +191,47 @@ describe('spike prompt isolation', () => {
     expect(request.messages[0].content).toContain('审查只是待核证意见，不是权威事实')
     expect(request.messages[0].content).toContain('否定性身份认定')
     expect(request.messages[0].content).toContain('EXAMPLE_ISSUE_DO_NOT_COPY')
+  })
+
+  it('返修提示词要求逐条回执砚秋裁决并保留必发生事件', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[2]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '第三章',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }
+    const decision = {
+      chapterIndex: chapter.index,
+      approved: false,
+      summary: '证据链缺项',
+      requiredRevisions: [{
+        code: 'RESTORE_RUST_EVIDENCE',
+        target: '柜脚划痕',
+        evidence: '正文没有锈粉',
+        instruction: '补回锈粉并降低结论确定性'
+      }],
+      retainedStrengths: ['现场气氛']
+    }
+    const request = buildRevisionRequest(chapter.index, brief, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '完整正文。'.repeat(400),
+      summary: '进入站台',
+      changes: ['发现划痕']
+    }, decision, primary)
+    const prompt = request.messages[0].content
+
+    expect(prompt).toContain('mustHappen 必须全部保留或落实')
+    expect(prompt).toContain('revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应')
+    expect(prompt).toContain('RESTORE_RUST_EVIDENCE')
+    expect(prompt).toContain('返修后正文中落实该指令的具体句子或事件')
   })
 })
