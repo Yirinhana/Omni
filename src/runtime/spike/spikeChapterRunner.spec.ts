@@ -46,7 +46,7 @@ function responseFor(
   preflightCalls: { value: number },
   preflightStaysRejected: boolean,
   initialRejected: boolean,
-  firstRevisionMechanicalFailure: boolean,
+  revisionTextMechanicalFailure: boolean,
   revisionCalls: { value: number },
   preflightArbitrationRejected: boolean,
   firstRevisionReceiptIncomplete: boolean,
@@ -133,7 +133,7 @@ function responseFor(
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
     const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
     if (isRevision) revisionCalls.value += 1
-    const chapterText = isRevision && firstRevisionMechanicalFailure && revisionCalls.value === 1
+    const chapterText = isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
       ? `${prose()}\n\n他像处理器一样精确计算锈层。`
       : prose()
     return {
@@ -218,7 +218,7 @@ async function setup(
   preflightNeedsCorrection = false,
   preflightStaysRejected = false,
   initialRejected = false,
-  firstRevisionMechanicalFailure = false,
+  revisionTextMechanicalFailure = false,
   preflightArbitrationRejected = false,
   firstRevisionReceiptIncomplete = false,
   preflightArbitrationRejectOnce = false,
@@ -263,7 +263,7 @@ async function setup(
             preflightCalls,
             preflightStaysRejected,
             initialRejected,
-            firstRevisionMechanicalFailure,
+            revisionTextMechanicalFailure,
             revisionCalls,
             preflightArbitrationRejected,
             firstRevisionReceiptIncomplete,
@@ -395,19 +395,32 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('首轮返修留下机械高危项时强制进入第二轮并重新审查', async () => {
+  it('首轮返修新引入机械高危项时在同一轮补修', async () => {
     const { result, state, invocations } = await setup(false, false, false, true, true)
 
     expect(result.report.status).toBe('completed')
-    expect(result.report.artifacts['final-mechanical']).toMatchObject({ approved: false })
-    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBe(1)
-    expect(result.report.stages.find(item => item.id === 'last-continuity')?.attemptCount).toBe(1)
-    expect(result.report.stages.find(item => item.id === 'last-supervision')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['revision-mechanical']).toMatchObject({ approved: false })
+    expect(result.report.stages.find(item => item.id === 'revision-verification')?.attemptCount).toBeUndefined()
+    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['final-mechanical']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBeUndefined()
     expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
     expect(invocations.filter(request => (
       request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
     ))).toHaveLength(2)
     expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('末轮返修新引入机械高危项时在末轮内补修后再硬验收', async () => {
+    const { result, state } = await setup(true, false, false, false, true)
+
+    expect(result.report.status).toBe('failed')
+    expect(result.report.artifacts['second-revision-mechanical']).toMatchObject({ approved: false })
+    expect(result.report.stages.find(item => item.id === 'second-revision-verification')?.attemptCount).toBeUndefined()
+    expect(result.report.stages.find(item => item.id === 'second-revision-compliance-repair')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('failed')
+    expect(state?.snapshot.version).toBe(0)
   })
 
   it('返修漏掉裁决回执时在同一轮触发语义修复后再进入复审', async () => {

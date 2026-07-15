@@ -261,6 +261,14 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   const secondRevisionDecision = (context: SpikeStageContext) => (
     context.get<ReviewMergeArtifact>('final-decision-reconciliation')
   )
+  const initialComplianceDecision = (context: SpikeStageContext) => decisionWithMechanical(
+    initialRevisionDecision(context),
+    context.get<SpikeMechanicalArtifact>('revision-mechanical')
+  )
+  const secondComplianceDecision = (context: SpikeStageContext) => decisionWithMechanical(
+    secondRevisionDecision(context),
+    context.get<SpikeMechanicalArtifact>('second-revision-mechanical')
+  )
 
   const workers = {
     brief: async () => runStructured({
@@ -547,8 +555,19 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
     },
+    revisionMechanical: async (context: SpikeStageContext) => ({
+      artifact: inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('revision'),
+        prior: options.prior
+      })
+    }),
     revisionVerification: async (context: SpikeStageContext) => {
-      const decision = initialRevisionDecision(context)
+      const mechanical = context.get<SpikeMechanicalArtifact>('revision-mechanical')
+      const decision = initialComplianceDecision(context)
+      if (!mechanical.approved) {
+        return { artifact: mechanicalComplianceFailure(chapter.index, mechanical, '首轮返修稿', decision) }
+      }
       if (decision.approved) {
         return {
           artifact: {
@@ -577,7 +596,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       })
     },
     revisionComplianceRepair: async (context: SpikeStageContext) => {
-      const decision = initialRevisionDecision(context)
+      const decision = initialComplianceDecision(context)
       const verification = context.get<ReviewMergeArtifact>('revision-verification')
       if (decision.approved || verification.approved) {
         return { artifact: context.get<ChapterTextArtifact>('revision') }
@@ -697,8 +716,19 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
     },
+    secondRevisionMechanical: async (context: SpikeStageContext) => ({
+      artifact: inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('second-revision'),
+        prior: options.prior
+      })
+    }),
     secondRevisionVerification: async (context: SpikeStageContext) => {
-      const decision = secondRevisionDecision(context)
+      const mechanical = context.get<SpikeMechanicalArtifact>('second-revision-mechanical')
+      const decision = secondComplianceDecision(context)
+      if (!mechanical.approved) {
+        return { artifact: mechanicalComplianceFailure(chapter.index, mechanical, '末轮返修稿', decision) }
+      }
       if (decision.approved) {
         return {
           artifact: {
@@ -727,7 +757,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       })
     },
     secondRevisionComplianceRepair: async (context: SpikeStageContext) => {
-      const decision = secondRevisionDecision(context)
+      const decision = secondComplianceDecision(context)
       const verification = context.get<ReviewMergeArtifact>('second-revision-verification')
       if (decision.approved || verification.approved) {
         return { artifact: context.get<ChapterTextArtifact>('second-revision') }
@@ -883,21 +913,43 @@ function decisionWithMechanical(
 ): ReviewMergeArtifact {
   const blocking = mechanical.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
   if (blocking.length === 0) return decision
-  const existing = new Set(decision.requiredRevisions.map(item => item.code))
+  const seen = new Set(decision.requiredRevisions.map(item => item.code))
+  const mechanicalRevisions = []
+  for (const item of blocking) {
+    if (seen.has(item.code)) continue
+    seen.add(item.code)
+    mechanicalRevisions.push({
+      code: item.code,
+      target: '完整正文',
+      evidence: item.evidence,
+      instruction: item.fix
+    })
+  }
   return {
     ...decision,
     approved: false,
     summary: `${decision.summary}；程序机械门禁另有 ${blocking.length} 项必须修复。`,
     requiredRevisions: [
       ...decision.requiredRevisions,
-      ...blocking.filter(item => !existing.has(item.code)).map(item => ({
-        code: item.code,
-        target: '完整正文',
-        evidence: item.evidence,
-        instruction: item.fix
-      }))
+      ...mechanicalRevisions
     ]
   }
+}
+
+function mechanicalComplianceFailure(
+  chapterIndex: number,
+  mechanical: SpikeMechanicalArtifact,
+  source: string,
+  complianceDecision: ReviewMergeArtifact
+): ReviewMergeArtifact {
+  const pendingCodes = complianceDecision.requiredRevisions.map(item => item.code).join('、')
+  return decisionWithMechanical({
+    chapterIndex,
+    approved: true,
+    summary: `${source}新引入程序可确定的高危问题，必须在本轮补修；本轮完整待覆盖编码：${pendingCodes}。`,
+    requiredRevisions: [],
+    retainedStrengths: ['已落实的原裁决不得回退']
+  }, mechanical)
 }
 
 export function spikeAttemptsFor(modelRole: string): TaskAttemptPlan[] {

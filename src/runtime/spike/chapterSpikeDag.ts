@@ -203,6 +203,7 @@ export interface ChapterSpikeWorkers {
   reviewDecisionVerification: ChapterDagNode['run']
   reviewDecisionReconciliation: ChapterDagNode['run']
   revision: ChapterDagNode['run']
+  revisionMechanical: ChapterDagNode['run']
   revisionVerification: ChapterDagNode['run']
   revisionComplianceRepair: ChapterDagNode['run']
   finalMechanical: ChapterDagNode['run']
@@ -212,6 +213,7 @@ export interface ChapterSpikeWorkers {
   finalDecisionVerification: ChapterDagNode['run']
   finalDecisionReconciliation: ChapterDagNode['run']
   secondRevision: ChapterDagNode['run']
+  secondRevisionMechanical: ChapterDagNode['run']
   secondRevisionVerification: ChapterDagNode['run']
   secondRevisionComplianceRepair: ChapterDagNode['run']
   lastMechanical: ChapterDagNode['run']
@@ -253,7 +255,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('review-decision-verification', '独立核验首轮裁决', ['review-merge'], workers.reviewDecisionVerification),
     node('review-decision-reconciliation', '砚秋重议首轮裁决', ['review-decision-verification'], workers.reviewDecisionReconciliation),
     node('revision', '定向返修', ['review-decision-reconciliation'], workers.revision),
-    node('revision-verification', '返修指令合规核验', ['revision'], workers.revisionVerification),
+    node('revision-mechanical', '首轮返修即时机械复检', ['revision'], workers.revisionMechanical),
+    node('revision-verification', '返修指令合规核验', ['revision-mechanical'], workers.revisionVerification),
     node('revision-compliance-repair', '同轮返修合规补修', ['revision-verification'], workers.revisionComplianceRepair),
     node('final-mechanical', '返修后机械复检', ['revision-compliance-repair'], workers.finalMechanical),
     node('final-continuity', '返修后序监复核', ['final-mechanical'], workers.finalContinuity),
@@ -262,7 +265,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('final-decision-verification', '独立核验第二轮裁决', ['final-merge'], workers.finalDecisionVerification),
     node('final-decision-reconciliation', '砚秋重议第二轮裁决', ['final-decision-verification'], workers.finalDecisionReconciliation),
     node('second-revision', '第二次有限返修', ['final-decision-reconciliation'], workers.secondRevision),
-    node('second-revision-verification', '末轮返修指令合规核验', ['second-revision'], workers.secondRevisionVerification),
+    node('second-revision-mechanical', '末轮返修即时机械复检', ['second-revision'], workers.secondRevisionMechanical),
+    node('second-revision-verification', '末轮返修指令合规核验', ['second-revision-mechanical'], workers.secondRevisionVerification),
     node('second-revision-compliance-repair', '末轮同轮合规补修', ['second-revision-verification'], workers.secondRevisionComplianceRepair),
     node('last-mechanical', '末轮机械复检', ['second-revision-compliance-repair'], workers.lastMechanical),
     node('last-continuity', '末轮序监复核', ['last-mechanical'], workers.lastContinuity),
