@@ -45,6 +45,7 @@ import type { SpikeBookCommitStore } from './spikeBookCommitStore'
 import {
   chapterBriefValidator,
   chapterTextValidator,
+  minimumCompleteChapterCharacters,
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator,
@@ -162,7 +163,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     try {
       result = await options.runtime.execute({
         task,
-        attempts: attemptsFor(config.modelRole),
+        attempts: spikeAttemptsFor(config.modelRole),
         buildRequest: config.buildRequest,
         validate: config.validate
       })
@@ -337,7 +338,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'draft',
       objective: '依据章纲与角色推演生成完整初稿',
       modelRole: 'chronicler',
-      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(900, Math.floor(chapter.targetCharacters * 0.4))),
+      validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
       buildRequest: attempt => buildDraftRequest(
         chapter.index,
         effectiveBrief(context),
@@ -357,7 +358,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'edit',
       objective: '修订语言、节奏、重复和 AI 痕迹',
       modelRole: 'editor',
-      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+      validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
       buildRequest: attempt => buildEditRequest(
         chapter.index,
         effectiveBrief(context),
@@ -376,7 +377,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision',
         objective: '执行砚秋裁定的定向返修',
         modelRole: 'chronicler',
-        validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+        validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -413,7 +414,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision',
         objective: '执行砚秋第二轮裁定的有限返修',
         modelRole: 'chronicler',
-        validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+        validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -567,12 +568,12 @@ function decisionWithMechanical(
   }
 }
 
-function attemptsFor(modelRole: string): TaskAttemptPlan[] {
+export function spikeAttemptsFor(modelRole: string): TaskAttemptPlan[] {
   if (modelRole === 'editor') {
     return [
       { modelRole, kind: 'primary' },
       { modelRole, kind: 'repair' },
-      { modelRole, kind: 'retry' }
+      { modelRole: 'chronicler', kind: 'fallback' }
     ]
   }
   return [

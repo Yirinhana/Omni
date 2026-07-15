@@ -180,6 +180,31 @@ describe('SubagentTaskRuntime', () => {
     expect(result.validationErrors).toContain('$.evidence: 缺少证据')
   })
 
+  it('持久化每次模型原文并把可读取路径写入账本', async () => {
+    const persisted: Array<{ rawRef: string; content: string }> = []
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      createStreamClient: () => ({
+        invoke: async () => ({
+          success: true,
+          content: JSON.stringify({ summary: '完成', evidence: '正文第 2 段' })
+        }),
+        cancel: async () => undefined
+      }),
+      async persistRawAttempt({ rawRef, content }) {
+        persisted.push({ rawRef, content })
+        return `audit/${rawRef}.txt`
+      }
+    })
+
+    const result = await runtime.execute(input(task()))
+
+    expect(result.status).toBe('completed')
+    expect(persisted).toHaveLength(1)
+    expect(persisted[0].content).toContain('正文第 2 段')
+    expect(result.attempts[0].rawRef).toMatch(/^audit\/.+\.txt$/)
+    expect(result.attempts[0].rawPersistenceError).toBeUndefined()
+  })
+
   it('拒绝配置超过一次语义 repair', async () => {
     let clientCount = 0
     const runtime = new SubagentTaskRuntime<RequestPayload>({

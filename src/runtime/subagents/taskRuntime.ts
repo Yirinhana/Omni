@@ -19,6 +19,12 @@ export interface SubagentTaskRuntimeOptions<TRequest> {
   createStreamClient: TaskStreamClientFactory<TRequest>
   now?: () => number
   createAttemptId?: (task: AgentTask, attemptIndex: number) => string
+  persistRawAttempt?: (input: {
+    task: AgentTask
+    attemptId: string
+    rawRef: string
+    content: string
+  }) => Promise<string | void>
 }
 
 export class SubagentTaskRuntime<TRequest> {
@@ -63,7 +69,7 @@ export class SubagentTaskRuntime<TRequest> {
         const plan = input.attempts[index]
         const attemptId = this.createAttemptId(task, index)
         const startedMs = this.now()
-        const rawRef = `${task.bookId}/${task.runId}/${task.taskId}/${attemptId}`
+        let rawRef = `${task.bookId}/${task.runId}/${task.taskId}/${attemptId}`
         const requestContext: TaskRequestContext = {
           attemptId,
           attemptIndex: index,
@@ -84,6 +90,19 @@ export class SubagentTaskRuntime<TRequest> {
         }
 
         const finishedMs = this.now()
+        let rawPersistenceError: string | undefined
+        if (this.options.persistRawAttempt) {
+          try {
+            rawRef = await this.options.persistRawAttempt({
+              task,
+              attemptId,
+              rawRef,
+              content: outcome.content
+            }) ?? rawRef
+          } catch (error) {
+            rawPersistenceError = String(error)
+          }
+        }
         const invalidAfterInvoke = this.invalidStateResult<TResult>(task, key, active, attempts, validationErrors)
         if (invalidAfterInvoke) {
           attempts.push({
@@ -97,7 +116,8 @@ export class SubagentTaskRuntime<TRequest> {
             validationErrors: [],
             repairCount: 0,
             retryCount: index,
-            rawRef
+            rawRef,
+            rawPersistenceError
           })
           return { ...invalidAfterInvoke, attempts }
         }
@@ -121,7 +141,8 @@ export class SubagentTaskRuntime<TRequest> {
             retryCount: index,
             error: outcome.error,
             usage: outcome.usage,
-            rawRef
+            rawRef,
+            rawPersistenceError
           })
           continue
         }
@@ -152,7 +173,8 @@ export class SubagentTaskRuntime<TRequest> {
             repairCount: adapted.repairCount,
             retryCount: index,
             usage: outcome.usage,
-            rawRef
+            rawRef,
+            rawPersistenceError
           })
           continue
         }
@@ -170,7 +192,8 @@ export class SubagentTaskRuntime<TRequest> {
           repairCount: adapted.repairCount,
           retryCount: index,
           usage: outcome.usage,
-          rawRef
+          rawRef,
+          rawPersistenceError
         })
         return { task, status: 'completed', value: adapted.value, attempts, validationErrors: [] }
       }

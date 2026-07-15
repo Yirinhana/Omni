@@ -74,6 +74,7 @@ export interface TaskAttemptLedger {
   error?: string
   usage?: Record<string, unknown>
   rawRef: string
+  rawPersistenceError?: string
 }
 
 export interface TaskExecutionResult<TResult> {

@@ -8,6 +8,7 @@ import type {
   SpikeReviewArtifact,
   SpikeReviewDimension
 } from './spikeStageSchemas'
+import { minimumPublishableChapterCharacters } from './spikeStageSchemas'
 import {
   SPIKE_SAMPLE_BOOK,
   buildRoleKnowledgePacket,
@@ -202,12 +203,15 @@ export function buildEditRequest(
   attempt: TaskRequestContext
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
+  const currentCharacters = effectiveCharacters(draft.chapter)
+  const minimumCharacters = minimumPublishableChapterCharacters(chapter.targetCharacters)
   return request(
     `你是听雪庐校书。保留事件、人物动机、叙事视角、证据和章尾钩子，只修语言、节奏、短段落、对白质感、重复和 AI 腔。禁止新增真相或剧情。${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
     [
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【机械检查】\n${json(mechanical)}`,
       `【待修正文】\n${json(draft)}`,
+      `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -275,12 +279,15 @@ export function buildRevisionRequest(
   attempt: TaskRequestContext
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
+  const currentCharacters = effectiveCharacters(text.chapter)
+  const minimumCharacters = minimumPublishableChapterCharacters(chapter.targetCharacters)
   return request(
     '你是听雪庐史官，执行砚秋批准的定向返修。只改审查指出的位置，保留已确认优点、全部必发生事件和人物动机；禁止借返修新增解释、真相或作者全知信息。',
     [
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【砚秋裁决】\n${json(decision)}`,
       `【当前正文】\n${json(text)}`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -315,6 +322,10 @@ function repairBlock(attempt: TaskRequestContext): string {
     `上次原文：${previous}`,
     '请完整重做合法 JSON；只修契约问题，不降低语义内容。'
   ].join('\n')
+}
+
+function effectiveCharacters(text: string): number {
+  return text.replace(/\s/g, '').length
 }
 
 function globalBookContext(): string {

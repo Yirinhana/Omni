@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BookCommitQueue } from '@/runtime/books/bookCommitQueue'
 import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
 import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
-import { runSpikeChapter, type SpikeBookAssets } from './spikeChapterRunner'
+import { runSpikeChapter, spikeAttemptsFor, type SpikeBookAssets } from './spikeChapterRunner'
 import { SPIKE_SAMPLE_BOOK, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
 import { SpikeBookCommitStore, type SpikeFileStorage } from './spikeBookCommitStore'
 
@@ -204,6 +204,14 @@ async function setup(
 }
 
 describe('runSpikeChapter', () => {
+  it('校书在一次定向修复后切换 DeepSeek 史官模型兜底', () => {
+    expect(spikeAttemptsFor('editor')).toEqual([
+      { modelRole: 'editor', kind: 'primary' },
+      { modelRole: 'editor', kind: 'repair' },
+      { modelRole: 'chronicler', kind: 'fallback' }
+    ])
+  })
+
   it('执行完整侍从链路并只在最终门禁通过后原子提交', async () => {
     const { result, state, invocations } = await setup()
 

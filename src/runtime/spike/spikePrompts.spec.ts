@@ -4,6 +4,7 @@ import {
   buildBriefRequest,
   buildBriefRevisionRequest,
   buildDraftRequest,
+  buildEditRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -117,5 +118,36 @@ describe('spike prompt isolation', () => {
     expect(repaired.transportRetries).toBe(1)
     expect(repaired.messages[0].content).toContain('$.actions: 不得为空')
     expect(repaired.messages[0].content).toContain('{"roleId":"lin-yan"}')
+  })
+
+  it('校书被明确要求保留全文并满足最终机械字数门', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const draft = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '锈迹。'.repeat(500),
+      summary: '发现异常',
+      changes: ['记录锈迹']
+    }
+    const request = buildEditRequest(chapter.index, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }, draft, {
+      approved: true,
+      findings: [],
+      stats: { characters: 1_500, paragraphs: 1, shortParagraphRatio: 1, duplicateParagraphs: 0 }
+    }, primary)
+
+    expect(request.messages[0].content).toContain('不得缩写、概述或删减既有事件')
+    expect(request.messages[0].content).toContain('去除空白后不得少于')
   })
 })

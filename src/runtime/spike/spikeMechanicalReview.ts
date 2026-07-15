@@ -1,4 +1,4 @@
-import type { ChapterTextArtifact } from './spikeStageSchemas'
+import { minimumPublishableChapterCharacters, type ChapterTextArtifact } from './spikeStageSchemas'
 import { detectKnowledgeLeaks, requireChapter } from './spikeSample'
 import type { SpikeMechanicalArtifact, SpikePriorChapter } from './spikePrompts'
 
@@ -22,7 +22,7 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
     findings.push(finding('blocker', 'EMPTY_CHAPTER', '正文为空', '模型未返回可用正文', '重新生成完整章节'))
   }
 
-  const minimum = Math.max(1_200, Math.floor(contract.targetCharacters * 0.65))
+  const minimum = minimumPublishableChapterCharacters(contract.targetCharacters)
   const maximum = Math.ceil(contract.targetCharacters * 1.4)
   if (characters < minimum) {
     findings.push(finding('high', 'TOO_SHORT', `${characters} 字符，最低 ${minimum}`, '正文疑似截断或场景未充分展开', '补足本章契约事件与人物反应'))

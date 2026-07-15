@@ -223,6 +223,14 @@ export function chapterTextValidator(
   }
 }
 
+export function minimumCompleteChapterCharacters(targetCharacters: number): number {
+  return Math.max(900, Math.floor(targetCharacters * 0.4))
+}
+
+export function minimumPublishableChapterCharacters(targetCharacters: number): number {
+  return Math.max(1_200, Math.floor(targetCharacters * 0.65))
+}
+
 export function reviewValidator(
   expectedChapter: number,
   expectedDimension: SpikeReviewDimension

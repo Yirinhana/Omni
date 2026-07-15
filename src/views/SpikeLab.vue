@@ -213,7 +213,12 @@ async function startRun() {
   const files = createIpcSpikeFileStorage()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
-    createStreamClient: createVueSubagentStreamClient
+    createStreamClient: createVueSubagentStreamClient,
+    async persistRawAttempt({ task, attemptId, content }) {
+      const path = `novgen_spike/runs/${task.runId}/attempts/${task.taskId}/${attemptId}.txt`
+      await files.write(path, content)
+      return path
+    }
   })
 
   try {
