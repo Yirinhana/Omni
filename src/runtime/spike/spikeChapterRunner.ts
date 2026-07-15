@@ -25,6 +25,8 @@ import { telemetryFromTaskResult } from './spikeMetrics'
 import {
   buildBriefRequest,
   buildBriefRevisionRequest,
+  buildDecisionReconciliationRequest,
+  buildDecisionVerificationRequest,
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
@@ -249,9 +251,15 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     return result
   }
 
-  const secondRevisionDecision = (context: SpikeStageContext) => decisionWithMechanical(
+  const initialRevisionDecision = (context: SpikeStageContext) => (
+    context.get<ReviewMergeArtifact>('review-decision-reconciliation')
+  )
+  const proposedSecondRevisionDecision = (context: SpikeStageContext) => decisionWithMechanical(
     context.get<ReviewMergeArtifact>('final-merge'),
     context.get<SpikeMechanicalArtifact>('final-mechanical')
+  )
+  const secondRevisionDecision = (context: SpikeStageContext) => (
+    context.get<ReviewMergeArtifact>('final-decision-reconciliation')
   )
 
   const workers = {
@@ -477,8 +485,48 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     continuity: reviewStage('continuity', 'continuity', 'edit', 'continuity'),
     supervision: reviewStage('supervision', 'supervision', 'edit', 'auditor'),
     mergeReviews: mergeStage('review-merge', 'edit', ['continuity', 'supervision'], false),
-    revision: async (context: SpikeStageContext) => {
+    reviewDecisionVerification: async (context: SpikeStageContext) => runStructured({
+      stageId: 'review-decision-verification',
+      objective: '独立核验首轮砚秋裁决是否服从章级契约并完整覆盖有效问题',
+      modelRole: 'auditor',
+      validate: reviewMergeValidator(chapter.index),
+      buildRequest: attempt => buildDecisionVerificationRequest(
+        chapter.index,
+        effectiveBrief(context),
+        context.get<ChapterTextArtifact>('edit'),
+        context.get<ReviewMergeArtifact>('review-merge'),
+        [
+          context.get<SpikeReviewArtifact>('continuity'),
+          context.get<SpikeReviewArtifact>('supervision')
+        ],
+        attempt
+      )
+    }),
+    reviewDecisionReconciliation: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('review-merge')
+      const verification = context.get<ReviewMergeArtifact>('review-decision-verification')
+      if (verification.approved) return { artifact: decision }
+      return runStructured({
+        stageId: 'review-decision-reconciliation',
+        objective: '重议存在冲突或遗漏的首轮裁决',
+        modelRole: 'concierge',
+        validate: reviewMergeValidator(chapter.index),
+        buildRequest: attempt => buildDecisionReconciliationRequest(
+          chapter.index,
+          effectiveBrief(context),
+          context.get<ChapterTextArtifact>('edit'),
+          decision,
+          verification,
+          [
+            context.get<SpikeReviewArtifact>('continuity'),
+            context.get<SpikeReviewArtifact>('supervision')
+          ],
+          attempt
+        )
+      })
+    },
+    revision: async (context: SpikeStageContext) => {
+      const decision = initialRevisionDecision(context)
       if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('edit') }
       return runStructured({
         stageId: 'revision',
@@ -500,7 +548,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       })
     },
     revisionVerification: async (context: SpikeStageContext) => {
-      const decision = context.get<ReviewMergeArtifact>('review-merge')
+      const decision = initialRevisionDecision(context)
       if (decision.approved) {
         return {
           artifact: {
@@ -529,7 +577,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       })
     },
     revisionComplianceRepair: async (context: SpikeStageContext) => {
-      const decision = context.get<ReviewMergeArtifact>('review-merge')
+      const decision = initialRevisionDecision(context)
       const verification = context.get<ReviewMergeArtifact>('revision-verification')
       if (decision.approved || verification.approved) {
         return { artifact: context.get<ChapterTextArtifact>('revision') }
@@ -571,10 +619,62 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       true,
       'final-mechanical',
       context => ({
-        decision: context.get<ReviewMergeArtifact>('review-merge'),
+        decision: initialRevisionDecision(context),
         verification: context.get<ReviewMergeArtifact>('revision-verification')
       })
     ),
+    finalDecisionVerification: async (context: SpikeStageContext) => runStructured({
+      stageId: 'final-decision-verification',
+      objective: '独立核验第二轮砚秋裁决是否服从章级契约并完整覆盖有效问题',
+      modelRole: 'auditor',
+      validate: reviewMergeValidator(chapter.index),
+      buildRequest: attempt => buildDecisionVerificationRequest(
+        chapter.index,
+        effectiveBrief(context),
+        context.get<ChapterTextArtifact>('revision-compliance-repair'),
+        proposedSecondRevisionDecision(context),
+        [
+          context.get<SpikeReviewArtifact>('final-continuity'),
+          context.get<SpikeReviewArtifact>('final-supervision')
+        ],
+        attempt,
+        context.get<SpikeMechanicalArtifact>('final-mechanical'),
+        {
+          decision: initialRevisionDecision(context),
+          verification: context.get<ReviewMergeArtifact>('revision-verification')
+        }
+      )
+    }),
+    finalDecisionReconciliation: async (context: SpikeStageContext) => {
+      const mechanical = context.get<SpikeMechanicalArtifact>('final-mechanical')
+      const decision = proposedSecondRevisionDecision(context)
+      const verification = context.get<ReviewMergeArtifact>('final-decision-verification')
+      if (verification.approved) return { artifact: decision }
+      const result = await runStructured({
+        stageId: 'final-decision-reconciliation',
+        objective: '重议存在冲突或遗漏的第二轮裁决',
+        modelRole: 'concierge',
+        validate: reviewMergeValidator(chapter.index),
+        buildRequest: attempt => buildDecisionReconciliationRequest(
+          chapter.index,
+          effectiveBrief(context),
+          context.get<ChapterTextArtifact>('revision-compliance-repair'),
+          decision,
+          verification,
+          [
+            context.get<SpikeReviewArtifact>('final-continuity'),
+            context.get<SpikeReviewArtifact>('final-supervision')
+          ],
+          attempt,
+          mechanical,
+          {
+            decision: initialRevisionDecision(context),
+            verification: context.get<ReviewMergeArtifact>('revision-verification')
+          }
+        )
+      })
+      return { ...result, artifact: decisionWithMechanical(result.artifact, mechanical) }
+    },
     secondRevision: async (context: SpikeStageContext) => {
       const decision = secondRevisionDecision(context)
       if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('revision-compliance-repair') }
@@ -674,7 +774,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     },
     lastMergeReviews: async (context: SpikeStageContext) => {
       if (!needsSecondRevision(context)) {
-        return { artifact: context.get<ReviewMergeArtifact>('final-merge') }
+        return { artifact: secondRevisionDecision(context) }
       }
       return mergeStage(
         'last-merge',
@@ -732,9 +832,9 @@ async function commitChapter(
     mechanical: context.get('mechanical'),
     edited: context.get('edit'),
     initialReviews: [context.get('continuity'), context.get('supervision')],
-    initialDecision: context.get('review-merge'),
+    initialDecision: context.get('review-decision-reconciliation'),
     firstRevision: context.get('revision-compliance-repair'),
-    secondDecision: context.get('final-merge'),
+    secondDecision: context.get('final-decision-reconciliation'),
     finalText: context.get('second-revision-compliance-repair'),
     finalMechanical: context.get('last-mechanical'),
     finalReviews: [context.get('last-continuity'), context.get('last-supervision')],
@@ -773,7 +873,7 @@ function emptyAssets(): SpikeBookAssets {
 }
 
 function needsSecondRevision(context: SpikeStageContext): boolean {
-  return !context.get<ReviewMergeArtifact>('final-merge').approved
+  return !context.get<ReviewMergeArtifact>('final-decision-reconciliation').approved
     || !context.get<SpikeMechanicalArtifact>('final-mechanical').approved
 }
 

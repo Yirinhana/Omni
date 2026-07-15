@@ -3,6 +3,8 @@ import type { TaskRequestContext } from '@/runtime/subagents/types'
 import {
   buildBriefRequest,
   buildBriefRevisionRequest,
+  buildDecisionReconciliationRequest,
+  buildDecisionVerificationRequest,
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
@@ -229,6 +231,34 @@ describe('spike prompt isolation', () => {
       [],
       primary
     )
+    const decisionVerification = buildDecisionVerificationRequest(
+      chapter.index,
+      brief,
+      text,
+      priorDecision,
+      [...reviews],
+      primary
+    )
+    const decisionReconciliation = buildDecisionReconciliationRequest(
+      chapter.index,
+      brief,
+      text,
+      priorDecision,
+      {
+        chapterIndex: chapter.index,
+        approved: false,
+        summary: '裁决弱化了章级信号',
+        requiredRevisions: [{
+          code: 'DECISION_CONFLICT_FORESHADOW',
+          target: '原裁决',
+          evidence: '原裁决要求删除锁定伏笔',
+          instruction: '恢复章级信号'
+        }],
+        retainedStrengths: ['其余裁决可执行']
+      },
+      [...reviews],
+      primary
+    )
 
     expect(request.messages[0].content).toContain('【全局权威事实】')
     expect(request.messages[0].content).toContain('连续时间片')
@@ -239,6 +269,11 @@ describe('spike prompt isolation', () => {
     expect(request.messages[0].content).toContain('否定性身份认定')
     expect(request.messages[0].content).toContain('EXAMPLE_ISSUE_DO_NOT_COPY')
     expect(independentReview.messages[0].content).toContain('foreshadowActions、endingState 与 hook 是否在正文真实落地')
+    expect(decisionVerification.system).toContain('独立裁决核验侍从')
+    expect(decisionVerification.messages[0].content).toContain('“暂不解释”只禁止解释因果')
+    expect(decisionVerification.messages[0].content).toContain('DECISION_OMISSION_')
+    expect(decisionReconciliation.system).toContain('只重议裁决，不改正文')
+    expect(decisionReconciliation.messages[0].content).toContain('不得为了消除冲突而弱化 ChapterBrief')
   })
 
   it('返修提示词要求逐条回执砚秋裁决并保留必发生事件', () => {

@@ -297,6 +297,69 @@ export function buildMergeRequest(
   )
 }
 
+export function buildDecisionVerificationRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  text: ChapterTextArtifact,
+  decision: ReviewMergeArtifact,
+  reviews: SpikeReviewArtifact[],
+  attempt: TaskRequestContext,
+  mechanical?: SpikeMechanicalArtifact,
+  priorCycle?: SpikeReviewCycleContext
+): SubagentStreamRequest {
+  return request(
+    '你是听雪庐独立裁决核验侍从。你不修改正文，也不重新创作，只检查砚秋的当前裁决是否完整、可执行且服从更高优先级的锁定事实与 ChapterBrief。',
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【ChapterBrief】\n${json(brief)}`,
+      `【当前正文】\n${json(text)}`,
+      `【独立审查】\n${json(reviews)}`,
+      mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
+      priorCycle ? `【上一轮有效裁决与合规核验】\n${json(priorCycle)}` : '',
+      `【待核验砚秋裁决】\n${json(decision)}`,
+      `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      'approved 表示“裁决本身是否合格”，不是正文是否通过。逐项检查：裁决是否处理了独立审查与程序机械检查中证据成立的 blocker/high；若驳回某项，summary 是否给出基于输入的具体理由；requiredRevisions 是否互不冲突且可在本轮执行。',
+      '任何 instruction 都不得删除、弱化或重新解释 ChapterBrief 的 mustHappen、foreshadowActions、endingState、hook。“暂不解释”只禁止解释因果，不得抹掉已要求显影的可观察信号。',
+      '若裁决合格，approved=true、requiredRevisions=[]。若不合格，approved=false；requiredRevisions 只描述裁决缺陷，code 使用 DECISION_CONFLICT_、DECISION_OMISSION_ 或 DECISION_UNEXECUTABLE_ 前缀，evidence 必须同时引用冲突的裁决原文与更高优先级约束。',
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
+  )
+}
+
+export function buildDecisionReconciliationRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  text: ChapterTextArtifact,
+  decision: ReviewMergeArtifact,
+  verification: ReviewMergeArtifact,
+  reviews: SpikeReviewArtifact[],
+  attempt: TaskRequestContext,
+  mechanical?: SpikeMechanicalArtifact,
+  priorCycle?: SpikeReviewCycleContext
+): SubagentStreamRequest {
+  return request(
+    '你是砚秋，听雪庐主人。独立裁决核验发现你刚才的裁决存在冲突、遗漏或不可执行项。现在只重议裁决，不改正文；输出一份可直接交给史官执行的完整替代裁决。',
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【ChapterBrief】\n${json(brief)}`,
+      `【当前正文】\n${json(text)}`,
+      `【独立审查】\n${json(reviews)}`,
+      mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
+      priorCycle ? `【上一轮有效裁决与合规核验】\n${json(priorCycle)}` : '',
+      `【原裁决】\n${json(decision)}`,
+      `【裁决核验意见】\n${json(verification)}`,
+      `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      '这是正文裁决，不是元审查回执。逐项处理核验确认的裁决缺陷，并重新核对 mustHappen、foreshadowActions、endingState、hook 与程序 blocker/high。不得为了消除冲突而弱化 ChapterBrief。',
+      '若正文无需修改，approved=true、requiredRevisions=[]；否则 approved=false，每项 requiredRevisions 必须给出稳定 code、正文 target、当前 evidence 与本轮可执行 instruction。不得输出 DECISION_CONFLICT_ 等元审查编码作为正文返修编码。',
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
+  )
+}
+
 export function buildRevisionRequest(
   chapterIndex: number,
   brief: ChapterBriefArtifact,

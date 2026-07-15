@@ -53,7 +53,9 @@ function responseFor(
   preflightArbitrationRejectOnce: boolean,
   preflightArbitrationCalls: { value: number },
   revisionComplianceRejectOnce: boolean,
-  revisionComplianceCalls: { value: number }
+  revisionComplianceCalls: { value: number },
+  decisionVerificationRejectOnce: boolean,
+  decisionVerificationCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -93,6 +95,22 @@ function responseFor(
       actions: [{ action: '留下物证', motive: '需要可复查证据', trigger: '看见异常锈迹', expectedConsequence: '稍后能够对照' }],
       unacceptableActions: ['凭空猜中隐藏机制'],
       dialogueIntent: '确认对方掌握的事实'
+    }
+  }
+  if (system.includes('独立裁决核验侍从')) {
+    decisionVerificationCalls.value += 1
+    const rejected = decisionVerificationRejectOnce && decisionVerificationCalls.value === 1
+    return {
+      chapterIndex: 1,
+      approved: !rejected,
+      summary: rejected ? '裁决指令削弱了章级契约' : '裁决完整覆盖有效问题且未削弱章级契约',
+      requiredRevisions: rejected ? [{
+        code: 'DECISION_CONFLICT_FORESHADOW',
+        target: '原裁决',
+        evidence: '原裁决要求弱化明确伏笔',
+        instruction: '恢复 Brief 的可观察信号'
+      }] : [],
+      retainedStrengths: ['裁决指令可在本轮执行']
     }
   }
   if (system.includes('返修合规核验')) {
@@ -204,7 +222,8 @@ async function setup(
   preflightArbitrationRejected = false,
   firstRevisionReceiptIncomplete = false,
   preflightArbitrationRejectOnce = false,
-  revisionComplianceRejectOnce = false
+  revisionComplianceRejectOnce = false,
+  decisionVerificationRejectOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -229,6 +248,7 @@ async function setup(
   const revisionCalls = { value: 0 }
   const preflightArbitrationCalls = { value: 0 }
   const revisionComplianceCalls = { value: 0 }
+  const decisionVerificationCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -250,7 +270,9 @@ async function setup(
             preflightArbitrationRejectOnce,
             preflightArbitrationCalls,
             revisionComplianceRejectOnce,
-            revisionComplianceCalls
+            revisionComplianceCalls,
+            decisionVerificationRejectOnce,
+            decisionVerificationCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -294,8 +316,12 @@ describe('runSpikeChapter', () => {
     expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
     expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
       'brief', 'preflight', 'draft', 'edit', 'continuity', 'supervision',
-      'review-merge', 'final-continuity', 'final-supervision', 'final-merge'
+      'review-merge', 'review-decision-verification',
+      'final-continuity', 'final-supervision', 'final-merge',
+      'final-decision-verification'
     ]))
+    expect(result.report.stages.find(item => item.id === 'review-decision-reconciliation')?.attemptCount).toBeUndefined()
+    expect(result.report.stages.find(item => item.id === 'final-decision-reconciliation')?.attemptCount).toBeUndefined()
     expect(invocations.every(request => request.transportRetries === 1)).toBe(true)
     expect(result.report.totals.inputTokens).toBeGreaterThan(0)
   })
@@ -426,6 +452,28 @@ describe('runSpikeChapter', () => {
     expect(state?.assets?.chapters[0].firstRevision).toMatchObject({
       revisionReceipts: [{ code: 'KNOWLEDGE_BOUNDARY', applied: true }]
     })
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('裁决核验拒绝时先由砚秋重议再决定是否返修正文', async () => {
+    const { result, state, invocations } = await setup(
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'review-decision-verification')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'review-decision-reconciliation')?.attemptCount).toBe(1)
+    expect(state?.assets?.chapters[0].initialDecision.approved).toBe(true)
+    expect(invocations.some(request => request.system.includes('只重议裁决，不改正文'))).toBe(true)
     expect(state?.snapshot.version).toBe(1)
   })
 
