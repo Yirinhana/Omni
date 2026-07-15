@@ -61,7 +61,8 @@ export function buildBriefRequest(
       `【本章固定契约】\n${json(chapter)}`,
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(chapterBriefShape(chapter))}`,
-      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；characterBoundaries 必须覆盖本章全部参与角色且不得添加其他角色。',
+      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；title、objective、openingState、endingState、mustHappen 与 hook 也必须逐字逐项照录；characterBoundaries 必须覆盖本章全部参与角色且不得添加其他角色。',
+      '不得在 globalPosition、characterBoundaries 或 foreshadowActions 中新增晚于本章才允许公开的事实；固定契约已经授权的事件与 hook 不属于越界。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -79,13 +80,41 @@ export function buildPreflightRequest(
     '你是听雪庐序监，负责写前全局预检。检查本章因果承接、人物认知边界、锁定终局可达性、伏笔时机和上下章接口。发现问题必须给证据和可执行修法，不得代写正文。',
     [
       `【全局权威事实】\n${globalBookContext()}`,
+      `【本章固定契约】\n${json(requireChapter(chapterIndex))}`,
       `【ChapterBrief】\n${json(brief)}`,
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, 'preflight'))}`,
+      '固定契约中的 objective、openingState、endingState、mustHappen 与 hook 已由砚秋授权，不得仅因它们暗示后续人物或地点而判为越界；只审查 Brief 的新增内容和具体执行方式是否泄底。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
     12_288
+  )
+}
+
+export function buildBriefRevisionRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  preflight: SpikeReviewArtifact,
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  return request(
+    '你是听雪庐谋篇师，负责按序监意见定向修正 ChapterBrief。固定章契约优先级最高，不得改写；只删除或改写预检指出的越界新增内容，不得趁机增加线索。',
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【本章固定契约】\n${json(chapter)}`,
+      `【原 ChapterBrief】\n${json(brief)}`,
+      `【序监预检】\n${json(preflight)}`,
+      `【已通过章节】\n${json(prior)}`,
+      `【输出结构】\n${json(chapterBriefShape(chapter))}`,
+      'title、objective、openingState、endingState、mustHappen、hook 和 forbiddenFacts 必须逐字逐项照录固定契约。若预检意见与固定契约冲突，保留固定契约；其余 requiredRevisions 必须落实。',
+      '不得在 globalPosition、characterBoundaries 或 foreshadowActions 中使用 earliestReaderChapter 晚于本章的事实，也不得把 forbiddenFacts 的真相正文换一种说法泄露。',
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    16_384
   )
 }
 
@@ -288,10 +317,10 @@ function chapterBriefShape(chapter: SpikeChapterContract) {
     chapterIndex: chapter.index,
     title: chapter.title,
     globalPosition: '本章在五章验证与长篇主线中的位置',
-    objective: '单一可验收目标',
-    openingState: '承接状态',
-    endingState: '结束状态',
-    mustHappen: ['事件及因果'],
+    objective: chapter.objective,
+    openingState: chapter.openingState,
+    endingState: chapter.endingState,
+    mustHappen: chapter.mustHappen,
     forbiddenFacts: chapter.forbiddenFactIds,
     characterBoundaries: chapter.participantIds.map(roleId => ({ roleId, knows: ['本章可用事实'], mustNotAssume: ['不得越权的认知'] })),
     foreshadowActions: ['本章新增、推进或暂不处理的伏笔动作'],

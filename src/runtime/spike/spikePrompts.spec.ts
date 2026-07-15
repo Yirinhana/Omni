@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TaskRequestContext } from '@/runtime/subagents/types'
 import {
   buildBriefRequest,
+  buildBriefRevisionRequest,
   buildDraftRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
@@ -34,6 +35,39 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain(SPIKE_SAMPLE_BOOK.lockedEndings[0].text)
     expect(prompt).toContain('forgetting-office')
     expect(prompt).toContain('forbiddenFacts 只能逐项原样填写')
+    expect(prompt).toContain('必须逐字逐项照录')
+  })
+
+  it('写前纠偏携带原 Brief、预检证据与不可改动的固定契约', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [{ roleId: 'lin-yan', knows: ['钥匙生锈'], mustNotAssume: ['隐藏机制'] }],
+      foreshadowActions: ['提前出现未来日期戳'],
+      hook: chapter.hook
+    }
+    const request = buildBriefRevisionRequest(1, brief, {
+      chapterIndex: 1,
+      dimension: 'preflight',
+      approved: false,
+      summary: '出现未来线索',
+      findings: [{ severity: 'high', code: 'future-clue', evidence: '日期戳', message: '提前公开', fix: '删除' }],
+      requiredRevisions: ['删除未来日期戳'],
+      globalImpact: '无'
+    }, [], primary)
+    const prompt = request.messages[0].content
+
+    expect(prompt).toContain('提前出现未来日期戳')
+    expect(prompt).toContain('删除未来日期戳')
+    expect(prompt).toContain(chapter.hook)
+    expect(request.system).toContain('固定章契约优先级最高')
   })
 
   it('史官只看到不透明禁揭标识，不看到锁定真相正文', () => {

@@ -24,6 +24,7 @@ import { inspectSpikeChapter } from './spikeMechanicalReview'
 import { telemetryFromTaskResult } from './spikeMetrics'
 import {
   buildBriefRequest,
+  buildBriefRevisionRequest,
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
@@ -120,6 +121,16 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   const chapter = requireChapter(options.chapterIndex)
   const taskLedgers: Record<string, TaskExecutionResult<unknown>> = {}
   const now = options.now ?? (() => new Date().toISOString())
+  const briefValidator = () => chapterBriefValidator(chapter.index, chapter.title, {
+    forbiddenFactIds: chapter.forbiddenFactIds,
+    participantRoleIds: chapter.participantIds,
+    objective: chapter.objective,
+    openingState: chapter.openingState,
+    endingState: chapter.endingState,
+    mustHappen: chapter.mustHappen,
+    hook: chapter.hook
+  })
+  const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-revision')
 
   const runStructured = async <TResult>(config: {
     stageId: string
@@ -183,7 +194,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     buildRequest: attempt => buildReviewRequest(
       chapter.index,
       dimension,
-      context.get<ChapterBriefArtifact>('brief'),
+      effectiveBrief(context),
       context.get<ChapterTextArtifact>(sourceStage),
       options.prior,
       attempt
@@ -204,7 +215,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       validate: reviewMergeValidator(chapter.index),
       buildRequest: attempt => buildMergeRequest(
         chapter.index,
-        context.get<ChapterBriefArtifact>('brief'),
+        effectiveBrief(context),
         context.get<ChapterTextArtifact>(sourceStage),
         reviewStages.map(id => context.get<SpikeReviewArtifact>(id)),
         attempt,
@@ -222,10 +233,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'brief',
       objective: '形成严格章级契约',
       modelRole: 'planner',
-      validate: chapterBriefValidator(chapter.index, chapter.title, {
-        forbiddenFactIds: chapter.forbiddenFactIds,
-        participantRoleIds: chapter.participantIds
-      }),
+      validate: briefValidator(),
       buildRequest: attempt => buildBriefRequest(chapter.index, options.prior, attempt)
     }),
     preflight: async (context: SpikeStageContext) => {
@@ -241,8 +249,47 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
           attempt
         )
       })
-      if (!result.artifact.approved) throw new Error(`preflight rejected chapter ${chapter.index}: ${result.artifact.summary}`)
       return result
+    },
+    briefRevision: async (context: SpikeStageContext) => {
+      const review = context.get<SpikeReviewArtifact>('preflight')
+      if (review.approved) return { artifact: context.get<ChapterBriefArtifact>('brief') }
+      return runStructured({
+        stageId: 'brief-revision',
+        objective: '依据写前预检定向纠正章级契约',
+        modelRole: 'planner',
+        validate: briefValidator(),
+        buildRequest: attempt => buildBriefRevisionRequest(
+          chapter.index,
+          context.get<ChapterBriefArtifact>('brief'),
+          review,
+          options.prior,
+          attempt
+        )
+      })
+    },
+    preflightRecheck: async (context: SpikeStageContext) => {
+      const firstReview = context.get<SpikeReviewArtifact>('preflight')
+      if (firstReview.approved) return { artifact: firstReview }
+      return runStructured({
+        stageId: 'preflight-recheck',
+        objective: '复检纠偏后的章级契约',
+        modelRole: 'continuity',
+        validate: reviewValidator(chapter.index, 'preflight'),
+        buildRequest: attempt => buildPreflightRequest(
+          chapter.index,
+          effectiveBrief(context),
+          options.prior,
+          attempt
+        )
+      })
+    },
+    preflightGate: async (context: SpikeStageContext) => {
+      const review = context.get<SpikeReviewArtifact>('preflight-recheck')
+      if (!review.approved) {
+        throw new Error(`preflight rejected chapter ${chapter.index} after bounded correction: ${review.summary}`)
+      }
+      return { artifact: { approved: true } }
     },
     role: async (roleId: string) => {
       const packet = buildRoleKnowledgePacket(roleId, chapter.index)
@@ -267,7 +314,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.55))),
       buildRequest: attempt => buildDraftRequest(
         chapter.index,
-        context.get<ChapterBriefArtifact>('brief'),
+        effectiveBrief(context),
         chapter.participantIds.map(roleId => context.get<RoleSimulationArtifact>(`role-${roleId}`)),
         options.prior,
         attempt
@@ -287,7 +334,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
       buildRequest: attempt => buildEditRequest(
         chapter.index,
-        context.get<ChapterBriefArtifact>('brief'),
+        effectiveBrief(context),
         context.get<ChapterTextArtifact>('draft'),
         context.get<SpikeMechanicalArtifact>('mechanical'),
         attempt
@@ -306,7 +353,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
-          context.get<ChapterBriefArtifact>('brief'),
+          effectiveBrief(context),
           context.get<ChapterTextArtifact>('edit'),
           decision,
           attempt
@@ -338,7 +385,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
-          context.get<ChapterBriefArtifact>('brief'),
+          effectiveBrief(context),
           context.get<ChapterTextArtifact>('revision'),
           decision,
           attempt
@@ -407,7 +454,7 @@ async function commitChapter(
     chapterIndex: chapter.index,
     title: chapter.title,
     coverage: chapter.coverage,
-    brief: context.get('brief'),
+    brief: context.get('brief-revision'),
     roleSimulations: chapter.participantIds.map(roleId => context.get(`role-${roleId}`)),
     draft: context.get('draft'),
     mechanical: context.get('mechanical'),

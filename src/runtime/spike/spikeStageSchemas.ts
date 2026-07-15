@@ -85,6 +85,11 @@ export interface ReviewMergeArtifact {
 export interface ChapterBriefExpectations {
   forbiddenFactIds?: string[]
   participantRoleIds?: string[]
+  objective?: string
+  openingState?: string
+  endingState?: string
+  mustHappen?: string[]
+  hook?: string
 }
 
 export interface RoleSimulationExpectations {
@@ -111,6 +116,21 @@ export function chapterBriefValidator(
     expectStringArray(data.forbiddenFacts, '$.forbiddenFacts', issues, true)
     expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
     expectNonEmptyString(data.hook, '$.hook', issues)
+    if (expectations.objective !== undefined) {
+      expectExactString(data.objective, expectations.objective, '$.objective', issues)
+    }
+    if (expectations.openingState !== undefined) {
+      expectExactString(data.openingState, expectations.openingState, '$.openingState', issues)
+    }
+    if (expectations.endingState !== undefined) {
+      expectExactString(data.endingState, expectations.endingState, '$.endingState', issues)
+    }
+    if (expectations.mustHappen && Array.isArray(data.mustHappen)) {
+      expectExactSet(data.mustHappen, expectations.mustHappen, '$.mustHappen', issues)
+    }
+    if (expectations.hook !== undefined) {
+      expectExactString(data.hook, expectations.hook, '$.hook', issues)
+    }
     if (expectations.forbiddenFactIds && Array.isArray(data.forbiddenFacts)) {
       expectExactSet(data.forbiddenFacts, expectations.forbiddenFactIds, '$.forbiddenFacts', issues)
     }

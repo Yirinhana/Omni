@@ -19,7 +19,14 @@ function prose(): string {
   ].join('\n\n')).join('\n\n')
 }
 
-function responseFor(request: SubagentStreamRequest, finalRejected: boolean, mergeCalls: { value: number }) {
+function responseFor(
+  request: SubagentStreamRequest,
+  finalRejected: boolean,
+  mergeCalls: { value: number },
+  preflightNeedsCorrection: boolean,
+  preflightCalls: { value: number },
+  preflightStaysRejected: boolean
+) {
   const system = request.system
   const prompt = request.messages[0].content
   const chapter = requireChapter(1)
@@ -85,18 +92,32 @@ function responseFor(request: SubagentStreamRequest, finalRejected: boolean, mer
   const dimension = prompt.includes('"dimension": "preflight"')
     ? 'preflight'
     : prompt.includes('"dimension": "continuity"') ? 'continuity' : 'supervision'
+  if (dimension === 'preflight') preflightCalls.value += 1
+  const preflightRejected = dimension === 'preflight'
+    && preflightNeedsCorrection
+    && (preflightCalls.value === 1 || preflightStaysRejected)
   return {
     chapterIndex: 1,
     dimension,
-    approved: true,
-    summary: '未发现阻断问题',
-    findings: [],
-    requiredRevisions: [],
+    approved: !preflightRejected,
+    summary: preflightRejected ? '发现提前公开的未来线索' : '未发现阻断问题',
+    findings: preflightRejected ? [{
+      severity: 'high',
+      code: 'future-clue',
+      evidence: '提前出现未来日期戳',
+      message: '本章不得公开',
+      fix: '删除新增日期戳'
+    }] : [],
+    requiredRevisions: preflightRejected ? ['删除新增日期戳'] : [],
     globalImpact: '不改变锁定终局，后续可继续推进'
   }
 }
 
-async function setup(finalRejected = false) {
+async function setup(
+  finalRejected = false,
+  preflightNeedsCorrection = false,
+  preflightStaysRejected = false
+) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
   const identity = {
@@ -116,13 +137,21 @@ async function setup(finalRejected = false) {
   })
   const invocations: SubagentStreamRequest[] = []
   const mergeCalls = { value: 0 }
+  const preflightCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
         invocations.push(request)
         return {
           success: true,
-          content: JSON.stringify(responseFor(request, finalRejected, mergeCalls)),
+          content: JSON.stringify(responseFor(
+            request,
+            finalRejected,
+            mergeCalls,
+            preflightNeedsCorrection,
+            preflightCalls,
+            preflightStaysRejected
+          )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
         }
@@ -168,6 +197,32 @@ describe('runSpikeChapter', () => {
     expect(result.report.status).toBe('failed')
     expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
+    expect(state?.snapshot.version).toBe(0)
+    expect(state?.assets).toBeNull()
+  })
+
+  it('首次写前预检拒绝时只纠偏 Brief 并在复检通过后继续', async () => {
+    const { result, state, invocations } = await setup(false, true)
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'brief-revision')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'preflight-recheck')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('completed')
+    expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
+      'preflight', 'brief-revision', 'preflight-recheck'
+    ]))
+    expect(invocations.some(request => request.system.includes('定向修正 ChapterBrief'))).toBe(true)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('纠偏后写前复检仍拒绝时由确定性门禁硬停且不提交', async () => {
+    const { result, state } = await setup(false, true, true)
+
+    expect(result.report.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'preflight-recheck')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'role-lin-yan')?.status).toBe('skipped')
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
