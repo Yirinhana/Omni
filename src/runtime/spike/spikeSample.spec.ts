@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import {
+  SPIKE_SAMPLE_BOOK,
+  buildRoleKnowledgePacket,
+  detectKnowledgeLeaks,
+  readerKnownFacts
+} from './spikeSample'
+
+describe('SPIKE_SAMPLE_BOOK', () => {
+  it('固定五章覆盖五种风险场景且章节连续', () => {
+    expect(SPIKE_SAMPLE_BOOK.chapters.map(chapter => chapter.index)).toEqual([1, 2, 3, 4, 5])
+    expect(new Set(SPIKE_SAMPLE_BOOK.chapters.map(chapter => chapter.coverage)).size).toBe(5)
+    for (const chapter of SPIKE_SAMPLE_BOOK.chapters) {
+      expect(chapter.mustHappen.length).toBeGreaterThanOrEqual(4)
+      expect(chapter.forbiddenFactIds.length).toBeGreaterThan(0)
+      expect(chapter.endingState).not.toBe('')
+      expect(chapter.hook).not.toBe('')
+    }
+  })
+
+  it('所有重要终局均为锁定项', () => {
+    expect(SPIKE_SAMPLE_BOOK.lockedEndings).toHaveLength(5)
+    expect(SPIKE_SAMPLE_BOOK.lockedEndings.every(ending => ending.locked)).toBe(true)
+    expect(SPIKE_SAMPLE_BOOK.lockedEndings.map(ending => ending.id)).toEqual([
+      'main-ending', 'sister-ending', 'protagonist-ending', 'antagonist-ending', 'mystery-ending'
+    ])
+  })
+
+  it('角色知识包只包含本人稳定认知与本章私密提示', () => {
+    const zhou = buildRoleKnowledgePacket('zhou-mi', 2)
+
+    expect(zhou.knownFacts.some(fact => fact.includes('无姓名'))).toBe(true)
+    expect(zhou.privateCues).toContain('他查到记录被访问过十三次，但此时只愿透露“多次”。')
+    expect(zhou.knownFacts.join('\n')).not.toContain('活体锚')
+    expect(zhou.knownFacts.join('\n')).not.toContain('缓冲日')
+  })
+
+  it('程序能拦截角色提前说出未授权真相', () => {
+    expect(detectKnowledgeLeaks('林晚被固定在回声井底充当活体锚。', 'zhou-mi', 2)).toEqual([
+      { factId: 'living-anchor', marker: '回声井底' },
+      { factId: 'living-anchor', marker: '活体锚' }
+    ])
+    expect(detectKnowledgeLeaks('警方内网有一条无名记录。', 'zhou-mi', 2)).toEqual([])
+  })
+
+  it('读者知识按章节递增但不会提前包含终局机制', () => {
+    const chapterOne = readerKnownFacts(1).join('\n')
+    const chapterFive = readerKnownFacts(5).join('\n')
+
+    expect(chapterOne).not.toContain('第十三天交接')
+    expect(chapterFive).toContain('第十三天交接')
+    expect(chapterFive).not.toContain('缓冲日')
+    expect(chapterFive).not.toContain('活体锚')
+  })
+
+  it('拒绝为不在场角色构造本章知识包', () => {
+    expect(() => buildRoleKnowledgePacket('gu-bochuan', 2)).toThrow('not a participant')
+  })
+})

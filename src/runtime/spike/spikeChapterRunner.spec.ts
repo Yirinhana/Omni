@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest'
+import { BookCommitQueue } from '@/runtime/books/bookCommitQueue'
+import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
+import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
+import { runSpikeChapter, type SpikeBookAssets } from './spikeChapterRunner'
+import { SPIKE_SAMPLE_BOOK, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
+import { SpikeBookCommitStore, type SpikeFileStorage } from './spikeBookCommitStore'
+
+class MemoryFiles implements SpikeFileStorage {
+  readonly data = new Map<string, string>()
+  async read(path: string) { return this.data.get(path) ?? null }
+  async write(path: string, content: string) { this.data.set(path, content) }
+}
+
+function prose(): string {
+  return Array.from({ length: 36 }, (_, index) => [
+    `林砚把第${index + 1}片薄锈扫进纸袋。窗外的早点摊刚掀开蒸笼，他在标签上记下时间。`,
+    `第${index + 1}次转动后，钥匙齿间还留着潮气。他换了角度看光泽，没有急着给这种变化找名字。`
+  ].join('\n\n')).join('\n\n')
+}
+
+function responseFor(request: SubagentStreamRequest, finalRejected: boolean, mergeCalls: { value: number }) {
+  const system = request.system
+  const prompt = request.messages[0].content
+  const chapter = requireChapter(1)
+  if (system.includes('谋篇师')) {
+    return {
+      chapterIndex: 1,
+      title: chapter.title,
+      globalPosition: '开篇立证与异常入场',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: chapter.participantIds.map(roleId => ({
+        roleId,
+        knows: ['只使用本章可知线索'],
+        mustNotAssume: ['不得猜中隐藏机制']
+      })),
+      foreshadowActions: ['保留异常表象'],
+      hook: chapter.hook
+    }
+  }
+  if (system.includes('严格限知的角色侍从')) {
+    const roleId = chapter.participantIds.find(id => prompt.includes(`"roleId": "${id}"`))!
+    const packet = buildRoleKnowledgePacket(roleId, 1)
+    return {
+      chapterIndex: 1,
+      roleId,
+      immediateGoal: packet.enduringGoal,
+      emotion: '警惕但克制',
+      knownFactsUsed: [packet.knownFacts[0]],
+      unknownsPreserved: ['异常原因'],
+      actions: [{ action: '留下物证', motive: '需要可复查证据', trigger: '看见异常锈迹', expectedConsequence: '稍后能够对照' }],
+      unacceptableActions: ['凭空猜中隐藏机制'],
+      dialogueIntent: '确认对方掌握的事实'
+    }
+  }
+  if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
+    return {
+      chapterIndex: 1,
+      title: chapter.title,
+      chapter: prose(),
+      summary: '林砚确认钥匙在一夜之间重新生锈，并留下可复查的锈样。',
+      changes: ['保存锈样', '决定核对旧照片']
+    }
+  }
+  if (system.includes('你是砚秋')) {
+    mergeCalls.value += 1
+    const approved = !(finalRejected && mergeCalls.value === 2)
+    return {
+      chapterIndex: 1,
+      approved,
+      summary: approved ? '证据、人物行为和信息边界均可提交' : '返修后仍有信息边界风险',
+      requiredRevisions: approved ? [] : [{
+        code: 'KNOWLEDGE_BOUNDARY',
+        target: '异常解释',
+        evidence: '解释超出本章证据',
+        instruction: '只保留锈迹表象'
+      }],
+      retainedStrengths: ['物证链清楚']
+    }
+  }
+  const dimension = prompt.includes('"dimension": "preflight"')
+    ? 'preflight'
+    : prompt.includes('"dimension": "continuity"') ? 'continuity' : 'supervision'
+  return {
+    chapterIndex: 1,
+    dimension,
+    approved: true,
+    summary: '未发现阻断问题',
+    findings: [],
+    requiredRevisions: [],
+    globalImpact: '不改变锁定终局，后续可继续推进'
+  }
+}
+
+async function setup(finalRejected = false) {
+  const files = new MemoryFiles()
+  const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
+  const identity = {
+    bookId: 'slice-05-sample',
+    runId: 'run-1',
+    batchId: 'batch-1',
+    taskVersion: 1,
+    lockVersion: 1,
+    instructionVersion: 1
+  }
+  await store.initializeBook({
+    bookId: identity.bookId,
+    activeRunId: identity.runId,
+    version: 0,
+    lockVersion: identity.lockVersion,
+    instructionVersion: identity.instructionVersion
+  })
+  const invocations: SubagentStreamRequest[] = []
+  const mergeCalls = { value: 0 }
+  const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
+    createStreamClient: () => ({
+      invoke: async (_role, request) => {
+        invocations.push(request)
+        return {
+          success: true,
+          content: JSON.stringify(responseFor(request, finalRejected, mergeCalls)),
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+          firstTokenMs: 25
+        }
+      },
+      cancel: async () => undefined
+    })
+  })
+  const result = await runSpikeChapter({
+    chapterIndex: 1,
+    identity,
+    prior: [],
+    runtime,
+    store,
+    commitQueue: new BookCommitQueue(store),
+    dag: { maxConcurrency: 6 }
+  })
+  return { result, state: await store.readBookState(identity.bookId), invocations }
+}
+
+describe('runSpikeChapter', () => {
+  it('执行完整侍从链路并只在最终门禁通过后原子提交', async () => {
+    const { result, state, invocations } = await setup()
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'final-continuity')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'final-supervision')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
+    expect(state?.assets?.chapters).toHaveLength(1)
+    expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
+    expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
+      'brief', 'preflight', 'draft', 'edit', 'continuity', 'supervision',
+      'review-merge', 'final-continuity', 'final-supervision', 'final-merge'
+    ]))
+    expect(invocations.every(request => request.transportRetries === 1)).toBe(true)
+    expect(result.report.totals.inputTokens).toBeGreaterThan(0)
+  })
+
+  it('砚秋最终门禁拒绝时跳过提交且实验状态保持未写入', async () => {
+    const { result, state } = await setup(true)
+
+    expect(result.report.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
+    expect(state?.snapshot.version).toBe(0)
+    expect(state?.assets).toBeNull()
+  })
+
+  it('固定样本的五章覆盖类型保持完整', () => {
+    expect(SPIKE_SAMPLE_BOOK.chapters.map(item => item.coverage)).toEqual([
+      'progression', 'dialogue', 'knowledge-isolation', 'action', 'long-context'
+    ])
+  })
+})

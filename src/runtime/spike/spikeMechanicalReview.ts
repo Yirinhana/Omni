@@ -1,0 +1,135 @@
+import type { ChapterTextArtifact } from './spikeStageSchemas'
+import { detectKnowledgeLeaks, requireChapter } from './spikeSample'
+import type { SpikeMechanicalArtifact, SpikePriorChapter } from './spikePrompts'
+
+export interface SpikeMechanicalReviewInput {
+  chapterIndex: number
+  text: ChapterTextArtifact
+  prior: SpikePriorChapter[]
+}
+
+export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMechanicalArtifact {
+  const contract = requireChapter(input.chapterIndex)
+  const chapter = input.text.chapter.replace(/\r\n/g, '\n').trim()
+  const paragraphs = chapter.split(/\n\s*\n/).map(item => item.trim()).filter(Boolean)
+  const characters = chapter.replace(/\s/g, '').length
+  const shortParagraphs = paragraphs.filter(paragraph => sentenceCount(paragraph) <= 2).length
+  const shortParagraphRatio = paragraphs.length === 0 ? 0 : shortParagraphs / paragraphs.length
+  const duplicateParagraphs = findDuplicateParagraphs(paragraphs)
+  const findings: SpikeMechanicalArtifact['findings'] = []
+
+  if (!chapter) {
+    findings.push(finding('blocker', 'EMPTY_CHAPTER', '正文为空', '模型未返回可用正文', '重新生成完整章节'))
+  }
+
+  const minimum = Math.max(1_200, Math.floor(contract.targetCharacters * 0.65))
+  const maximum = Math.ceil(contract.targetCharacters * 1.4)
+  if (characters < minimum) {
+    findings.push(finding('high', 'TOO_SHORT', `${characters} 字符，最低 ${minimum}`, '正文疑似截断或场景未充分展开', '补足本章契约事件与人物反应'))
+  } else if (characters > maximum) {
+    findings.push(finding('medium', 'TOO_LONG', `${characters} 字符，上限 ${maximum}`, '章节明显偏离目标长度', '删去重复解释并收紧场景'))
+  }
+
+  if (input.text.chapterIndex !== contract.index || input.text.title !== contract.title) {
+    findings.push(finding('blocker', 'CHAPTER_IDENTITY', `${input.text.chapterIndex}/${input.text.title}`, '章节编号或标题不匹配固定契约', `恢复为第 ${contract.index} 章《${contract.title}》`))
+  }
+
+  if (input.prior.some(item => item.title === input.text.title)) {
+    findings.push(finding('high', 'DUPLICATE_TITLE', input.text.title, '标题与已通过章节重复', '使用固定契约标题并检查提交顺序'))
+  }
+
+  for (const paragraph of duplicateParagraphs) {
+    findings.push(finding('high', 'DUPLICATE_PARAGRAPH', excerpt(paragraph), '正文存在完全重复段落', '保留信息更完整的一处并重接前后动作'))
+  }
+
+  const priorTail = input.prior[input.prior.length - 1]?.tail.trim()
+  if (priorTail && repeatsPreviousEnding(chapter, priorTail)) {
+    findings.push(finding('medium', 'REPEATED_PREVIOUS_ENDING', excerpt(priorTail), '开头机械复述上一章结尾', '用新动作或一句时空锚点承接'))
+  }
+
+  if (paragraphs.length >= 4 && shortParagraphRatio < 0.65) {
+    findings.push(finding('medium', 'PARAGRAPH_RHYTHM', `${Math.round(shortParagraphRatio * 100)}% 短段落`, '短段落比例偏低，不符合默认番茄节奏', '拆开连续解释与动作，保留必要的情绪或动作长段'))
+  }
+
+  for (const pattern of AI_PATTERNS) {
+    const match = chapter.match(pattern.regex)
+    if (match) findings.push(finding(pattern.severity, pattern.code, excerpt(match[0]), pattern.message, pattern.fix))
+  }
+
+  const leaks = detectKnowledgeLeaks(chapter, contract.povCharacterId, contract.index)
+  for (const leak of leaks) {
+    findings.push(finding('blocker', 'KNOWLEDGE_LEAK', leak.marker, `正文提前泄露锁定事实 ${leak.factId}`, '删除真相解释，只保留本章允许出现的表象与证据'))
+  }
+
+  return {
+    approved: findings.every(item => item.severity !== 'blocker' && item.severity !== 'high'),
+    findings,
+    stats: {
+      characters,
+      paragraphs: paragraphs.length,
+      shortParagraphRatio: Number(shortParagraphRatio.toFixed(4)),
+      duplicateParagraphs: duplicateParagraphs.length
+    }
+  }
+}
+
+const AI_PATTERNS: Array<{
+  regex: RegExp
+  severity: 'high' | 'medium'
+  code: string
+  message: string
+  fix: string
+}> = [
+  {
+    regex: /(?:不是|并非)[^。！？\n]{0,48}(?:，|,)?\s*而是/,
+    severity: 'medium',
+    code: 'AI_CONTRAST_FRAME',
+    message: '出现高频 AI 对照句式',
+    fix: '直接陈述观察、动作或判断，不使用否定再转折的解释框架'
+  },
+  {
+    regex: /(?:算法|程序|代码|数据流|处理器|逻辑模块|精确计算)/,
+    severity: 'high',
+    code: 'COMPUTER_METAPHOR',
+    message: '出现与故事语境无关的计算机式表达风险',
+    fix: '改用人物当下能感知的物件、动作或生活经验'
+  }
+]
+
+function finding(
+  severity: 'blocker' | 'high' | 'medium' | 'low',
+  code: string,
+  evidence: string,
+  message: string,
+  fix: string
+) {
+  return { severity, code, evidence, message, fix }
+}
+
+function sentenceCount(paragraph: string): number {
+  const marks = paragraph.match(/[。！？!?]+/g)?.length ?? 0
+  return Math.max(1, marks)
+}
+
+function findDuplicateParagraphs(paragraphs: string[]): string[] {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const paragraph of paragraphs) {
+    const normalized = paragraph.replace(/\s/g, '')
+    if (normalized.length < 20) continue
+    if (seen.has(normalized)) duplicates.add(paragraph)
+    seen.add(normalized)
+  }
+  return [...duplicates]
+}
+
+function repeatsPreviousEnding(chapter: string, priorTail: string): boolean {
+  const anchor = priorTail.replace(/\s/g, '').slice(-60)
+  const opening = chapter.replace(/\s/g, '').slice(0, 300)
+  return anchor.length >= 24 && opening.includes(anchor)
+}
+
+function excerpt(value: string): string {
+  const compact = value.replace(/\s+/g, ' ').trim()
+  return compact.length <= 120 ? compact : `${compact.slice(0, 117)}...`
+}

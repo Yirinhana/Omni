@@ -121,7 +121,7 @@
     <main class="app-main">
       <!-- ★ keep-alive 保持组件状态，切换路由时不卸载，流式输出不会被中断 -->
       <router-view v-slot="{ Component }">
-        <keep-alive :include="['AdversarialReview', 'DirectorControl', 'ChapterRenderer', 'RefineryControl', 'AgentHome']">
+        <keep-alive :include="['AdversarialReview', 'DirectorControl', 'ChapterRenderer', 'RefineryControl', 'AgentHome', 'SpikeLab']">
           <component :is="Component" />
         </keep-alive>
       </router-view>

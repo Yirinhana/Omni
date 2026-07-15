@@ -32,6 +32,7 @@ export interface TaskStreamOutcome {
   error?: string
   partial?: boolean
   finishReason?: string
+  firstTokenMs?: number
 }
 
 export interface TaskStreamClient<TRequest> {
@@ -64,6 +65,7 @@ export interface TaskAttemptLedger {
   startedAt: string
   finishedAt: string
   durationMs: number
+  firstTokenMs?: number
   outcome: 'completed' | 'transport-failed' | 'invalid-result' | 'cancelled' | 'stale'
   failureKind?: StructuredFailureKind | 'transport'
   validationErrors: string[]

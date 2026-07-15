@@ -1,0 +1,357 @@
+import type {
+  StructuredValidation,
+  StructuredValidationIssue,
+  StructuredValidator
+} from '@/utils/structuredResultAdapter'
+
+export type SpikeSeverity = 'blocker' | 'high' | 'medium' | 'low' | 'info'
+
+export interface SpikeFinding {
+  severity: SpikeSeverity
+  code: string
+  evidence: string
+  message: string
+  fix: string
+}
+
+export interface ChapterBriefArtifact {
+  chapterIndex: number
+  title: string
+  globalPosition: string
+  objective: string
+  openingState: string
+  endingState: string
+  mustHappen: string[]
+  forbiddenFacts: string[]
+  characterBoundaries: Array<{
+    roleId: string
+    knows: string[]
+    mustNotAssume: string[]
+  }>
+  foreshadowActions: string[]
+  hook: string
+}
+
+export interface RoleSimulationArtifact {
+  chapterIndex: number
+  roleId: string
+  immediateGoal: string
+  emotion: string
+  knownFactsUsed: string[]
+  unknownsPreserved: string[]
+  actions: Array<{
+    action: string
+    motive: string
+    trigger: string
+    expectedConsequence: string
+  }>
+  unacceptableActions: string[]
+  dialogueIntent: string
+}
+
+export interface ChapterTextArtifact {
+  chapterIndex: number
+  title: string
+  chapter: string
+  summary: string
+  changes: string[]
+}
+
+export type SpikeReviewDimension = 'preflight' | 'continuity' | 'supervision'
+
+export interface SpikeReviewArtifact {
+  chapterIndex: number
+  dimension: SpikeReviewDimension
+  approved: boolean
+  summary: string
+  findings: SpikeFinding[]
+  requiredRevisions: string[]
+  globalImpact: string
+}
+
+export interface ReviewMergeArtifact {
+  chapterIndex: number
+  approved: boolean
+  summary: string
+  requiredRevisions: Array<{
+    code: string
+    target: string
+    evidence: string
+    instruction: string
+  }>
+  retainedStrengths: string[]
+}
+
+export interface ChapterBriefExpectations {
+  forbiddenFactIds?: string[]
+  participantRoleIds?: string[]
+}
+
+export interface RoleSimulationExpectations {
+  allowedKnownFacts?: string[]
+  forbiddenMarkers?: string[]
+}
+
+export function chapterBriefValidator(
+  expectedChapter: number,
+  expectedTitle: string,
+  expectations: ChapterBriefExpectations = {}
+): StructuredValidator<ChapterBriefArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectExactString(data.title, expectedTitle, '$.title', issues)
+    expectNonEmptyString(data.globalPosition, '$.globalPosition', issues)
+    expectNonEmptyString(data.objective, '$.objective', issues)
+    expectNonEmptyString(data.openingState, '$.openingState', issues)
+    expectNonEmptyString(data.endingState, '$.endingState', issues)
+    expectStringArray(data.mustHappen, '$.mustHappen', issues, true)
+    expectStringArray(data.forbiddenFacts, '$.forbiddenFacts', issues, true)
+    expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    expectNonEmptyString(data.hook, '$.hook', issues)
+    if (expectations.forbiddenFactIds && Array.isArray(data.forbiddenFacts)) {
+      expectExactSet(data.forbiddenFacts, expectations.forbiddenFactIds, '$.forbiddenFacts', issues)
+    }
+
+    if (!Array.isArray(data.characterBoundaries) || data.characterBoundaries.length === 0) {
+      issue(issues, '$.characterBoundaries', '必须是非空数组')
+    } else {
+      data.characterBoundaries.forEach((boundary, index) => {
+        const item = expectObject(boundary, `$.characterBoundaries[${index}]`, issues)
+        if (!item) return
+        expectNonEmptyString(item.roleId, `$.characterBoundaries[${index}].roleId`, issues)
+        expectStringArray(item.knows, `$.characterBoundaries[${index}].knows`, issues, true)
+        expectStringArray(item.mustNotAssume, `$.characterBoundaries[${index}].mustNotAssume`, issues, true)
+      })
+      if (expectations.participantRoleIds) {
+        const roleIds = data.characterBoundaries
+          .map(boundary => expectObjectWithoutIssue(boundary)?.roleId)
+          .filter((roleId): roleId is string => typeof roleId === 'string')
+        expectExactSet(roleIds, expectations.participantRoleIds, '$.characterBoundaries[*].roleId', issues)
+      }
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as ChapterBriefArtifact)
+  }
+}
+
+export function roleSimulationValidator(
+  expectedChapter: number,
+  expectedRoleId: string,
+  expectations: RoleSimulationExpectations = {}
+): StructuredValidator<RoleSimulationArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectExactString(data.roleId, expectedRoleId, '$.roleId', issues)
+    expectNonEmptyString(data.immediateGoal, '$.immediateGoal', issues)
+    expectNonEmptyString(data.emotion, '$.emotion', issues)
+    expectStringArray(data.knownFactsUsed, '$.knownFactsUsed', issues, true)
+    expectStringArray(data.unknownsPreserved, '$.unknownsPreserved', issues, true)
+    expectStringArray(data.unacceptableActions, '$.unacceptableActions', issues, true)
+    expectNonEmptyString(data.dialogueIntent, '$.dialogueIntent', issues)
+    if (expectations.allowedKnownFacts && Array.isArray(data.knownFactsUsed)) {
+      data.knownFactsUsed.forEach((fact, index) => {
+        if (typeof fact === 'string' && !expectations.allowedKnownFacts!.includes(fact)) {
+          issue(issues, `$.knownFactsUsed[${index}]`, '不得使用知识包之外的事实')
+        }
+      })
+    }
+    if (expectations.forbiddenMarkers) {
+      const serialized = JSON.stringify(value)
+      for (const marker of expectations.forbiddenMarkers) {
+        if (marker && serialized.includes(marker)) issue(issues, '$', `出现禁止泄露标记：${marker}`)
+      }
+    }
+
+    if (!Array.isArray(data.actions) || data.actions.length === 0) {
+      issue(issues, '$.actions', '必须是非空数组')
+    } else {
+      data.actions.forEach((action, index) => {
+        const item = expectObject(action, `$.actions[${index}]`, issues)
+        if (!item) return
+        for (const field of ['action', 'motive', 'trigger', 'expectedConsequence'] as const) {
+          expectNonEmptyString(item[field], `$.actions[${index}].${field}`, issues)
+        }
+      })
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as RoleSimulationArtifact)
+  }
+}
+
+export function chapterTextValidator(
+  expectedChapter: number,
+  expectedTitle: string,
+  minCharacters = 1200
+): StructuredValidator<ChapterTextArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectExactString(data.title, expectedTitle, '$.title', issues)
+    if (typeof data.chapter !== 'string' || data.chapter.trim().length < minCharacters) {
+      issue(issues, '$.chapter', `正文不得少于 ${minCharacters} 字符，疑似截断或半成品`)
+    }
+    expectNonEmptyString(data.summary, '$.summary', issues)
+    expectStringArray(data.changes, '$.changes', issues, true)
+    return issues.length > 0 ? failed(issues) : passed(value as ChapterTextArtifact)
+  }
+}
+
+export function reviewValidator(
+  expectedChapter: number,
+  expectedDimension: SpikeReviewDimension
+): StructuredValidator<SpikeReviewArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectExactString(data.dimension, expectedDimension, '$.dimension', issues)
+    if (typeof data.approved !== 'boolean') issue(issues, '$.approved', '必须是布尔值')
+    expectNonEmptyString(data.summary, '$.summary', issues)
+    expectNonEmptyString(data.globalImpact, '$.globalImpact', issues)
+    const findings = validateFindings(data.findings, '$.findings', issues)
+    const revisions = expectStringArray(data.requiredRevisions, '$.requiredRevisions', issues, false)
+    if (data.approved === false && findings.length === 0) {
+      issue(issues, '$.findings', '不通过时必须给出带证据的问题')
+    }
+    if (data.approved === false && revisions.length === 0) {
+      issue(issues, '$.requiredRevisions', '不通过时必须给出定向修法')
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as SpikeReviewArtifact)
+  }
+}
+
+export function reviewMergeValidator(expectedChapter: number): StructuredValidator<ReviewMergeArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    if (typeof data.approved !== 'boolean') issue(issues, '$.approved', '必须是布尔值')
+    expectNonEmptyString(data.summary, '$.summary', issues)
+    expectStringArray(data.retainedStrengths, '$.retainedStrengths', issues, true)
+    if (!Array.isArray(data.requiredRevisions)) {
+      issue(issues, '$.requiredRevisions', '必须是数组')
+    } else {
+      data.requiredRevisions.forEach((revision, index) => {
+        const item = expectObject(revision, `$.requiredRevisions[${index}]`, issues)
+        if (!item) return
+        for (const field of ['code', 'target', 'evidence', 'instruction'] as const) {
+          expectNonEmptyString(item[field], `$.requiredRevisions[${index}].${field}`, issues)
+        }
+      })
+      if (data.approved === false && data.requiredRevisions.length === 0) {
+        issue(issues, '$.requiredRevisions', '不通过时必须至少有一项返修')
+      }
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as ReviewMergeArtifact)
+  }
+}
+
+function validateFindings(
+  value: unknown,
+  path: string,
+  issues: StructuredValidationIssue[]
+): SpikeFinding[] {
+  if (!Array.isArray(value)) {
+    issue(issues, path, '必须是数组')
+    return []
+  }
+  value.forEach((finding, index) => {
+    const item = expectObject(finding, `${path}[${index}]`, issues)
+    if (!item) return
+    if (!['blocker', 'high', 'medium', 'low', 'info'].includes(String(item.severity))) {
+      issue(issues, `${path}[${index}].severity`, '严重度非法')
+    }
+    for (const field of ['code', 'evidence', 'message', 'fix'] as const) {
+      expectNonEmptyString(item[field], `${path}[${index}].${field}`, issues)
+    }
+  })
+  return value as SpikeFinding[]
+}
+
+function expectObject(
+  value: unknown,
+  path: string,
+  issues: StructuredValidationIssue[]
+): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    issue(issues, path, '必须是对象')
+    return null
+  }
+  return value as Record<string, unknown>
+}
+
+function expectObjectWithoutIssue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function expectExactSet(
+  value: unknown[],
+  expected: string[],
+  path: string,
+  issues: StructuredValidationIssue[]
+): void {
+  const actual = value.filter((item): item is string => typeof item === 'string')
+  const normalizedActual = [...new Set(actual)].sort()
+  const normalizedExpected = [...new Set(expected)].sort()
+  if (JSON.stringify(normalizedActual) !== JSON.stringify(normalizedExpected)) {
+    issue(issues, path, `必须严格覆盖：${normalizedExpected.join(', ')}`)
+  }
+}
+
+function expectNonEmptyString(value: unknown, path: string, issues: StructuredValidationIssue[]): void {
+  if (typeof value !== 'string' || !value.trim()) issue(issues, path, '必须是非空字符串')
+}
+
+function expectExactString(
+  value: unknown,
+  expected: string,
+  path: string,
+  issues: StructuredValidationIssue[]
+): void {
+  if (value !== expected) issue(issues, path, `必须严格等于 ${expected}`)
+}
+
+function expectExactNumber(
+  value: unknown,
+  expected: number,
+  path: string,
+  issues: StructuredValidationIssue[]
+): void {
+  if (value !== expected) issue(issues, path, `必须严格等于 ${expected}`)
+}
+
+function expectStringArray(
+  value: unknown,
+  path: string,
+  issues: StructuredValidationIssue[],
+  nonEmpty: boolean
+): string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) {
+    issue(issues, path, '必须是非空字符串数组')
+    return []
+  }
+  if (nonEmpty && value.length === 0) issue(issues, path, '不得为空数组')
+  return value as string[]
+}
+
+function issue(issues: StructuredValidationIssue[], path: string, message: string): void {
+  issues.push({ path, message })
+}
+
+function passed<T>(value: T): StructuredValidation<T> {
+  return { ok: true, value }
+}
+
+function failed<T>(issues: StructuredValidationIssue[]): StructuredValidation<T> {
+  return { ok: false, issues }
+}

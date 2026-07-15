@@ -194,6 +194,10 @@ export interface ChapterSpikeWorkers {
   supervision: ChapterDagNode['run']
   mergeReviews: ChapterDagNode['run']
   revision: ChapterDagNode['run']
+  finalMechanical: ChapterDagNode['run']
+  finalContinuity: ChapterDagNode['run']
+  finalSupervision: ChapterDagNode['run']
+  finalMergeReviews: ChapterDagNode['run']
   commit: ChapterDagNode['run']
 }
 
@@ -219,7 +223,11 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('supervision', '监制全局验收', ['edit'], workers.supervision),
     node('review-merge', '砚秋汇合审查', ['continuity', 'supervision'], workers.mergeReviews),
     node('revision', '定向返修', ['review-merge'], workers.revision),
-    node('commit', '实验章节提交', ['revision'], workers.commit)
+    node('final-mechanical', '返修后机械复检', ['revision'], workers.finalMechanical),
+    node('final-continuity', '返修后序监复核', ['final-mechanical'], workers.finalContinuity),
+    node('final-supervision', '返修后监制复核', ['final-mechanical'], workers.finalSupervision),
+    node('final-merge', '砚秋最终门禁', ['final-continuity', 'final-supervision'], workers.finalMergeReviews),
+    node('commit', '实验章节提交', ['final-merge'], workers.commit)
   ]
 }
 

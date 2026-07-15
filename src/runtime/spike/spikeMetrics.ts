@@ -6,6 +6,7 @@ export function telemetryFromTaskResult<TResult>(
   costCny = 0
 ): SpikeStageTelemetry {
   const attempts = result.attempts
+  const firstTokenMs = firstDefined(attempts.map(attempt => attempt.firstTokenMs))
   return {
     attemptCount: attempts.length,
     structuredTaskCount: 1,
@@ -15,8 +16,13 @@ export function telemetryFromTaskResult<TResult>(
     fallbackCount: attempts.filter(attempt => attempt.kind === 'fallback').length,
     inputTokens: attempts.reduce((total, attempt) => total + usageNumber(attempt.usage, 'input'), 0),
     outputTokens: attempts.reduce((total, attempt) => total + usageNumber(attempt.usage, 'output'), 0),
+    ...(firstTokenMs === undefined ? {} : { firstTokenMs }),
     costCny
   }
+}
+
+function firstDefined(values: Array<number | undefined>): number | undefined {
+  return values.find(value => typeof value === 'number' && Number.isFinite(value))
 }
 
 function usageNumber(usage: Record<string, unknown> | undefined, direction: 'input' | 'output'): number {

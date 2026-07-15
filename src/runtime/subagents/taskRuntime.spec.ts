@@ -128,7 +128,7 @@ describe('SubagentTaskRuntime', () => {
   it('把语义错误交给下一次 repair，并在 fallback 成功时记录账本', async () => {
     const outcomes: TaskStreamOutcome[] = [
       { success: true, content: JSON.stringify({ summary: '发现问题' }) },
-      { success: true, content: JSON.stringify({ summary: '发现问题', evidence: '第 8 段动机突变' }) }
+      { success: true, content: JSON.stringify({ summary: '发现问题', evidence: '第 8 段动机突变' }), firstTokenMs: 42 }
     ]
     const roles: string[] = []
     const contexts: string[][] = []
@@ -159,6 +159,7 @@ describe('SubagentTaskRuntime', () => {
     expect(result.attempts[0].failureKind).toBe('semantic')
     expect(contexts[1]).toContain('$.evidence: 缺少证据')
     expect(roles).toEqual(['continuity', 'minimax-m2.7'])
+    expect(result.attempts[1].firstTokenMs).toBe(42)
   })
 
   it('全部尝试失败时返回最后一轮校验错误', async () => {

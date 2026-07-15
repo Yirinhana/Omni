@@ -15,6 +15,16 @@ import { invokeAgentStream } from '@/api/llm'
 import { cancelLlmStream } from '@/api/ipc'
 import { useProjectStore } from '@/stores/project'
 
+export interface AgentStreamResult {
+  success: boolean
+  content: string
+  usage?: Record<string, unknown>
+  error?: string
+  partial?: boolean
+  finishReason?: string
+  firstTokenMs?: number
+}
+
 // ★★★ 过滤 thinking 内容 — 白名单方式 ★★★
 export function filterThinkingContent(text: string): string {
   if (!text) return text
@@ -81,9 +91,11 @@ export function useAgentStream() {
   let unlistenReasoning: UnlistenFn | null = null
   let idleHandle: ReturnType<typeof setTimeout> | null = null
   let maxTotalHandle: ReturnType<typeof setTimeout> | null = null
-  let resolveHandle: ((result: { success: boolean; content: string; usage?: any; error?: string }) => void) | null = null
+  let resolveHandle: ((result: AgentStreamResult) => void) | null = null
   let invocationVersion = 0
   let explicitlyCancelled = false
+  let attemptStartedMs = 0
+  let firstSignalMs: number | null = null
 
   // ★ 超时参数
   const IDLE_TIMEOUT_MS = 600_000   // 10分钟无任何输出（chunk/reasoning）→ 判定超时
@@ -124,12 +136,14 @@ export function useAgentStream() {
       thinking?: { type: string }  // DeepSeek thinking mode control
     },
     timeoutMs?: number,  // ★ 不再使用固定总超时，仅作为绝对最大时长（默认2小时）
-    workspace?: string
-  ): Promise<{ success: boolean; content: string; usage?: any; error?: string }> {
+    workspace?: string,
+    maxRetries = MAX_RETRIES
+  ): Promise<AgentStreamResult> {
     explicitlyCancelled = false
-    let lastResult: { success: boolean; content: string; usage?: any; error?: string } = { success: false, content: '', error: 'no attempt made' }
+    let lastResult: AgentStreamResult = { success: false, content: '', error: 'no attempt made' }
+    const retryLimit = Math.max(1, Math.floor(maxRetries))
 
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    for (let attempt = 1; attempt <= retryLimit; attempt++) {
       const result = await _invokeStreamOnce(role, request, timeoutMs, workspace)
       if (explicitlyCancelled) return { success: false, content: result.content, error: 'cancelled by user' }
       if (result.success) return result
@@ -144,8 +158,8 @@ export function useAgentStream() {
       const errMsg = result.error || ''
       const isRetryable = /abort|timeout|ECONNRESET|EPIPE|stream truncated|idle timeout|流.*中断/i.test(errMsg)
 
-      if (isRetryable && attempt < MAX_RETRIES) {
-        console.warn(`[useAgentStream] attempt ${attempt}/${MAX_RETRIES} failed (${errMsg}), retrying in 2s...`)
+      if (isRetryable && attempt < retryLimit) {
+        console.warn(`[useAgentStream] attempt ${attempt}/${retryLimit} failed (${errMsg}), retrying in 2s...`)
         await new Promise(r => setTimeout(r, 2000))
         if (explicitlyCancelled) return { success: false, content: lastResult.content, error: 'cancelled by user' }
         continue
@@ -169,7 +183,7 @@ export function useAgentStream() {
     },
     timeoutMs?: number,
     workspace?: string
-  ): Promise<{ success: boolean; content: string; usage?: any; error?: string }> {
+  ): Promise<AgentStreamResult> {
     cleanup()
     const attemptVersion = invocationVersion
 
@@ -200,6 +214,7 @@ export function useAgentStream() {
         'llm-chunk',
         (event) => {
           if (isOurEvent(event.payload)) {
+            markFirstSignal()
             // ★ 只要有任何输出就重置空闲计时器
             // content="" 的 chunk 是 reasoning 心跳，也重置
             resetIdleTimer()
@@ -209,10 +224,11 @@ export function useAgentStream() {
           }
         }
       )
-      unlistenDone = await listen<{ taskId: string; streamId?: string; content: string; partial?: boolean; error?: string; usage?: any }>(
+      unlistenDone = await listen<{ taskId: string; streamId?: string; content: string; partial?: boolean; error?: string; usage?: any; finishReason?: string }>(
         'llm-done',
         (event) => {
           if (isOurEvent(event.payload)) {
+            markFirstSignal()
             const filteredContent = filterThinkingContent(event.payload.content)
             content.value = filteredContent
             isStreaming.value = false
@@ -227,9 +243,9 @@ export function useAgentStream() {
             }
             if (resolveHandle) {
               if (event.payload.partial) {
-                resolveHandle({ success: false, content: filteredContent, usage: event.payload.usage, error: event.payload.error || `stream truncated (${filteredContent.length} chars)` })
+                resolveHandle({ success: false, content: filteredContent, usage: event.payload.usage, error: event.payload.error || `stream truncated (${filteredContent.length} chars)`, partial: true, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs() })
               } else {
-                resolveHandle({ success: true, content: filteredContent, usage: event.payload.usage })
+                resolveHandle({ success: true, content: filteredContent, usage: event.payload.usage, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs() })
               }
               resolveHandle = null
             }
@@ -256,6 +272,7 @@ export function useAgentStream() {
         'llm-reasoning',
         (event) => {
           if (isOurEvent(event.payload)) {
+            markFirstSignal()
             resetIdleTimer()
           }
         }
@@ -292,6 +309,15 @@ export function useAgentStream() {
     })
   }
 
+  function markFirstSignal() {
+    if (firstSignalMs === null) firstSignalMs = Date.now()
+  }
+
+  function currentFirstTokenMs(): number | undefined {
+    if (firstSignalMs === null || attemptStartedMs <= 0) return undefined
+    return Math.max(0, firstSignalMs - attemptStartedMs)
+  }
+
   function cleanup(reason = 'cleaned up', cancelBackend = true) {
     invocationVersion += 1
     const streamId = currentStreamId.value
@@ -307,7 +333,7 @@ export function useAgentStream() {
     unlistenError = null
     unlistenReasoning = null
     if (resolveHandle) {
-      resolveHandle({ success: false, content: content.value, error: reason })
+      resolveHandle({ success: false, content: content.value, error: reason, firstTokenMs: currentFirstTokenMs() })
       resolveHandle = null
     }
   }
@@ -322,6 +348,8 @@ export function useAgentStream() {
     error.value = null
     isStreaming.value = false
     currentTaskId.value = null
+    attemptStartedMs = Date.now()
+    firstSignalMs = null
     currentStreamId.value = null
   }
 

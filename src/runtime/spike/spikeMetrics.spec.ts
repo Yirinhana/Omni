@@ -32,6 +32,7 @@ describe('telemetryFromTaskResult', () => {
         {
           attemptId: 'a2', modelRole: 'minimax-m2.7', kind: 'fallback',
           startedAt: '', finishedAt: '', durationMs: 1, outcome: 'completed',
+          firstTokenMs: 120,
           validationErrors: [], repairCount: 0, retryCount: 1,
           usage: { inputTokens: 12, outputTokens: 6 }, rawRef: 'r2'
         }
@@ -47,6 +48,7 @@ describe('telemetryFromTaskResult', () => {
       fallbackCount: 1,
       inputTokens: 22,
       outputTokens: 10,
+      firstTokenMs: 120,
       costCny: 0.12
     })
   })

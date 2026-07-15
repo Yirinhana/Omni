@@ -1,0 +1,411 @@
+import {
+  BookCommitQueue,
+  type BookCommitRequest,
+  type BookCommitResult
+} from '@/runtime/books/bookCommitQueue'
+import type {
+  AgentTask,
+  TaskAttemptPlan,
+  TaskExecutionInput,
+  TaskExecutionResult,
+  TaskRequestContext
+} from '@/runtime/subagents/types'
+import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
+import type { StructuredValidator } from '@/utils/structuredResultAdapter'
+import {
+  createChapterSpikeDag,
+  executeChapterDag,
+  type ChapterDagReport,
+  type ExecuteChapterDagOptions,
+  type SpikeStageContext,
+  type SpikeStageOutput
+} from './chapterSpikeDag'
+import { inspectSpikeChapter } from './spikeMechanicalReview'
+import { telemetryFromTaskResult } from './spikeMetrics'
+import {
+  buildBriefRequest,
+  buildDraftRequest,
+  buildEditRequest,
+  buildMergeRequest,
+  buildPreflightRequest,
+  buildRevisionRequest,
+  buildReviewRequest,
+  buildRoleSimulationRequest,
+  type SpikeMechanicalArtifact,
+  type SpikePriorChapter
+} from './spikePrompts'
+import {
+  SPIKE_SAMPLE_BOOK,
+  buildRoleKnowledgePacket,
+  requireChapter
+} from './spikeSample'
+import type { SpikeBookCommitStore } from './spikeBookCommitStore'
+import {
+  chapterBriefValidator,
+  chapterTextValidator,
+  reviewMergeValidator,
+  reviewValidator,
+  roleSimulationValidator,
+  type ChapterBriefArtifact,
+  type ChapterTextArtifact,
+  type ReviewMergeArtifact,
+  type RoleSimulationArtifact,
+  type SpikeReviewArtifact
+} from './spikeStageSchemas'
+
+export interface SpikeTaskExecutor {
+  execute<TResult>(input: TaskExecutionInput<SubagentStreamRequest, TResult>): Promise<TaskExecutionResult<TResult>>
+  cancel?(bookId: string, taskId: string): Promise<boolean>
+}
+
+export interface SpikeRunIdentity {
+  bookId: string
+  runId: string
+  batchId: string
+  taskVersion: number
+  lockVersion: number
+  instructionVersion: number
+}
+
+export interface SpikeCommittedChapter {
+  chapterIndex: number
+  title: string
+  coverage: string
+  brief: ChapterBriefArtifact
+  roleSimulations: RoleSimulationArtifact[]
+  draft: ChapterTextArtifact
+  mechanical: SpikeMechanicalArtifact
+  edited: ChapterTextArtifact
+  initialReviews: SpikeReviewArtifact[]
+  initialDecision: ReviewMergeArtifact
+  finalText: ChapterTextArtifact
+  finalMechanical: SpikeMechanicalArtifact
+  finalReviews: SpikeReviewArtifact[]
+  finalDecision: ReviewMergeArtifact
+}
+
+export interface SpikeBookAssets {
+  schemaVersion: 1
+  experiment: true
+  sampleBook: {
+    id: string
+    title: string
+    lockedEndingIds: string[]
+  }
+  chapters: SpikeCommittedChapter[]
+}
+
+export interface SpikeChapterRunResult {
+  chapterIndex: number
+  report: ChapterDagReport
+  taskLedgers: Record<string, TaskExecutionResult<unknown>>
+}
+
+export interface RunSpikeChapterOptions {
+  chapterIndex: number
+  identity: SpikeRunIdentity
+  prior: SpikePriorChapter[]
+  runtime: SpikeTaskExecutor
+  store: SpikeBookCommitStore<SpikeBookAssets>
+  commitQueue: BookCommitQueue<SpikeBookAssets>
+  dag?: ExecuteChapterDagOptions
+  signal?: AbortSignal
+  now?: () => string
+  estimateCostCny?: (stageId: string, result: TaskExecutionResult<unknown>) => number
+}
+
+export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<SpikeChapterRunResult> {
+  const chapter = requireChapter(options.chapterIndex)
+  const taskLedgers: Record<string, TaskExecutionResult<unknown>> = {}
+  const now = options.now ?? (() => new Date().toISOString())
+
+  const runStructured = async <TResult>(config: {
+    stageId: string
+    objective: string
+    modelRole: string
+    validate: StructuredValidator<TResult>
+    buildRequest: (attempt: TaskRequestContext) => SubagentStreamRequest
+  }): Promise<SpikeStageOutput<TResult>> => {
+    if (options.signal?.aborted) throw new Error(`spike run cancelled before ${config.stageId}`)
+    const task: AgentTask = {
+      taskId: `chapter-${chapter.index}-${config.stageId}`,
+      runId: options.identity.runId,
+      taskVersion: options.identity.taskVersion,
+      bookId: options.identity.bookId,
+      batchId: options.identity.batchId,
+      chapterIndex: chapter.index,
+      phase: config.stageId,
+      objective: config.objective,
+      artifactRefs: options.prior.map(item => `chapter-${item.index}`),
+      constraints: ['不得修改锁定事实', '不得把未通过结果写入正式实验状态'],
+      toolGrant: [],
+      modelRole: config.modelRole,
+      createdAt: now()
+    }
+    const cancelTask = () => { void options.runtime.cancel?.(task.bookId, task.taskId) }
+    options.signal?.addEventListener('abort', cancelTask, { once: true })
+    let result: TaskExecutionResult<TResult>
+    try {
+      result = await options.runtime.execute({
+        task,
+        attempts: attemptsFor(config.modelRole),
+        buildRequest: config.buildRequest,
+        validate: config.validate
+      })
+    } finally {
+      options.signal?.removeEventListener('abort', cancelTask)
+    }
+    taskLedgers[config.stageId] = result as TaskExecutionResult<unknown>
+    if (result.status !== 'completed' || result.value === undefined) {
+      throw new Error(`${config.stageId} failed: ${result.error ?? result.validationErrors.join('; ')}`)
+    }
+    return {
+      artifact: result.value,
+      telemetry: telemetryFromTaskResult(
+        result,
+        options.estimateCostCny?.(config.stageId, result as TaskExecutionResult<unknown>) ?? 0
+      )
+    }
+  }
+
+  const reviewStage = (
+    stageId: string,
+    dimension: 'continuity' | 'supervision',
+    sourceStage: 'edit' | 'revision',
+    modelRole: 'continuity' | 'auditor'
+  ) => async (context: SpikeStageContext) => runStructured({
+    stageId,
+    objective: dimension === 'continuity' ? '审查连续性与信息边界' : '验收全局质量与终局方向',
+    modelRole,
+    validate: reviewValidator(chapter.index, dimension),
+    buildRequest: attempt => buildReviewRequest(
+      chapter.index,
+      dimension,
+      context.get<ChapterBriefArtifact>('brief'),
+      context.get<ChapterTextArtifact>(sourceStage),
+      options.prior,
+      attempt
+    )
+  })
+
+  const mergeStage = (
+    stageId: string,
+    sourceStage: 'edit' | 'revision',
+    reviewStages: [string, string],
+    finalPass: boolean
+  ) => async (context: SpikeStageContext) => {
+    const result = await runStructured({
+      stageId,
+      objective: finalPass ? '砚秋执行章节最终门禁' : '砚秋汇合独立审查',
+      modelRole: 'concierge',
+      validate: reviewMergeValidator(chapter.index),
+      buildRequest: attempt => buildMergeRequest(
+        chapter.index,
+        context.get<ChapterBriefArtifact>('brief'),
+        context.get<ChapterTextArtifact>(sourceStage),
+        reviewStages.map(id => context.get<SpikeReviewArtifact>(id)),
+        attempt,
+        finalPass
+      )
+    })
+    if (finalPass && !result.artifact.approved) {
+      throw new Error(`final gate rejected chapter ${chapter.index}: ${result.artifact.summary}`)
+    }
+    return result
+  }
+
+  const workers = {
+    brief: async () => runStructured({
+      stageId: 'brief',
+      objective: '形成严格章级契约',
+      modelRole: 'planner',
+      validate: chapterBriefValidator(chapter.index, chapter.title, {
+        forbiddenFactIds: chapter.forbiddenFactIds,
+        participantRoleIds: chapter.participantIds
+      }),
+      buildRequest: attempt => buildBriefRequest(chapter.index, options.prior, attempt)
+    }),
+    preflight: async (context: SpikeStageContext) => {
+      const result = await runStructured({
+        stageId: 'preflight',
+        objective: '写前全局预检',
+        modelRole: 'continuity',
+        validate: reviewValidator(chapter.index, 'preflight'),
+        buildRequest: attempt => buildPreflightRequest(
+          chapter.index,
+          context.get<ChapterBriefArtifact>('brief'),
+          options.prior,
+          attempt
+        )
+      })
+      if (!result.artifact.approved) throw new Error(`preflight rejected chapter ${chapter.index}: ${result.artifact.summary}`)
+      return result
+    },
+    role: async (roleId: string) => {
+      const packet = buildRoleKnowledgePacket(roleId, chapter.index)
+      const hiddenMarkers = SPIKE_SAMPLE_BOOK.facts
+        .filter(fact => !packet.knownFacts.includes(fact.text))
+        .flatMap(fact => fact.leakMarkers)
+      return runStructured({
+        stageId: `role-${roleId}`,
+        objective: `按 ${packet.characterName} 的限知信息推演行动`,
+        modelRole: 'planner',
+        validate: roleSimulationValidator(chapter.index, roleId, {
+          allowedKnownFacts: [...packet.knownFacts, ...packet.privateCues, ...packet.beliefs],
+          forbiddenMarkers: hiddenMarkers
+        }),
+        buildRequest: attempt => buildRoleSimulationRequest(chapter.index, roleId, attempt)
+      })
+    },
+    draft: async (context: SpikeStageContext) => runStructured({
+      stageId: 'draft',
+      objective: '依据章纲与角色推演生成完整初稿',
+      modelRole: 'chronicler',
+      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.55))),
+      buildRequest: attempt => buildDraftRequest(
+        chapter.index,
+        context.get<ChapterBriefArtifact>('brief'),
+        chapter.participantIds.map(roleId => context.get<RoleSimulationArtifact>(`role-${roleId}`)),
+        options.prior,
+        attempt
+      )
+    }),
+    mechanical: async (context: SpikeStageContext) => ({
+      artifact: inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('draft'),
+        prior: options.prior
+      })
+    }),
+    edit: async (context: SpikeStageContext) => runStructured({
+      stageId: 'edit',
+      objective: '修订语言、节奏、重复和 AI 痕迹',
+      modelRole: 'editor',
+      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+      buildRequest: attempt => buildEditRequest(
+        chapter.index,
+        context.get<ChapterBriefArtifact>('brief'),
+        context.get<ChapterTextArtifact>('draft'),
+        context.get<SpikeMechanicalArtifact>('mechanical'),
+        attempt
+      )
+    }),
+    continuity: reviewStage('continuity', 'continuity', 'edit', 'continuity'),
+    supervision: reviewStage('supervision', 'supervision', 'edit', 'auditor'),
+    mergeReviews: mergeStage('review-merge', 'edit', ['continuity', 'supervision'], false),
+    revision: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('review-merge')
+      if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('edit') }
+      return runStructured({
+        stageId: 'revision',
+        objective: '执行砚秋裁定的定向返修',
+        modelRole: 'chronicler',
+        validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+        buildRequest: attempt => buildRevisionRequest(
+          chapter.index,
+          context.get<ChapterBriefArtifact>('brief'),
+          context.get<ChapterTextArtifact>('edit'),
+          decision,
+          attempt
+        )
+      })
+    },
+    finalMechanical: async (context: SpikeStageContext) => {
+      const result = inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('revision'),
+        prior: options.prior
+      })
+      if (!result.approved) {
+        const blocking = result.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+        throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
+      }
+      return { artifact: result }
+    },
+    finalContinuity: reviewStage('final-continuity', 'continuity', 'revision', 'continuity'),
+    finalSupervision: reviewStage('final-supervision', 'supervision', 'revision', 'auditor'),
+    finalMergeReviews: mergeStage('final-merge', 'revision', ['final-continuity', 'final-supervision'], true),
+    commit: async (context: SpikeStageContext) => {
+      const committed = await commitChapter(options, context, now())
+      if (committed.status !== 'committed' && committed.status !== 'already-committed') {
+        throw new Error(`commit failed: ${committed.error ?? committed.conflicts.join(', ')}`)
+      }
+      return { artifact: committed }
+    }
+  }
+
+  const report = await executeChapterDag(createChapterSpikeDag(chapter.participantIds, workers), options.dag)
+  return { chapterIndex: chapter.index, report, taskLedgers }
+}
+
+async function commitChapter(
+  options: RunSpikeChapterOptions,
+  context: SpikeStageContext,
+  createdAt: string
+): Promise<BookCommitResult> {
+  const chapter = requireChapter(options.chapterIndex)
+  const state = await options.store.readBookState(options.identity.bookId)
+  if (!state) throw new Error('spike book is not initialized')
+  const currentAssets = state.assets ?? emptyAssets()
+  const committedChapter: SpikeCommittedChapter = {
+    chapterIndex: chapter.index,
+    title: chapter.title,
+    coverage: chapter.coverage,
+    brief: context.get('brief'),
+    roleSimulations: chapter.participantIds.map(roleId => context.get(`role-${roleId}`)),
+    draft: context.get('draft'),
+    mechanical: context.get('mechanical'),
+    edited: context.get('edit'),
+    initialReviews: [context.get('continuity'), context.get('supervision')],
+    initialDecision: context.get('review-merge'),
+    finalText: context.get('revision'),
+    finalMechanical: context.get('final-mechanical'),
+    finalReviews: [context.get('final-continuity'), context.get('final-supervision')],
+    finalDecision: context.get('final-merge')
+  }
+  const chapters = [
+    ...currentAssets.chapters.filter(item => item.chapterIndex !== chapter.index),
+    committedChapter
+  ].sort((a, b) => a.chapterIndex - b.chapterIndex)
+  const request: BookCommitRequest<SpikeBookAssets> = {
+    idempotencyKey: `${options.identity.bookId}/${options.identity.runId}/chapter-${chapter.index}/v${options.identity.taskVersion}`,
+    bookId: options.identity.bookId,
+    runId: options.identity.runId,
+    taskId: `chapter-${chapter.index}-commit`,
+    taskVersion: options.identity.taskVersion,
+    baseVersion: state.snapshot.version,
+    lockVersion: options.identity.lockVersion,
+    instructionVersion: options.identity.instructionVersion,
+    assets: { ...currentAssets, chapters },
+    createdAt
+  }
+  return options.commitQueue.enqueue(request)
+}
+
+function emptyAssets(): SpikeBookAssets {
+  return {
+    schemaVersion: 1,
+    experiment: true,
+    sampleBook: {
+      id: SPIKE_SAMPLE_BOOK.id,
+      title: SPIKE_SAMPLE_BOOK.title,
+      lockedEndingIds: SPIKE_SAMPLE_BOOK.lockedEndings.map(item => item.id)
+    },
+    chapters: []
+  }
+}
+
+function attemptsFor(modelRole: string): TaskAttemptPlan[] {
+  if (modelRole === 'editor') {
+    return [
+      { modelRole, kind: 'primary' },
+      { modelRole, kind: 'repair' },
+      { modelRole, kind: 'retry' }
+    ]
+  }
+  return [
+    { modelRole, kind: 'primary' },
+    { modelRole, kind: 'repair' },
+    { modelRole: 'editor', kind: 'fallback' }
+  ]
+}

@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest'
+import {
+  chapterBriefValidator,
+  chapterTextValidator,
+  reviewMergeValidator,
+  reviewValidator,
+  roleSimulationValidator
+} from './spikeStageSchemas'
+
+describe('spike stage schemas', () => {
+  it('接受完整 ChapterBrief，拒绝缺失角色知识边界', () => {
+    const valid = {
+      chapterIndex: 1,
+      title: '每天生锈的钥匙',
+      globalPosition: '第一卷开端',
+      objective: '得到客运站线索',
+      openingState: '钥匙重新生锈',
+      endingState: '前往客运站',
+      mustHappen: ['确认锈层时间'],
+      forbiddenFacts: ['不得解释钥匙机制'],
+      characterBoundaries: [{ roleId: 'lin-yan', knows: ['钥匙生锈'], mustNotAssume: ['城市真相'] }],
+      foreshadowActions: ['玻璃里第二个人影'],
+      hook: '第二个人影出现'
+    }
+    expect(chapterBriefValidator(1, '每天生锈的钥匙')(valid).ok).toBe(true)
+
+    const invalid = structuredClone(valid)
+    invalid.characterBoundaries[0].mustNotAssume = []
+    const result = chapterBriefValidator(1, '每天生锈的钥匙')(invalid)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.issues[0].path).toContain('mustNotAssume')
+  })
+
+  it('角色推演必须给出动机链与保留未知', () => {
+    const result = roleSimulationValidator(2, 'zhou-mi')({
+      chapterIndex: 2,
+      roleId: 'zhou-mi',
+      immediateGoal: '核对无名记录',
+      emotion: '担心但克制',
+      knownFactsUsed: ['无名记录存在'],
+      unknownsPreserved: ['林晚是否真实存在'],
+      actions: [{ action: '展示记录', motive: '交换证据', trigger: '看到第二只碗', expectedConsequence: '林砚提供物证' }],
+      unacceptableActions: ['直接认定超自然'],
+      dialogueIntent: '逼林砚给出可验证信息'
+    })
+    expect(result.ok).toBe(true)
+  })
+
+  it('严格覆盖参与角色与禁揭事实，并拒绝角色使用知识包外事实', () => {
+    const brief = {
+      chapterIndex: 2,
+      title: '第二章',
+      globalPosition: '开端',
+      objective: '查证',
+      openingState: '早餐铺',
+      endingState: '决定同行',
+      mustHappen: ['展示记录'],
+      forbiddenFacts: ['locked-a'],
+      characterBoundaries: [{ roleId: 'hero', knows: ['线索'], mustNotAssume: ['真相'] }],
+      foreshadowActions: [],
+      hook: '口误'
+    }
+    expect(chapterBriefValidator(2, '第二章', {
+      forbiddenFactIds: ['locked-a'],
+      participantRoleIds: ['hero', 'rival']
+    })(brief).ok).toBe(false)
+
+    const simulation = {
+      chapterIndex: 2,
+      roleId: 'hero',
+      immediateGoal: '找证据',
+      emotion: '戒备',
+      knownFactsUsed: ['知识包外事实'],
+      unknownsPreserved: ['原因'],
+      actions: [{ action: '询问', motive: '查证', trigger: '异常', expectedConsequence: '得到回答' }],
+      unacceptableActions: ['猜中真相'],
+      dialogueIntent: '查证'
+    }
+    expect(roleSimulationValidator(2, 'hero', {
+      allowedKnownFacts: ['已知事实'],
+      forbiddenMarkers: ['隐藏真相']
+    })(simulation).ok).toBe(false)
+
+    simulation.knownFactsUsed = ['已知事实']
+    simulation.dialogueIntent = '追问隐藏真相'
+    expect(roleSimulationValidator(2, 'hero', {
+      allowedKnownFacts: ['已知事实'],
+      forbiddenMarkers: ['隐藏真相']
+    })(simulation).ok).toBe(false)
+  })
+
+  it('正文必须匹配章节与标题并达到最低长度', () => {
+    const validator = chapterTextValidator(3, '没有编号的站台', 20)
+    expect(validator({
+      chapterIndex: 3,
+      title: '没有编号的站台',
+      chapter: '夜班灯一盏盏熄下去。林砚沿着锈粉走到封闭站台门前。',
+      summary: '三人找到磁带。',
+      changes: ['获得磁带']
+    }).ok).toBe(true)
+
+    const short = validator({
+      chapterIndex: 3,
+      title: '没有编号的站台',
+      chapter: '略。',
+      summary: '无',
+      changes: ['无']
+    })
+    expect(short.ok).toBe(false)
+    if (!short.ok) expect(short.issues.some(issue => issue.message.includes('截断'))).toBe(true)
+  })
+
+  it('审查不通过时必须给证据和定向修法', () => {
+    const invalid = reviewValidator(4, 'continuity')({
+      chapterIndex: 4,
+      dimension: 'continuity',
+      approved: false,
+      summary: '不连贯',
+      findings: [],
+      requiredRevisions: [],
+      globalImpact: '角色关系断裂'
+    })
+    expect(invalid.ok).toBe(false)
+
+    const valid = reviewValidator(4, 'continuity')({
+      chapterIndex: 4,
+      dimension: 'continuity',
+      approved: false,
+      summary: '周弥无故开枪',
+      findings: [{ severity: 'high', code: 'ROLE_LOGIC', evidence: '第八段直接拔枪', message: '违反其执法边界', fix: '改为亮证拖延' }],
+      requiredRevisions: ['把开枪改为亮证拖延'],
+      globalImpact: '修正后不影响后续逃生'
+    })
+    expect(valid.ok).toBe(true)
+  })
+
+  it('汇合结果不通过时必须形成可执行返修条目', () => {
+    const result = reviewMergeValidator(5)({
+      chapterIndex: 5,
+      approved: false,
+      summary: '需要隐藏终局机制',
+      requiredRevisions: [{ code: 'KNOWLEDGE_LEAK', target: '磁带对白', evidence: '直接说出缓冲日', instruction: '只保留“第十三天交接”名词' }],
+      retainedStrengths: ['母亲声音损失承接自然']
+    })
+    expect(result.ok).toBe(true)
+  })
+})

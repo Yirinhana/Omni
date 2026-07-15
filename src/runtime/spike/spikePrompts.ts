@@ -1,0 +1,349 @@
+import type { TaskRequestContext } from '@/runtime/subagents/types'
+import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
+import type {
+  ChapterBriefArtifact,
+  ChapterTextArtifact,
+  ReviewMergeArtifact,
+  RoleSimulationArtifact,
+  SpikeReviewArtifact,
+  SpikeReviewDimension
+} from './spikeStageSchemas'
+import {
+  SPIKE_SAMPLE_BOOK,
+  buildRoleKnowledgePacket,
+  readerKnownFacts,
+  requireChapter,
+  type RoleKnowledgePacket,
+  type SpikeChapterContract
+} from './spikeSample'
+
+export interface SpikePriorChapter {
+  index: number
+  title: string
+  summary: string
+  endingState: string
+  tail: string
+}
+
+export interface SpikeMechanicalArtifact {
+  approved: boolean
+  findings: Array<{
+    severity: 'blocker' | 'high' | 'medium' | 'low'
+    code: string
+    evidence: string
+    message: string
+    fix: string
+  }>
+  stats: {
+    characters: number
+    paragraphs: number
+    shortParagraphRatio: number
+    duplicateParagraphs: number
+  }
+}
+
+const JSON_ONLY = [
+  '只输出一个合法 JSON 对象，不要 Markdown 围栏、解释、前言或尾注。',
+  '不得省略字段，不得用 null、TODO、占位符或“同上”。',
+  '字符串中的换行必须使用 JSON 转义。'
+].join('\n')
+
+export function buildBriefRequest(
+  chapterIndex: number,
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  return request(
+    '你是听雪庐谋篇师。把锁定终局、当前因果和章契约压成一份可执行 ChapterBrief。你可以看全局真相，但不能提前揭底，也不能改变任何锁定结局。',
+    [
+      `【作品】\n${globalBookContext()}`,
+      `【本章固定契约】\n${json(chapter)}`,
+      `【已通过章节】\n${json(prior)}`,
+      `【输出结构】\n${json(chapterBriefShape(chapter))}`,
+      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；characterBoundaries 必须覆盖本章全部参与角色且不得添加其他角色。',
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    16_384
+  )
+}
+
+export function buildPreflightRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  return request(
+    '你是听雪庐序监，负责写前全局预检。检查本章因果承接、人物认知边界、锁定终局可达性、伏笔时机和上下章接口。发现问题必须给证据和可执行修法，不得代写正文。',
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【ChapterBrief】\n${json(brief)}`,
+      `【已通过章节】\n${json(prior)}`,
+      `【输出结构】\n${json(reviewShape(chapterIndex, 'preflight'))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
+  )
+}
+
+export function buildRoleSimulationRequest(
+  chapterIndex: number,
+  roleId: string,
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  const packet = buildRoleKnowledgePacket(roleId, chapterIndex)
+  return request(
+    '你是一个严格限知的角色侍从。只能依据收到的人物知识包，从人物欲望、情绪、底线和现场触发推演行为。你不知道作者真相、终局、未来剧情和其他角色私念；信息不足时必须保留未知，禁止替人物猜中真相。',
+    [
+      `【本角色唯一知识包】\n${json(packet)}`,
+      `【当前可观察场景】\n${json(publicScene(chapter, packet))}`,
+      `【输出结构】\n${json(roleSimulationShape(chapterIndex, roleId))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    8_192
+  )
+}
+
+export function buildDraftRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  roles: RoleSimulationArtifact[],
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  const safeBrief = { ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) }
+  return request(
+    `你是听雪庐史官，负责第三人称限知网文正文。只写本章，不解释创作过程。人物行为服从角色推演；异常先呈现为可被日常经验解释的细节。${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
+    [
+      `【作品公开前提】\n${SPIKE_SAMPLE_BOOK.title}：${SPIKE_SAMPLE_BOOK.premise}\n${SPIKE_SAMPLE_BOOK.narrative}`,
+      `【读者截至本章可知事实】\n${json(readerKnownFacts(chapterIndex))}`,
+      `【已通过章节接口】\n${json(prior)}`,
+      `【本章章纲】\n${json(safeBrief)}`,
+      `【角色推演】\n${json(roles)}`,
+      `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；短段落为默认节奏，动作或高密度情绪允许必要长段。`,
+      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
+export function buildEditRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  draft: ChapterTextArtifact,
+  mechanical: SpikeMechanicalArtifact,
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  return request(
+    `你是听雪庐校书。保留事件、人物动机、叙事视角、证据和章尾钩子，只修语言、节奏、短段落、对白质感、重复和 AI 腔。禁止新增真相或剧情。${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
+    [
+      `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
+      `【机械检查】\n${json(mechanical)}`,
+      `【待修正文】\n${json(draft)}`,
+      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
+export function buildReviewRequest(
+  chapterIndex: number,
+  dimension: Exclude<SpikeReviewDimension, 'preflight'>,
+  brief: ChapterBriefArtifact,
+  text: ChapterTextArtifact,
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const role = dimension === 'continuity'
+    ? '你是听雪庐序监。检查上下章连续性、角色认知越权、设定、伏笔、场景状态和证据链。'
+    : '你是听雪庐监制。从全局主线、人物行为逻辑、章节价值、终局方向、悬念层级、文风和 AI 痕迹验收。'
+  return request(
+    `${role} 不得仅给分数或空泛评价；不通过时必须引用正文证据并给出不改变锁定事实的定向修法。`,
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【已通过章节】\n${json(prior)}`,
+      `【ChapterBrief】\n${json(brief)}`,
+      `【待审正文】\n${json(text)}`,
+      `【输出结构】\n${json(reviewShape(chapterIndex, dimension))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
+  )
+}
+
+export function buildMergeRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  text: ChapterTextArtifact,
+  reviews: SpikeReviewArtifact[],
+  attempt: TaskRequestContext,
+  finalPass = false
+): SubagentStreamRequest {
+  return request(
+    `你是砚秋，听雪庐主人，也是唯一最终创作决策者。${finalPass ? '这是返修后的最终门禁。' : '汇合序监与监制的独立意见。'}你必须自己核验证据，不能机械投票；人物行为逻辑、锁定事实、信息边界和终局方向优先。`,
+    [
+      `【ChapterBrief】\n${json(brief)}`,
+      `【当前正文】\n${json(text)}`,
+      `【独立审查】\n${json(reviews)}`,
+      `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
+  )
+}
+
+export function buildRevisionRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  text: ChapterTextArtifact,
+  decision: ReviewMergeArtifact,
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  return request(
+    '你是听雪庐史官，执行砚秋批准的定向返修。只改审查指出的位置，保留已确认优点、全部必发生事件和人物动机；禁止借返修新增解释、真相或作者全知信息。',
+    [
+      `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
+      `【砚秋裁决】\n${json(decision)}`,
+      `【当前正文】\n${json(text)}`,
+      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
+function request(
+  system: string,
+  prompt: string,
+  attempt: TaskRequestContext,
+  maxTokens: number
+): SubagentStreamRequest {
+  return {
+    system: `${system}\n\n${JSON_ONLY}`,
+    messages: [{ role: 'user', content: prompt }],
+    temperature: attempt.plan.kind === 'repair' ? 0.2 : undefined,
+    maxTokens,
+    timeoutMs: 1_800_000,
+    transportRetries: 1
+  }
+}
+
+function repairBlock(attempt: TaskRequestContext): string {
+  if (attempt.attemptIndex === 0) return ''
+  const previous = attempt.previousRaw?.slice(-24_000) ?? ''
+  return [
+    '【上次结果未通过契约】',
+    `失败类型：${attempt.previousFailureKind ?? 'unknown'}`,
+    `校验错误：${json(attempt.validationErrors)}`,
+    `上次原文：${previous}`,
+    '请完整重做合法 JSON；只修契约问题，不降低语义内容。'
+  ].join('\n')
+}
+
+function globalBookContext(): string {
+  return json({
+    title: SPIKE_SAMPLE_BOOK.title,
+    premise: SPIKE_SAMPLE_BOOK.premise,
+    narrative: SPIKE_SAMPLE_BOOK.narrative,
+    styleRules: SPIKE_SAMPLE_BOOK.styleRules,
+    lockedEndings: SPIKE_SAMPLE_BOOK.lockedEndings,
+    facts: SPIKE_SAMPLE_BOOK.facts,
+    characters: SPIKE_SAMPLE_BOOK.characters
+  })
+}
+
+function publicScene(chapter: SpikeChapterContract, packet: RoleKnowledgePacket) {
+  return {
+    chapterIndex: chapter.index,
+    openingState: chapter.openingState,
+    participantNames: chapter.participantIds.map(id => SPIKE_SAMPLE_BOOK.characters.find(item => item.id === id)?.name ?? id),
+    privateCue: packet.privateCues,
+    instruction: '只推演此人面对当前现场最自然的行为，不负责完成作者章纲。'
+  }
+}
+
+function opaqueFactGuards(ids: string[]): string[] {
+  const indexes = new Map(SPIKE_SAMPLE_BOOK.facts.map((fact, index) => [fact.id, index + 1]))
+  return ids.map(id => `LOCKED_FACT_${String(indexes.get(id) ?? 0).padStart(2, '0')}`)
+}
+
+function chapterBriefShape(chapter: SpikeChapterContract) {
+  return {
+    chapterIndex: chapter.index,
+    title: chapter.title,
+    globalPosition: '本章在五章验证与长篇主线中的位置',
+    objective: '单一可验收目标',
+    openingState: '承接状态',
+    endingState: '结束状态',
+    mustHappen: ['事件及因果'],
+    forbiddenFacts: chapter.forbiddenFactIds,
+    characterBoundaries: chapter.participantIds.map(roleId => ({ roleId, knows: ['本章可用事实'], mustNotAssume: ['不得越权的认知'] })),
+    foreshadowActions: ['本章新增、推进或暂不处理的伏笔动作'],
+    hook: chapter.hook
+  }
+}
+
+function roleSimulationShape(chapterIndex: number, roleId: string): RoleSimulationArtifact {
+  return {
+    chapterIndex,
+    roleId,
+    immediateGoal: '角色此刻目标',
+    emotion: '具体情绪与来源',
+    knownFactsUsed: ['只列知识包内事实'],
+    unknownsPreserved: ['明确保持未知的事项'],
+    actions: [{ action: '最可能行动', motive: '人物动机', trigger: '现场触发', expectedConsequence: '角色可预期后果' }],
+    unacceptableActions: ['违背人设、认知或底线的行动'],
+    dialogueIntent: '对白真正想达到的目的'
+  }
+}
+
+function chapterTextShape(chapter: SpikeChapterContract): ChapterTextArtifact {
+  return {
+    chapterIndex: chapter.index,
+    title: chapter.title,
+    chapter: '完整正文，段落间使用两个换行符',
+    summary: '只含本章已公开事实的摘要',
+    changes: ['本章造成的可观察状态变化']
+  }
+}
+
+function reviewShape(chapterIndex: number, dimension: SpikeReviewDimension): SpikeReviewArtifact {
+  return {
+    chapterIndex,
+    dimension,
+    approved: false,
+    summary: '审查结论',
+    findings: [{ severity: 'high', code: 'stable-code', evidence: '正文原句或明确契约项', message: '具体问题', fix: '可执行修法' }],
+    requiredRevisions: ['必须执行的定向修改'],
+    globalImpact: '对后续因果、角色、伏笔或终局的影响；无则说明无'
+  }
+}
+
+function reviewMergeShape(chapterIndex: number): ReviewMergeArtifact {
+  return {
+    chapterIndex,
+    approved: false,
+    summary: '砚秋汇合裁决',
+    requiredRevisions: [{ code: 'stable-code', target: '具体段落或事件', evidence: '原文证据', instruction: '不改锁定事实的修订指令' }],
+    retainedStrengths: ['返修时必须保留的优点']
+  }
+}
+
+function json(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+}
