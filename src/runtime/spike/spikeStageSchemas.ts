@@ -34,6 +34,12 @@ export interface ChapterBriefArtifact {
   hook: string
 }
 
+export interface ChapterBriefPatchArtifact {
+  chapterIndex: number
+  globalPosition: string
+  foreshadowActions: string[]
+}
+
 export interface RoleSimulationArtifact {
   chapterIndex: number
   roleId: string
@@ -109,6 +115,26 @@ export interface ChapterBriefExpectations {
 export interface RoleSimulationExpectations {
   allowedKnownFacts?: string[]
   forbiddenMarkers?: string[]
+}
+
+export function chapterBriefPatchValidator(
+  expectedChapter: number
+): StructuredValidator<ChapterBriefPatchArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectNonEmptyString(data.globalPosition, '$.globalPosition', issues)
+    expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    for (const field of [
+      'title', 'objective', 'openingState', 'endingState', 'mustHappen',
+      'forbiddenFacts', 'characterBoundaries', 'hook'
+    ]) {
+      if (field in data) issue(issues, `$.${field}`, '写前纠偏补丁不得重写固定契约或角色边界')
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as ChapterBriefPatchArtifact)
+  }
 }
 
 export function chapterBriefValidator(

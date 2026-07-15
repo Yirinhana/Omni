@@ -46,6 +46,7 @@ import {
 import type { SpikeBookCommitStore } from './spikeBookCommitStore'
 import {
   chapterBriefValidator,
+  chapterBriefPatchValidator,
   chapterTextValidator,
   minimumCompleteChapterCharacters,
   revisionComplianceValidator,
@@ -54,6 +55,7 @@ import {
   reviewValidator,
   roleSimulationValidator,
   type ChapterBriefArtifact,
+  type ChapterBriefPatchArtifact,
   type ChapterTextArtifact,
   type ReviewMergeArtifact,
   type RoleSimulationArtifact,
@@ -139,6 +141,14 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   })
   const correctedBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-revision')
   const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-final-revision')
+  const applyBriefPatch = (
+    base: ChapterBriefArtifact,
+    patch: ChapterBriefPatchArtifact
+  ): ChapterBriefArtifact => ({
+    ...base,
+    globalPosition: patch.globalPosition,
+    foreshadowActions: patch.foreshadowActions
+  })
 
   const runStructured = async <TResult>(config: {
     stageId: string
@@ -265,19 +275,21 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     briefRevision: async (context: SpikeStageContext) => {
       const review = context.get<SpikeReviewArtifact>('preflight')
       if (review.approved) return { artifact: context.get<ChapterBriefArtifact>('brief') }
-      return runStructured({
+      const base = context.get<ChapterBriefArtifact>('brief')
+      const result = await runStructured({
         stageId: 'brief-revision',
         objective: '依据写前预检定向纠正章级契约',
         modelRole: 'planner',
-        validate: briefValidator(),
+        validate: chapterBriefPatchValidator(chapter.index),
         buildRequest: attempt => buildBriefRevisionRequest(
           chapter.index,
-          context.get<ChapterBriefArtifact>('brief'),
+          base,
           review,
           options.prior,
           attempt
         )
       })
+      return { ...result, artifact: applyBriefPatch(base, result.artifact) }
     },
     preflightRecheck: async (context: SpikeStageContext) => {
       const firstReview = context.get<SpikeReviewArtifact>('preflight')
@@ -325,19 +337,21 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     briefFinalRevision: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('preflight-arbitration')
       if (decision.approved) return { artifact: correctedBrief(context) }
-      return runStructured({
+      const base = correctedBrief(context)
+      const result = await runStructured({
         stageId: 'brief-final-revision',
         objective: '依据砚秋写前仲裁最终纠正章级契约',
         modelRole: 'planner',
-        validate: briefValidator(),
+        validate: chapterBriefPatchValidator(chapter.index),
         buildRequest: attempt => buildBriefRevisionRequest(
           chapter.index,
-          correctedBrief(context),
+          base,
           decision,
           options.prior,
           attempt
         )
       })
+      return { ...result, artifact: applyBriefPatch(base, result.artifact) }
     },
     preflightFinalRecheck: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('preflight-arbitration')

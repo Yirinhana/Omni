@@ -59,6 +59,13 @@ function responseFor(
   const prompt = request.messages[0].content
   const chapter = requireChapter(1)
   if (system.includes('谋篇师')) {
+    if (system.includes('可变字段补丁')) {
+      return {
+        chapterIndex: 1,
+        globalPosition: '开篇立证与异常入场',
+        foreshadowActions: ['保留异常表象']
+      }
+    }
     return {
       chapterIndex: 1,
       title: chapter.title,
@@ -315,7 +322,7 @@ describe('runSpikeChapter', () => {
     expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
       'preflight', 'brief-revision', 'preflight-recheck'
     ]))
-    expect(invocations.some(request => request.system.includes('定向修正 ChapterBrief'))).toBe(true)
+    expect(invocations.some(request => request.system.includes('可变字段补丁'))).toBe(true)
     expect(state?.snapshot.version).toBe(1)
   })
 

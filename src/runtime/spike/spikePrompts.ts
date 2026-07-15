@@ -2,6 +2,7 @@ import type { TaskRequestContext } from '@/runtime/subagents/types'
 import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
 import type {
   ChapterBriefArtifact,
+  ChapterBriefPatchArtifact,
   ChapterTextArtifact,
   ReviewMergeArtifact,
   RevisionTextArtifact,
@@ -110,15 +111,15 @@ export function buildBriefRevisionRequest(
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
-    '你是听雪庐谋篇师，负责按写前纠偏意见定向修正 ChapterBrief。固定章契约优先级最高，不得改写；只删除或改写审查指出的越界新增内容，不得趁机增加线索。',
+    '你是听雪庐谋篇师，负责按写前纠偏意见生成 ChapterBrief 可变字段补丁。固定章契约与角色边界由程序原样继承，禁止在补丁中重写；只修正 globalPosition 或 foreshadowActions 中被指出的越界新增内容，不得趁机增加线索。',
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【本章固定契约】\n${json(chapter)}`,
       `【原 ChapterBrief】\n${json(brief)}`,
       `【写前纠偏意见】\n${json(preflight)}`,
       `【已通过章节】\n${json(prior)}`,
-      `【输出结构】\n${json(chapterBriefShape(chapter))}`,
-      'title、objective、openingState、endingState、mustHappen、hook 和 forbiddenFacts 必须逐字逐项照录固定契约。若预检意见与固定契约冲突，保留固定契约；其余 requiredRevisions 必须落实。',
+      `【输出结构】\n${json(chapterBriefPatchShape(chapter, brief))}`,
+      '只输出 chapterIndex、globalPosition、foreshadowActions。两个可变字段都表示修正后的完整替换值：无需修改时必须逐字逐项照录原值，foreshadowActions 仅在纠偏明确要求删除全部行动时才可输出空数组。title、objective、openingState、endingState、mustHappen、hook、forbiddenFacts、characterBoundaries 均由程序继承，不得出现在输出中。若纠偏意见与固定契约冲突，忽略冲突项；其余 requiredRevisions 必须落实到可变字段。',
       '不得在 globalPosition、characterBoundaries 或 foreshadowActions 中使用 earliestReaderChapter 晚于本章的事实，也不得把 forbiddenFacts 的真相正文换一种说法泄露。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -400,6 +401,17 @@ function chapterBriefShape(chapter: SpikeChapterContract) {
     characterBoundaries: buildChapterCharacterBoundaries(chapter.index),
     foreshadowActions: ['本章新增、推进或暂不处理的伏笔动作'],
     hook: chapter.hook
+  }
+}
+
+function chapterBriefPatchShape(
+  chapter: SpikeChapterContract,
+  brief: ChapterBriefArtifact
+): ChapterBriefPatchArtifact {
+  return {
+    chapterIndex: chapter.index,
+    globalPosition: brief.globalPosition,
+    foreshadowActions: brief.foreshadowActions
   }
 }
 

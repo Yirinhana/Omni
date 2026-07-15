@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   chapterBriefValidator,
+  chapterBriefPatchValidator,
   chapterTextValidator,
   revisionTextValidator,
   revisionComplianceValidator,
@@ -10,6 +11,21 @@ import {
 } from './spikeStageSchemas'
 
 describe('spike stage schemas', () => {
+  it('写前纠偏只接受可变 Brief 字段补丁', () => {
+    expect(chapterBriefPatchValidator(2)({
+      chapterIndex: 2,
+      globalPosition: '第二章对话验证',
+      foreshadowActions: ['周弥只公开多次，不公开十三次']
+    }).ok).toBe(true)
+
+    expect(chapterBriefPatchValidator(2)({
+      chapterIndex: 2,
+      globalPosition: '第二章对话验证',
+      foreshadowActions: [],
+      mustHappen: ['擅自增加硬事件']
+    }).ok).toBe(false)
+  })
+
   it('接受完整 ChapterBrief，拒绝缺失角色知识边界', () => {
     const valid = {
       chapterIndex: 1,

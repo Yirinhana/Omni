@@ -73,7 +73,9 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('提前出现未来日期戳')
     expect(prompt).toContain('删除未来日期戳')
     expect(prompt).toContain(chapter.hook)
-    expect(request.system).toContain('固定章契约优先级最高')
+    expect(request.system).toContain('可变字段补丁')
+    expect(prompt).toContain('只输出 chapterIndex、globalPosition、foreshadowActions')
+    expect(prompt).toContain('无需修改时必须逐字逐项照录原值')
   })
 
   it('史官只看到不透明禁揭标识，不看到锁定真相正文', () => {
