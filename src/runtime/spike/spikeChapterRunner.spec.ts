@@ -25,7 +25,10 @@ function responseFor(
   mergeCalls: { value: number },
   preflightNeedsCorrection: boolean,
   preflightCalls: { value: number },
-  preflightStaysRejected: boolean
+  preflightStaysRejected: boolean,
+  initialRejected: boolean,
+  firstRevisionMechanicalFailure: boolean,
+  revisionCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -65,17 +68,23 @@ function responseFor(
     }
   }
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
+    const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
+    if (isRevision) revisionCalls.value += 1
+    const chapterText = isRevision && firstRevisionMechanicalFailure && revisionCalls.value === 1
+      ? `${prose()}\n\n他像处理器一样精确计算锈层。`
+      : prose()
     return {
       chapterIndex: 1,
       title: chapter.title,
-      chapter: prose(),
+      chapter: chapterText,
       summary: '林砚确认钥匙在一夜之间重新生锈，并留下可复查的锈样。',
       changes: ['保存锈样', '决定核对旧照片']
     }
   }
   if (system.includes('你是砚秋')) {
     mergeCalls.value += 1
-    const approved = !(finalRejected && mergeCalls.value >= 2)
+    const approved = !(initialRejected && mergeCalls.value === 1)
+      && !(finalRejected && mergeCalls.value >= 2)
     return {
       chapterIndex: 1,
       approved,
@@ -116,7 +125,9 @@ function responseFor(
 async function setup(
   finalRejected = false,
   preflightNeedsCorrection = false,
-  preflightStaysRejected = false
+  preflightStaysRejected = false,
+  initialRejected = false,
+  firstRevisionMechanicalFailure = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -138,6 +149,7 @@ async function setup(
   const invocations: SubagentStreamRequest[] = []
   const mergeCalls = { value: 0 }
   const preflightCalls = { value: 0 }
+  const revisionCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -150,7 +162,10 @@ async function setup(
             mergeCalls,
             preflightNeedsCorrection,
             preflightCalls,
-            preflightStaysRejected
+            preflightStaysRejected,
+            initialRejected,
+            firstRevisionMechanicalFailure,
+            revisionCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -180,6 +195,7 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'final-supervision')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
     expect(state?.snapshot.version).toBe(1)
     expect(state?.assets?.chapters).toHaveLength(1)
     expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
@@ -196,7 +212,8 @@ describe('runSpikeChapter', () => {
 
     expect(result.report.status).toBe('failed')
     expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
-    expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('failed')
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
@@ -226,6 +243,21 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
+  })
+
+  it('首轮返修留下机械高危项时强制进入第二轮并重新审查', async () => {
+    const { result, state, invocations } = await setup(false, false, false, true, true)
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.artifacts['final-mechanical']).toMatchObject({ approved: false })
+    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'last-continuity')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'last-supervision')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
+    expect(invocations.filter(request => (
+      request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
+    ))).toHaveLength(2)
+    expect(state?.snapshot.version).toBe(1)
   })
 
   it('固定样本的五章覆盖类型保持完整', () => {

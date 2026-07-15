@@ -219,7 +219,8 @@ export function buildMergeRequest(
   text: ChapterTextArtifact,
   reviews: SpikeReviewArtifact[],
   attempt: TaskRequestContext,
-  finalPass = false
+  finalPass = false,
+  mechanical?: SpikeMechanicalArtifact
 ): SubagentStreamRequest {
   return request(
     `你是砚秋，听雪庐主人，也是唯一最终创作决策者。${finalPass ? '这是返修后的最终门禁。' : '汇合序监与监制的独立意见。'}你必须自己核验证据，不能机械投票；人物行为逻辑、锁定事实、信息边界和终局方向优先。`,
@@ -227,7 +228,9 @@ export function buildMergeRequest(
       `【ChapterBrief】\n${json(brief)}`,
       `【当前正文】\n${json(text)}`,
       `【独立审查】\n${json(reviews)}`,
+      mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
       `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      mechanical ? '程序机械检查中的 blocker 或 high 必须进入 requiredRevisions，并将 approved 设为 false；不得以文风判断覆盖确定性门禁。' : '',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -268,7 +271,7 @@ function request(
     messages: [{ role: 'user', content: prompt }],
     temperature: attempt.plan.kind === 'repair' ? 0.2 : undefined,
     maxTokens,
-    timeoutMs: 1_800_000,
+    timeoutMs: 600_000,
     transportRetries: 1
   }
 }

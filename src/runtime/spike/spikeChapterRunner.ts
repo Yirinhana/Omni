@@ -206,7 +206,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     sourceStage: 'edit' | 'revision' | 'second-revision',
     reviewStages: [string, string],
     finalPass: boolean,
-    terminal = false
+    mechanicalStage?: 'final-mechanical' | 'last-mechanical'
   ) => async (context: SpikeStageContext) => {
     const result = await runStructured({
       stageId,
@@ -219,12 +219,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         context.get<ChapterTextArtifact>(sourceStage),
         reviewStages.map(id => context.get<SpikeReviewArtifact>(id)),
         attempt,
-        finalPass
+        finalPass,
+        mechanicalStage ? context.get<SpikeMechanicalArtifact>(mechanicalStage) : undefined
       )
     })
-    if (terminal && !result.artifact.approved) {
-      throw new Error(`final gate rejected chapter ${chapter.index}: ${result.artifact.summary}`)
-    }
     return result
   }
 
@@ -366,17 +364,22 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         text: context.get<ChapterTextArtifact>('revision'),
         prior: options.prior
       })
-      if (!result.approved) {
-        const blocking = result.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
-        throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
-      }
       return { artifact: result }
     },
     finalContinuity: reviewStage('final-continuity', 'continuity', 'revision', 'continuity'),
     finalSupervision: reviewStage('final-supervision', 'supervision', 'revision', 'auditor'),
-    finalMergeReviews: mergeStage('final-merge', 'revision', ['final-continuity', 'final-supervision'], true),
+    finalMergeReviews: mergeStage(
+      'final-merge',
+      'revision',
+      ['final-continuity', 'final-supervision'],
+      true,
+      'final-mechanical'
+    ),
     secondRevision: async (context: SpikeStageContext) => {
-      const decision = context.get<ReviewMergeArtifact>('final-merge')
+      const decision = decisionWithMechanical(
+        context.get<ReviewMergeArtifact>('final-merge'),
+        context.get<SpikeMechanicalArtifact>('final-mechanical')
+      )
       if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('revision') }
       return runStructured({
         stageId: 'second-revision',
@@ -398,26 +401,22 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         text: context.get<ChapterTextArtifact>('second-revision'),
         prior: options.prior
       })
-      if (!result.approved) {
-        const blocking = result.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
-        throw new Error(`last mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
-      }
       return { artifact: result }
     },
     lastContinuity: async (context: SpikeStageContext) => {
-      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+      if (!needsSecondRevision(context)) {
         return { artifact: context.get<SpikeReviewArtifact>('final-continuity') }
       }
       return reviewStage('last-continuity', 'continuity', 'second-revision', 'continuity')(context)
     },
     lastSupervision: async (context: SpikeStageContext) => {
-      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+      if (!needsSecondRevision(context)) {
         return { artifact: context.get<SpikeReviewArtifact>('final-supervision') }
       }
       return reviewStage('last-supervision', 'supervision', 'second-revision', 'auditor')(context)
     },
     lastMergeReviews: async (context: SpikeStageContext) => {
-      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+      if (!needsSecondRevision(context)) {
         return { artifact: context.get<ReviewMergeArtifact>('final-merge') }
       }
       return mergeStage(
@@ -425,8 +424,20 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         'second-revision',
         ['last-continuity', 'last-supervision'],
         true,
-        true
+        'last-mechanical'
       )(context)
+    },
+    qualityGate: async (context: SpikeStageContext) => {
+      const mechanical = context.get<SpikeMechanicalArtifact>('last-mechanical')
+      if (!mechanical.approved) {
+        const blocking = mechanical.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+        throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
+      }
+      const decision = context.get<ReviewMergeArtifact>('last-merge')
+      if (!decision.approved) {
+        throw new Error(`final gate rejected chapter ${chapter.index}: ${decision.summary}`)
+      }
+      return { artifact: { approved: true } }
     },
     commit: async (context: SpikeStageContext) => {
       const committed = await commitChapter(options, context, now())
@@ -497,6 +508,34 @@ function emptyAssets(): SpikeBookAssets {
       lockedEndingIds: SPIKE_SAMPLE_BOOK.lockedEndings.map(item => item.id)
     },
     chapters: []
+  }
+}
+
+function needsSecondRevision(context: SpikeStageContext): boolean {
+  return !context.get<ReviewMergeArtifact>('final-merge').approved
+    || !context.get<SpikeMechanicalArtifact>('final-mechanical').approved
+}
+
+function decisionWithMechanical(
+  decision: ReviewMergeArtifact,
+  mechanical: SpikeMechanicalArtifact
+): ReviewMergeArtifact {
+  const blocking = mechanical.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+  if (blocking.length === 0) return decision
+  const existing = new Set(decision.requiredRevisions.map(item => item.code))
+  return {
+    ...decision,
+    approved: false,
+    summary: `${decision.summary}；程序机械门禁另有 ${blocking.length} 项必须修复。`,
+    requiredRevisions: [
+      ...decision.requiredRevisions,
+      ...blocking.filter(item => !existing.has(item.code)).map(item => ({
+        code: item.code,
+        target: '完整正文',
+        evidence: item.evidence,
+        instruction: item.fix
+      }))
+    ]
   }
 }
 

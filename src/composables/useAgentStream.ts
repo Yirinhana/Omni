@@ -185,6 +185,8 @@ export function useAgentStream() {
     workspace?: string
   ): Promise<AgentStreamResult> {
     cleanup()
+    attemptStartedMs = Date.now()
+    firstSignalMs = null
     const attemptVersion = invocationVersion
 
     const absoluteMaxMs = timeoutMs || MAX_TOTAL_MS
@@ -348,7 +350,7 @@ export function useAgentStream() {
     error.value = null
     isStreaming.value = false
     currentTaskId.value = null
-    attemptStartedMs = Date.now()
+    attemptStartedMs = 0
     firstSignalMs = null
     currentStreamId.value = null
   }
@@ -361,6 +363,8 @@ export function useAgentStream() {
     isStreaming.value = false
     currentTaskId.value = null
     currentStreamId.value = null
+    attemptStartedMs = 0
+    firstSignalMs = null
   }
 
   return { content, isStreaming, error, invokeStream, cleanup, cancel, reset, currentTaskId, currentStreamId }

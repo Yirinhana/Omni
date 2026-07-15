@@ -108,6 +108,14 @@ describe('spike stage schemas', () => {
     })
     expect(short.ok).toBe(false)
     if (!short.ok) expect(short.issues.some(issue => issue.message.includes('截断'))).toBe(true)
+
+    expect(chapterTextValidator(3, '没有编号的站台', 4)({
+      chapterIndex: 3,
+      title: '没有编号的站台',
+      chapter: '甲 乙\n\n丙',
+      summary: '空白不计入长度。',
+      changes: ['无']
+    }).ok).toBe(false)
   })
 
   it('审查不通过时必须给证据和定向修法', () => {

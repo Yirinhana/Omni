@@ -206,6 +206,7 @@ export interface ChapterSpikeWorkers {
   lastContinuity: ChapterDagNode['run']
   lastSupervision: ChapterDagNode['run']
   lastMergeReviews: ChapterDagNode['run']
+  qualityGate: ChapterDagNode['run']
   commit: ChapterDagNode['run']
 }
 
@@ -243,7 +244,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('last-continuity', '末轮序监复核', ['last-mechanical'], workers.lastContinuity),
     node('last-supervision', '末轮监制复核', ['last-mechanical'], workers.lastSupervision),
     node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision'], workers.lastMergeReviews),
-    node('commit', '实验章节提交', ['last-merge'], workers.commit)
+    node('quality-gate', '末轮确定性质量门禁', ['last-merge'], workers.qualityGate),
+    node('commit', '实验章节提交', ['quality-gate'], workers.commit)
   ]
 }
 

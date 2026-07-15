@@ -213,7 +213,8 @@ export function chapterTextValidator(
     if (!data) return failed(issues)
     expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
     expectExactString(data.title, expectedTitle, '$.title', issues)
-    if (typeof data.chapter !== 'string' || data.chapter.trim().length < minCharacters) {
+    const effectiveCharacters = typeof data.chapter === 'string' ? data.chapter.replace(/\s/g, '').length : 0
+    if (effectiveCharacters < minCharacters) {
       issue(issues, '$.chapter', `正文不得少于 ${minCharacters} 字符，疑似截断或半成品`)
     }
     expectNonEmptyString(data.summary, '$.summary', issues)
