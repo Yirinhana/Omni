@@ -6,6 +6,8 @@ import type {
 
 export type SpikeSeverity = 'blocker' | 'high' | 'medium' | 'low' | 'info'
 
+export const REVISION_EVIDENCE_PLACEHOLDER = '返修后正文中落实该指令的具体句子或事件'
+
 export interface SpikeFinding {
   severity: SpikeSeverity
   code: string
@@ -49,18 +51,19 @@ export interface RoleSimulationArtifact {
   dialogueIntent: string
 }
 
+export interface RevisionReceipt {
+  code: string
+  applied: boolean
+  evidence: string
+}
+
 export interface ChapterTextArtifact {
   chapterIndex: number
   title: string
   chapter: string
   summary: string
   changes: string[]
-}
-
-export interface RevisionReceipt {
-  code: string
-  applied: boolean
-  evidence: string
+  revisionReceipts?: RevisionReceipt[]
 }
 
 export interface RevisionTextArtifact extends ChapterTextArtifact {
@@ -274,6 +277,9 @@ export function revisionTextValidator(
           issue(issues, `$.revisionReceipts[${index}].applied`, '必须为 true；未执行的裁决不得消耗返修轮次')
         }
         expectNonEmptyString(item.evidence, `$.revisionReceipts[${index}].evidence`, issues)
+        if (typeof item.evidence === 'string' && item.evidence.trim() === REVISION_EVIDENCE_PLACEHOLDER) {
+          issue(issues, `$.revisionReceipts[${index}].evidence`, '不得复制输出占位语，必须给出返修后正文中的实际证据')
+        }
       })
       expectExactSet(codes, requiredCodes, '$.revisionReceipts[*].code', issues)
       if (codes.length !== new Set(codes).size) {

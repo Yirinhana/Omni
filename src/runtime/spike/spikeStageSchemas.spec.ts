@@ -157,10 +157,44 @@ describe('spike stage schemas', () => {
     expect(validator({
       ...base,
       revisionReceipts: [
+        { code: 'RESTORE_RUST_EVIDENCE', applied: true, evidence: '第一处锈粉' },
+        { code: 'RESTORE_RUST_EVIDENCE', applied: true, evidence: '第二处锈粉' }
+      ]
+    }).ok).toBe(false)
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [
+        { code: 'RESTORE_RUST_EVIDENCE', applied: true, evidence: '林砚先看见锈粉' },
+        { code: 'PRESERVE_KNOWLEDGE_BOUNDARY', applied: true, evidence: '把结论压回疑问' },
+        { code: 'UNEXPECTED_REVISION', applied: true, evidence: '额外改写' }
+      ]
+    }).ok).toBe(false)
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [
+        {
+          code: 'RESTORE_RUST_EVIDENCE',
+          applied: true,
+          evidence: '返修后正文中落实该指令的具体句子或事件'
+        },
+        { code: 'PRESERVE_KNOWLEDGE_BOUNDARY', applied: true, evidence: '把结论压回疑问' }
+      ]
+    }).ok).toBe(false)
+
+    expect(validator({
+      ...base,
+      revisionReceipts: [
         { code: 'RESTORE_RUST_EVIDENCE', applied: true, evidence: '林砚先看见锈粉' },
         { code: 'PRESERVE_KNOWLEDGE_BOUNDARY', applied: true, evidence: '把结论压回疑问' }
       ]
     }).ok).toBe(true)
+
+    expect(revisionTextValidator(3, '没有编号的站台', 4, [])({
+      ...base,
+      revisionReceipts: [{ code: 'UNEXPECTED_REVISION', applied: true, evidence: '额外改写' }]
+    }).ok).toBe(false)
   })
 
   it('审查不通过时必须给证据和定向修法', () => {

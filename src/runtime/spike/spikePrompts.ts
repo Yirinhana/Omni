@@ -9,7 +9,10 @@ import type {
   SpikeReviewArtifact,
   SpikeReviewDimension
 } from './spikeStageSchemas'
-import { minimumPublishableChapterCharacters } from './spikeStageSchemas'
+import {
+  REVISION_EVIDENCE_PLACEHOLDER,
+  minimumPublishableChapterCharacters
+} from './spikeStageSchemas'
 import {
   SPIKE_SAMPLE_BOOK,
   buildChapterCharacterBoundaries,
@@ -410,7 +413,7 @@ function revisionTextShape(
     revisionReceipts: decision.requiredRevisions.map(revision => ({
       code: revision.code,
       applied: true,
-      evidence: '返修后正文中落实该指令的具体句子或事件'
+      evidence: REVISION_EVIDENCE_PLACEHOLDER
     }))
   }
 }
