@@ -52,4 +52,37 @@ describe('telemetryFromTaskResult', () => {
       costCny: 0.12
     })
   })
+
+  it('把语法失败后重新调用模型计入语法修复任务', () => {
+    const result: TaskExecutionResult<{ approved: true }> = {
+      task: {
+        taskId: 'merge-1', runId: 'run-1', taskVersion: 1, bookId: 'book-1', batchId: 'batch-1',
+        phase: 'merge', objective: '汇合', artifactRefs: [], constraints: [], toolGrant: [],
+        modelRole: 'concierge', createdAt: '2026-07-15T00:00:00.000Z'
+      },
+      status: 'completed',
+      value: { approved: true },
+      validationErrors: [],
+      attempts: [
+        {
+          attemptId: 'a1', modelRole: 'concierge', kind: 'primary',
+          startedAt: '', finishedAt: '', durationMs: 1, outcome: 'invalid-result',
+          failureKind: 'syntax', validationErrors: ['未找到完整 JSON'], repairCount: 0, retryCount: 0,
+          rawRef: 'a1.txt'
+        },
+        {
+          attemptId: 'a2', modelRole: 'concierge', kind: 'repair',
+          startedAt: '', finishedAt: '', durationMs: 1, outcome: 'completed',
+          validationErrors: [], repairCount: 0, retryCount: 1, rawRef: 'a2.txt'
+        }
+      ]
+    }
+
+    expect(telemetryFromTaskResult(result)).toMatchObject({
+      attemptCount: 2,
+      firstPassSuccessCount: 0,
+      syntaxRepairCount: 1,
+      semanticRetryCount: 0
+    })
+  })
 })

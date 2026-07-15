@@ -3,6 +3,7 @@ import {
   chapterBriefValidator,
   chapterTextValidator,
   revisionTextValidator,
+  revisionComplianceValidator,
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator
@@ -250,5 +251,47 @@ describe('spike stage schemas', () => {
       retainedStrengths: ['结构']
     })
     expect(placeholder.ok).toBe(false)
+  })
+
+  it('返修合规核验只能引用原始裁决编码', () => {
+    const validator = revisionComplianceValidator(2, ['REMOVE_DAD_KNOWLEDGE'])
+    expect(validator({
+      chapterIndex: 2,
+      approved: false,
+      summary: '原裁决尚未落实',
+      requiredRevisions: [{
+        code: 'REMOVE_DAD_KNOWLEDGE',
+        target: '父亲用手习惯',
+        evidence: '正文仍有相关推断',
+        instruction: '按原裁决删除'
+      }],
+      retainedStrengths: ['其余内容未动']
+    }).ok).toBe(true)
+
+    expect(validator({
+      chapterIndex: 2,
+      approved: false,
+      summary: '发明了新问题',
+      requiredRevisions: [{
+        code: 'NEW_STYLE_ISSUE',
+        target: '全文',
+        evidence: '新意见',
+        instruction: '额外重写'
+      }],
+      retainedStrengths: ['原裁决']
+    }).ok).toBe(false)
+
+    expect(validator({
+      chapterIndex: 2,
+      approved: true,
+      summary: '自相矛盾',
+      requiredRevisions: [{
+        code: 'REMOVE_DAD_KNOWLEDGE',
+        target: '父亲用手习惯',
+        evidence: '仍未删除',
+        instruction: '继续删除'
+      }],
+      retainedStrengths: ['其余内容未动']
+    }).ok).toBe(false)
   })
 })

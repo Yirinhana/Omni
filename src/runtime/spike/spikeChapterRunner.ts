@@ -31,6 +31,7 @@ import {
   buildPreflightArbitrationRequest,
   buildPreflightRequest,
   buildRevisionRequest,
+  buildRevisionVerificationRequest,
   buildReviewRequest,
   buildRoleSimulationRequest,
   type SpikeMechanicalArtifact,
@@ -47,6 +48,7 @@ import {
   chapterBriefValidator,
   chapterTextValidator,
   minimumCompleteChapterCharacters,
+  revisionComplianceValidator,
   revisionTextValidator,
   reviewMergeValidator,
   reviewValidator,
@@ -190,7 +192,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   const reviewStage = (
     stageId: string,
     dimension: 'continuity' | 'supervision',
-    sourceStage: 'edit' | 'revision' | 'second-revision',
+    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
     modelRole: 'continuity' | 'auditor'
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
@@ -209,7 +211,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const mergeStage = (
     stageId: string,
-    sourceStage: 'edit' | 'revision' | 'second-revision',
+    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
     reviewStages: [string, string],
     finalPass: boolean,
     mechanicalStage?: 'final-mechanical' | 'last-mechanical'
@@ -231,6 +233,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     })
     return result
   }
+
+  const secondRevisionDecision = (context: SpikeStageContext) => decisionWithMechanical(
+    context.get<ReviewMergeArtifact>('final-merge'),
+    context.get<SpikeMechanicalArtifact>('final-mechanical')
+  )
 
   const workers = {
     brief: async () => runStructured({
@@ -473,29 +480,81 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
     },
+    revisionVerification: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('review-merge')
+      if (decision.approved) {
+        return {
+          artifact: {
+            chapterIndex: chapter.index,
+            approved: true,
+            summary: '首轮砚秋裁决无需返修。',
+            requiredRevisions: [],
+            retainedStrengths: ['校书稿可直接进入质量复审']
+          } satisfies ReviewMergeArtifact
+        }
+      }
+      return runStructured({
+        stageId: 'revision-verification',
+        objective: '逐项核验首轮返修是否真实落实砚秋裁决',
+        modelRole: 'auditor',
+        validate: revisionComplianceValidator(
+          chapter.index,
+          decision.requiredRevisions.map(item => item.code)
+        ),
+        buildRequest: attempt => buildRevisionVerificationRequest(
+          chapter.index,
+          decision,
+          context.get<ChapterTextArtifact>('revision'),
+          attempt
+        )
+      })
+    },
+    revisionComplianceRepair: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('review-merge')
+      const verification = context.get<ReviewMergeArtifact>('revision-verification')
+      if (decision.approved || verification.approved) {
+        return { artifact: context.get<ChapterTextArtifact>('revision') }
+      }
+      return runStructured({
+        stageId: 'revision-compliance-repair',
+        objective: '在首轮内补齐未真实落实的砚秋返修指令',
+        modelRole: 'chronicler',
+        validate: revisionTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumCompleteChapterCharacters(chapter.targetCharacters),
+          decision.requiredRevisions.map(item => item.code)
+        ),
+        buildRequest: attempt => buildRevisionRequest(
+          chapter.index,
+          effectiveBrief(context),
+          context.get<ChapterTextArtifact>('revision'),
+          decision,
+          attempt,
+          verification
+        )
+      })
+    },
     finalMechanical: async (context: SpikeStageContext) => {
       const result = inspectSpikeChapter({
         chapterIndex: chapter.index,
-        text: context.get<ChapterTextArtifact>('revision'),
+        text: context.get<ChapterTextArtifact>('revision-compliance-repair'),
         prior: options.prior
       })
       return { artifact: result }
     },
-    finalContinuity: reviewStage('final-continuity', 'continuity', 'revision', 'continuity'),
-    finalSupervision: reviewStage('final-supervision', 'supervision', 'revision', 'auditor'),
+    finalContinuity: reviewStage('final-continuity', 'continuity', 'revision-compliance-repair', 'continuity'),
+    finalSupervision: reviewStage('final-supervision', 'supervision', 'revision-compliance-repair', 'auditor'),
     finalMergeReviews: mergeStage(
       'final-merge',
-      'revision',
+      'revision-compliance-repair',
       ['final-continuity', 'final-supervision'],
       true,
       'final-mechanical'
     ),
     secondRevision: async (context: SpikeStageContext) => {
-      const decision = decisionWithMechanical(
-        context.get<ReviewMergeArtifact>('final-merge'),
-        context.get<SpikeMechanicalArtifact>('final-mechanical')
-      )
-      if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('revision') }
+      const decision = secondRevisionDecision(context)
+      if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('revision-compliance-repair') }
       return runStructured({
         stageId: 'second-revision',
         objective: '执行砚秋第二轮裁定的有限返修',
@@ -509,16 +568,71 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
-          context.get<ChapterTextArtifact>('revision'),
+          context.get<ChapterTextArtifact>('revision-compliance-repair'),
           decision,
           attempt
+        )
+      })
+    },
+    secondRevisionVerification: async (context: SpikeStageContext) => {
+      const decision = secondRevisionDecision(context)
+      if (decision.approved) {
+        return {
+          artifact: {
+            chapterIndex: chapter.index,
+            approved: true,
+            summary: '第二轮裁决无需返修。',
+            requiredRevisions: [],
+            retainedStrengths: ['首轮返修稿可直接进入末轮门禁']
+          } satisfies ReviewMergeArtifact
+        }
+      }
+      return runStructured({
+        stageId: 'second-revision-verification',
+        objective: '逐项核验末轮返修是否真实落实砚秋裁决',
+        modelRole: 'auditor',
+        validate: revisionComplianceValidator(
+          chapter.index,
+          decision.requiredRevisions.map(item => item.code)
+        ),
+        buildRequest: attempt => buildRevisionVerificationRequest(
+          chapter.index,
+          decision,
+          context.get<ChapterTextArtifact>('second-revision'),
+          attempt
+        )
+      })
+    },
+    secondRevisionComplianceRepair: async (context: SpikeStageContext) => {
+      const decision = secondRevisionDecision(context)
+      const verification = context.get<ReviewMergeArtifact>('second-revision-verification')
+      if (decision.approved || verification.approved) {
+        return { artifact: context.get<ChapterTextArtifact>('second-revision') }
+      }
+      return runStructured({
+        stageId: 'second-revision-compliance-repair',
+        objective: '在末轮内补齐未真实落实的砚秋返修指令',
+        modelRole: 'chronicler',
+        validate: revisionTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumCompleteChapterCharacters(chapter.targetCharacters),
+          decision.requiredRevisions.map(item => item.code)
+        ),
+        buildRequest: attempt => buildRevisionRequest(
+          chapter.index,
+          effectiveBrief(context),
+          context.get<ChapterTextArtifact>('second-revision'),
+          decision,
+          attempt,
+          verification
         )
       })
     },
     lastMechanical: async (context: SpikeStageContext) => {
       const result = inspectSpikeChapter({
         chapterIndex: chapter.index,
-        text: context.get<ChapterTextArtifact>('second-revision'),
+        text: context.get<ChapterTextArtifact>('second-revision-compliance-repair'),
         prior: options.prior
       })
       return { artifact: result }
@@ -527,13 +641,13 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       if (!needsSecondRevision(context)) {
         return { artifact: context.get<SpikeReviewArtifact>('final-continuity') }
       }
-      return reviewStage('last-continuity', 'continuity', 'second-revision', 'continuity')(context)
+      return reviewStage('last-continuity', 'continuity', 'second-revision-compliance-repair', 'continuity')(context)
     },
     lastSupervision: async (context: SpikeStageContext) => {
       if (!needsSecondRevision(context)) {
         return { artifact: context.get<SpikeReviewArtifact>('final-supervision') }
       }
-      return reviewStage('last-supervision', 'supervision', 'second-revision', 'auditor')(context)
+      return reviewStage('last-supervision', 'supervision', 'second-revision-compliance-repair', 'auditor')(context)
     },
     lastMergeReviews: async (context: SpikeStageContext) => {
       if (!needsSecondRevision(context)) {
@@ -541,7 +655,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       }
       return mergeStage(
         'last-merge',
-        'second-revision',
+        'second-revision-compliance-repair',
         ['last-continuity', 'last-supervision'],
         true,
         'last-mechanical'
@@ -592,9 +706,9 @@ async function commitChapter(
     edited: context.get('edit'),
     initialReviews: [context.get('continuity'), context.get('supervision')],
     initialDecision: context.get('review-merge'),
-    firstRevision: context.get('revision'),
+    firstRevision: context.get('revision-compliance-repair'),
     secondDecision: context.get('final-merge'),
-    finalText: context.get('second-revision'),
+    finalText: context.get('second-revision-compliance-repair'),
     finalMechanical: context.get('last-mechanical'),
     finalReviews: [context.get('last-continuity'), context.get('last-supervision')],
     finalDecision: context.get('last-merge')

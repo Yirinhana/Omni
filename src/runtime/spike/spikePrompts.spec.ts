@@ -7,6 +7,7 @@ import {
   buildEditRequest,
   buildMergeRequest,
   buildRevisionRequest,
+  buildRevisionVerificationRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -233,5 +234,57 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应')
     expect(prompt).toContain('RESTORE_RUST_EVIDENCE')
     expect(prompt).toContain('返修后正文中落实该指令的具体句子或事件')
+  })
+
+  it('返修合规核验只允许核对原始裁决并可驱动同轮补修', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[1]
+    const decision = {
+      chapterIndex: chapter.index,
+      approved: false,
+      summary: '触觉描写超界',
+      requiredRevisions: [{
+        code: 'TACTILE_SENSE_BEYOND_ABILITY',
+        target: '桌腿触觉',
+        evidence: '仍在推断物件历史',
+        instruction: '只保留物理刺痛'
+      }],
+      retainedStrengths: ['碗底磨痕']
+    }
+    const text = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '完整正文。'.repeat(400),
+      summary: '查看早餐碗',
+      changes: ['周弥加入调查'],
+      revisionReceipts: [{
+        code: 'TACTILE_SENSE_BEYOND_ABILITY',
+        applied: true,
+        evidence: '已删除越界描写'
+      }]
+    }
+    const verification = buildRevisionVerificationRequest(chapter.index, decision, text, primary)
+
+    expect(verification.system).toContain('返修合规核验侍从')
+    expect(verification.messages[0].content).toContain('TACTILE_SENSE_BEYOND_ABILITY')
+    expect(verification.messages[0].content).toContain('不得创造原裁决之外的编码')
+
+    const repair = buildRevisionRequest(chapter.index, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '第二章',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }, text, decision, primary, {
+      ...decision,
+      summary: '回执与正文不一致'
+    })
+    expect(repair.messages[0].content).toContain('【返修合规核验】')
+    expect(repair.messages[0].content).toContain('回执与正文不一致')
   })
 })

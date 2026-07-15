@@ -21,7 +21,18 @@ function prose(): string {
 
 function requiredRevisionCodes(prompt: string): string[] {
   const start = prompt.indexOf('【砚秋裁决】')
-  const end = prompt.indexOf('【当前正文】', start)
+  const end = [
+    prompt.indexOf('【返修合规核验】', start),
+    prompt.indexOf('【当前正文】', start)
+  ].filter(index => index >= 0).sort((left, right) => left - right)[0] ?? -1
+  if (start < 0 || end < 0) return []
+  return [...prompt.slice(start, end).matchAll(/"code":\s*"([^"]+)"/g)]
+    .map(match => match[1])
+}
+
+function originalRevisionCodes(prompt: string): string[] {
+  const start = prompt.indexOf('【原始砚秋裁决】')
+  const end = prompt.indexOf('【待验收返修正文】', start)
   if (start < 0 || end < 0) return []
   return [...prompt.slice(start, end).matchAll(/"code":\s*"([^"]+)"/g)]
     .map(match => match[1])
@@ -40,7 +51,9 @@ function responseFor(
   preflightArbitrationRejected: boolean,
   firstRevisionReceiptIncomplete: boolean,
   preflightArbitrationRejectOnce: boolean,
-  preflightArbitrationCalls: { value: number }
+  preflightArbitrationCalls: { value: number },
+  revisionComplianceRejectOnce: boolean,
+  revisionComplianceCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -73,6 +86,23 @@ function responseFor(
       actions: [{ action: '留下物证', motive: '需要可复查证据', trigger: '看见异常锈迹', expectedConsequence: '稍后能够对照' }],
       unacceptableActions: ['凭空猜中隐藏机制'],
       dialogueIntent: '确认对方掌握的事实'
+    }
+  }
+  if (system.includes('返修合规核验')) {
+    revisionComplianceCalls.value += 1
+    const codes = originalRevisionCodes(prompt)
+    const rejected = revisionComplianceRejectOnce && revisionComplianceCalls.value === 1
+    return {
+      chapterIndex: 1,
+      approved: !rejected,
+      summary: rejected ? '回执存在但正文尚未完整落实原裁决' : '原始砚秋裁决均已在正文中落实',
+      requiredRevisions: rejected ? [{
+        code: codes[0],
+        target: '异常解释',
+        evidence: '正文仍保留越界解释',
+        instruction: '严格按原裁决删除越界解释'
+      }] : [],
+      retainedStrengths: ['已落实的裁决不得回退']
     }
   }
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
@@ -166,7 +196,8 @@ async function setup(
   firstRevisionMechanicalFailure = false,
   preflightArbitrationRejected = false,
   firstRevisionReceiptIncomplete = false,
-  preflightArbitrationRejectOnce = false
+  preflightArbitrationRejectOnce = false,
+  revisionComplianceRejectOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -190,6 +221,7 @@ async function setup(
   const preflightCalls = { value: 0 }
   const revisionCalls = { value: 0 }
   const preflightArbitrationCalls = { value: 0 }
+  const revisionComplianceCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -209,7 +241,9 @@ async function setup(
             preflightArbitrationRejected,
             firstRevisionReceiptIncomplete,
             preflightArbitrationRejectOnce,
-            preflightArbitrationCalls
+            preflightArbitrationCalls,
+            revisionComplianceRejectOnce,
+            revisionComplianceCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -357,6 +391,31 @@ describe('runSpikeChapter', () => {
     expect(result.report.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(2)
     expect(invocations.some(request => request.messages[0].content.includes('必须严格覆盖：KNOWLEDGE_BOUNDARY'))).toBe(true)
+    expect(state?.assets?.chapters[0].firstRevision).toMatchObject({
+      revisionReceipts: [{ code: 'KNOWLEDGE_BOUNDARY', applied: true }]
+    })
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('返修回执与正文不一致时在同一轮执行一次合规补修', async () => {
+    const { result, state, invocations } = await setup(
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'revision-verification')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBe(1)
+    expect(invocations.filter(request => (
+      request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
+    ))).toHaveLength(2)
     expect(state?.assets?.chapters[0].firstRevision).toMatchObject({
       revisionReceipts: [{ code: 'KNOWLEDGE_BOUNDARY', applied: true }]
     })

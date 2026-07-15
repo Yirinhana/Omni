@@ -357,6 +357,30 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
   }
 }
 
+export function revisionComplianceValidator(
+  expectedChapter: number,
+  assignedCodes: string[]
+): StructuredValidator<ReviewMergeArtifact> {
+  const validateMerge = reviewMergeValidator(expectedChapter)
+  return value => {
+    const mergeResult = validateMerge(value)
+    if (!mergeResult.ok) return mergeResult
+
+    const issues: StructuredValidationIssue[] = []
+    const assigned = new Set(assignedCodes)
+    if (mergeResult.value.approved && mergeResult.value.requiredRevisions.length > 0) {
+      issue(issues, '$.requiredRevisions', '合规核验通过时不得保留返修项')
+    }
+    mergeResult.value.requiredRevisions.forEach((revision, index) => {
+      if (!assigned.has(revision.code)) {
+        issue(issues, `$.requiredRevisions[${index}].code`, '只能引用原始砚秋裁决中的返修编码')
+      }
+    })
+
+    return issues.length > 0 ? failed(issues) : mergeResult
+  }
+}
+
 function validateFindings(
   value: unknown,
   path: string,

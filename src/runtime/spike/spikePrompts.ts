@@ -290,7 +290,8 @@ export function buildRevisionRequest(
   brief: ChapterBriefArtifact,
   text: ChapterTextArtifact,
   decision: ReviewMergeArtifact,
-  attempt: TaskRequestContext
+  attempt: TaskRequestContext,
+  compliance?: ReviewMergeArtifact
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   const currentCharacters = effectiveCharacters(text.chapter)
@@ -300,6 +301,7 @@ export function buildRevisionRequest(
     [
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【砚秋裁决】\n${json(decision)}`,
+      compliance ? `【返修合规核验】\n${json(compliance)}` : '',
       `【当前正文】\n${json(text)}`,
       `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。章级约束中的 mustHappen 必须全部保留或落实。`,
       'revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应，不得漏项、合并或新增。每项 applied 必须为 true，evidence 必须引用返修后正文中实际落实该指令的句子或事件；若尚未落实，先修改正文再填写回执。回执不是审查结论，后续侍从仍会独立复核。',
@@ -308,6 +310,26 @@ export function buildRevisionRequest(
     ].filter(Boolean).join('\n\n'),
     attempt,
     Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
+export function buildRevisionVerificationRequest(
+  chapterIndex: number,
+  decision: ReviewMergeArtifact,
+  text: ChapterTextArtifact,
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  return request(
+    '你是听雪庐返修合规核验侍从。你只核对砚秋已下达的 requiredRevisions 是否真实落实到当前正文，不评价新问题、不扩写标准、不因个人文风偏好拒绝。回执只是待核证声明，必须以正文实际内容为准。',
+    [
+      `【原始砚秋裁决】\n${json(decision)}`,
+      `【待验收返修正文】\n${json(text)}`,
+      `【输出结构】\n${json(revisionComplianceShape(chapterIndex))}`,
+      `逐项核对这些原始编码：${decision.requiredRevisions.map(item => item.code).join('、')}。若全部真实落实，approved=true 且 requiredRevisions=[]。若有任何一项只写了回执却未完整落实，approved=false，并在 requiredRevisions 中逐项沿用原始 code；target、evidence 和 instruction 必须指出当前正文尚未落实之处。不得创造原裁决之外的编码。`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
   )
 }
 
@@ -438,6 +460,16 @@ function reviewMergeShape(chapterIndex: number): ReviewMergeArtifact {
     summary: '砚秋汇合裁决',
     requiredRevisions: [{ code: 'EXAMPLE_ISSUE_DO_NOT_COPY', target: '具体段落或事件', evidence: '原文证据', instruction: '不改锁定事实的修订指令' }],
     retainedStrengths: ['返修时必须保留的优点']
+  }
+}
+
+function revisionComplianceShape(chapterIndex: number): ReviewMergeArtifact {
+  return {
+    chapterIndex,
+    approved: true,
+    summary: '逐项核对原始砚秋裁决是否已真实落实到正文',
+    requiredRevisions: [],
+    retainedStrengths: ['已真实落实且不得在合规补修中回退的裁决项']
   }
 }
 

@@ -11,7 +11,9 @@ export function telemetryFromTaskResult<TResult>(
     attemptCount: attempts.length,
     structuredTaskCount: 1,
     firstPassSuccessCount: attempts[0]?.outcome === 'completed' ? 1 : 0,
-    syntaxRepairCount: attempts.some(attempt => attempt.repairCount > 0) ? 1 : 0,
+    syntaxRepairCount: attempts.some(attempt => (
+      attempt.failureKind === 'syntax' || attempt.repairCount > 0
+    )) ? 1 : 0,
     semanticRetryCount: attempts.some(attempt => attempt.failureKind === 'semantic') ? 1 : 0,
     fallbackCount: attempts.filter(attempt => attempt.kind === 'fallback').length,
     inputTokens: attempts.reduce((total, attempt) => total + usageNumber(attempt.usage, 'input'), 0),
