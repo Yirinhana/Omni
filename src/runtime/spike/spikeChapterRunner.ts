@@ -78,6 +78,8 @@ export interface SpikeCommittedChapter {
   edited: ChapterTextArtifact
   initialReviews: SpikeReviewArtifact[]
   initialDecision: ReviewMergeArtifact
+  firstRevision: ChapterTextArtifact
+  secondDecision: ReviewMergeArtifact
   finalText: ChapterTextArtifact
   finalMechanical: SpikeMechanicalArtifact
   finalReviews: SpikeReviewArtifact[]
@@ -171,7 +173,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   const reviewStage = (
     stageId: string,
     dimension: 'continuity' | 'supervision',
-    sourceStage: 'edit' | 'revision',
+    sourceStage: 'edit' | 'revision' | 'second-revision',
     modelRole: 'continuity' | 'auditor'
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
@@ -190,9 +192,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const mergeStage = (
     stageId: string,
-    sourceStage: 'edit' | 'revision',
+    sourceStage: 'edit' | 'revision' | 'second-revision',
     reviewStages: [string, string],
-    finalPass: boolean
+    finalPass: boolean,
+    terminal = false
   ) => async (context: SpikeStageContext) => {
     const result = await runStructured({
       stageId,
@@ -208,7 +211,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         finalPass
       )
     })
-    if (finalPass && !result.artifact.approved) {
+    if (terminal && !result.artifact.approved) {
       throw new Error(`final gate rejected chapter ${chapter.index}: ${result.artifact.summary}`)
     }
     return result
@@ -325,6 +328,59 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     finalContinuity: reviewStage('final-continuity', 'continuity', 'revision', 'continuity'),
     finalSupervision: reviewStage('final-supervision', 'supervision', 'revision', 'auditor'),
     finalMergeReviews: mergeStage('final-merge', 'revision', ['final-continuity', 'final-supervision'], true),
+    secondRevision: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('final-merge')
+      if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('revision') }
+      return runStructured({
+        stageId: 'second-revision',
+        objective: '执行砚秋第二轮裁定的有限返修',
+        modelRole: 'chronicler',
+        validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.65))),
+        buildRequest: attempt => buildRevisionRequest(
+          chapter.index,
+          context.get<ChapterBriefArtifact>('brief'),
+          context.get<ChapterTextArtifact>('revision'),
+          decision,
+          attempt
+        )
+      })
+    },
+    lastMechanical: async (context: SpikeStageContext) => {
+      const result = inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('second-revision'),
+        prior: options.prior
+      })
+      if (!result.approved) {
+        const blocking = result.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+        throw new Error(`last mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
+      }
+      return { artifact: result }
+    },
+    lastContinuity: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+        return { artifact: context.get<SpikeReviewArtifact>('final-continuity') }
+      }
+      return reviewStage('last-continuity', 'continuity', 'second-revision', 'continuity')(context)
+    },
+    lastSupervision: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+        return { artifact: context.get<SpikeReviewArtifact>('final-supervision') }
+      }
+      return reviewStage('last-supervision', 'supervision', 'second-revision', 'auditor')(context)
+    },
+    lastMergeReviews: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('final-merge').approved) {
+        return { artifact: context.get<ReviewMergeArtifact>('final-merge') }
+      }
+      return mergeStage(
+        'last-merge',
+        'second-revision',
+        ['last-continuity', 'last-supervision'],
+        true,
+        true
+      )(context)
+    },
     commit: async (context: SpikeStageContext) => {
       const committed = await commitChapter(options, context, now())
       if (committed.status !== 'committed' && committed.status !== 'already-committed') {
@@ -358,10 +414,12 @@ async function commitChapter(
     edited: context.get('edit'),
     initialReviews: [context.get('continuity'), context.get('supervision')],
     initialDecision: context.get('review-merge'),
-    finalText: context.get('revision'),
-    finalMechanical: context.get('final-mechanical'),
-    finalReviews: [context.get('final-continuity'), context.get('final-supervision')],
-    finalDecision: context.get('final-merge')
+    firstRevision: context.get('revision'),
+    secondDecision: context.get('final-merge'),
+    finalText: context.get('second-revision'),
+    finalMechanical: context.get('last-mechanical'),
+    finalReviews: [context.get('last-continuity'), context.get('last-supervision')],
+    finalDecision: context.get('last-merge')
   }
   const chapters = [
     ...currentAssets.chapters.filter(item => item.chapterIndex !== chapter.index),

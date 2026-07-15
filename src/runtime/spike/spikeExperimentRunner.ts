@@ -117,7 +117,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
       '角色侍从只接收角色私有知识包，不接收终局簿、未来章或他人私念。',
       '每个 task attempt 使用独立 streamId；取消与迟到结果按任务隔离。',
       '同书提交串行，正文、审查资产、版本与回执通过单一可见状态原子切换。',
-      '返修后重新经过机械、序监、监制与砚秋最终门禁。'
+      '最多两次定向返修；每轮后重新经过机械、序监、监制与砚秋门禁，末轮仍不通过则熔断。'
     ]
   }
 

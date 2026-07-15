@@ -102,6 +102,7 @@ export function buildRoleSimulationRequest(
       `【本角色唯一知识包】\n${json(packet)}`,
       `【当前可观察场景】\n${json(publicScene(chapter, packet))}`,
       `【输出结构】\n${json(roleSimulationShape(chapterIndex, roleId))}`,
+      'knownFactsUsed 只能逐字复制“本角色唯一知识包”中的 knownFacts、beliefs 或 privateCues，不得自行概括成新事实。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,

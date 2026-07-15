@@ -68,7 +68,7 @@ function responseFor(request: SubagentStreamRequest, finalRejected: boolean, mer
   }
   if (system.includes('你是砚秋')) {
     mergeCalls.value += 1
-    const approved = !(finalRejected && mergeCalls.value === 2)
+    const approved = !(finalRejected && mergeCalls.value >= 2)
     return {
       chapterIndex: 1,
       approved,
@@ -150,6 +150,7 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'final-continuity')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-supervision')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('completed')
     expect(state?.snapshot.version).toBe(1)
     expect(state?.assets?.chapters).toHaveLength(1)
     expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
@@ -165,7 +166,8 @@ describe('runSpikeChapter', () => {
     const { result, state } = await setup(true)
 
     expect(result.report.status).toBe('failed')
-    expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('failed')
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
