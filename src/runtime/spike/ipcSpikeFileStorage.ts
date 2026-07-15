@@ -8,7 +8,7 @@ export function createIpcSpikeFileStorage(): SpikeFileStorage {
         return await readSharedFile(path)
       } catch (error) {
         const message = String(error)
-        if (/not found|cannot find|os error 2/i.test(message)) return null
+        if (isMissingSpikeFileError(message)) return null
         throw error
       }
     },
@@ -16,4 +16,8 @@ export function createIpcSpikeFileStorage(): SpikeFileStorage {
       await writeSharedFile(path, content)
     }
   }
+}
+
+export function isMissingSpikeFileError(message: string): boolean {
+  return /not found|cannot find|找不到指定的(?:文件|路径)|os error (?:2|3)\b/i.test(message)
 }
