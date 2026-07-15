@@ -91,10 +91,10 @@ const AI_PATTERNS: Array<{
   fix: string
 }> = [
   {
-    regex: /(?:不是|并非)[^。！？\n]{0,48}(?:，|,)?\s*而是/,
-    severity: 'medium',
+    regex: /(?:不是|并非)[^。！？\n]{0,48}(?:(?:，|,|；|;)\s*(?:而?是|却是|实为)|\s*而是)/,
+    severity: 'high',
     code: 'AI_CONTRAST_FRAME',
-    message: '出现高频 AI 对照句式',
+    message: '出现全局风格规则禁止的否定纠正句式或拆句变体',
     fix: '直接陈述观察、动作或判断，不使用否定再转折的解释框架'
   },
   {

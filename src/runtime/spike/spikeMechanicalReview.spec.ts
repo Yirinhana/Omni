@@ -85,4 +85,45 @@ describe('inspectSpikeChapter', () => {
     expect(result.approved).toBe(false)
     expect(result.findings.map(item => item.code)).toContain('OVERLONG_EXPOSITION_PARAGRAPH')
   })
+
+  it('将否定纠正拆句变体作为高风险门禁且不误伤普通否定问句', () => {
+    for (const contrast of [
+      '这碗不是偶尔摆的，是天天用。',
+      '钥匙不是自然生锈而是被人换过。',
+      '这并非临时留下；实为长期使用。',
+      '屋里不是没人，却是没人记得她。'
+    ]) {
+      const result = inspectSpikeChapter({
+        chapterIndex: 2,
+        text: {
+          chapterIndex: 2,
+          title: '第二只早餐碗',
+          chapter: `${prose()}\n\n周弥看着碗底说：“${contrast}”`,
+          summary: '周弥检查碗底。',
+          changes: ['确认第二只碗长期使用']
+        },
+        prior: []
+      })
+
+      expect(result.approved).toBe(false)
+      expect(result.findings).toContainEqual(expect.objectContaining({
+        code: 'AI_CONTRAST_FRAME',
+        severity: 'high'
+      }))
+    }
+
+    const ordinaryNegation = inspectSpikeChapter({
+      chapterIndex: 2,
+      text: {
+        chapterIndex: 2,
+        title: '第二只早餐碗',
+        chapter: `${prose()}\n\n乔姨问：“你不是独生子吗？”`,
+        summary: '乔姨否认林晚存在。',
+        changes: ['呈现乔姨的记忆断层']
+      },
+      prior: []
+    })
+
+    expect(ordinaryNegation.findings.map(item => item.code)).not.toContain('AI_CONTRAST_FRAME')
+  })
 })
