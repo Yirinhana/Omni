@@ -24,6 +24,11 @@ describe('spike stage schemas', () => {
     }
     expect(chapterBriefValidator(1, '每天生锈的钥匙')(valid).ok).toBe(true)
 
+    const boundaryMismatch = chapterBriefValidator(1, '每天生锈的钥匙', {
+      characterBoundaries: [{ roleId: 'lin-yan', knows: ['固定知识'], mustNotAssume: ['固定边界'] }]
+    })(valid)
+    expect(boundaryMismatch.ok).toBe(false)
+
     const invalid = structuredClone(valid)
     invalid.characterBoundaries[0].mustNotAssume = []
     const result = chapterBriefValidator(1, '每天生锈的钥匙')(invalid)

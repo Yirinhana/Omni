@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SPIKE_SAMPLE_BOOK,
+  buildChapterCharacterBoundaries,
   buildRoleKnowledgePacket,
   detectKnowledgeLeaks,
   readerKnownFacts
@@ -33,6 +34,16 @@ describe('SPIKE_SAMPLE_BOOK', () => {
     expect(zhou.privateCues).toContain('他查到记录被访问过十三次，但此时只愿透露“多次”。')
     expect(zhou.knownFacts.join('\n')).not.toContain('活体锚')
     expect(zhou.knownFacts.join('\n')).not.toContain('缓冲日')
+  })
+
+  it('章级角色边界由知识包与不透明禁揭标记确定生成', () => {
+    const [boundary] = buildChapterCharacterBoundaries(1)
+
+    expect(boundary.knows).toContain('林晚留下的旧钥匙每天清晨都会重新长出薄锈。')
+    expect(boundary.knows).toContain('他记得昨夜亲手除锈并拍过照片。')
+    expect(boundary.mustNotAssume.some(item => item.startsWith('LOCKED_FACT_'))).toBe(true)
+    expect(JSON.stringify(boundary)).not.toContain('活体锚')
+    expect(JSON.stringify(boundary)).not.toContain('缓冲日')
   })
 
   it('程序能拦截角色提前说出未授权真相', () => {

@@ -11,7 +11,9 @@ import type {
 import { minimumPublishableChapterCharacters } from './spikeStageSchemas'
 import {
   SPIKE_SAMPLE_BOOK,
+  buildChapterCharacterBoundaries,
   buildRoleKnowledgePacket,
+  opaqueFactGuards,
   readerKnownFacts,
   requireChapter,
   type RoleKnowledgePacket,
@@ -62,7 +64,7 @@ export function buildBriefRequest(
       `【本章固定契约】\n${json(chapter)}`,
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(chapterBriefShape(chapter))}`,
-      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；title、objective、openingState、endingState、mustHappen 与 hook 也必须逐字逐项照录；characterBoundaries 必须覆盖本章全部参与角色且不得添加其他角色。',
+      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；title、objective、openingState、endingState、mustHappen、hook 与 characterBoundaries 也必须逐字逐项照录输出结构中的固定值，不得自行新增或收紧角色边界。',
       '不得在 globalPosition、characterBoundaries 或 foreshadowActions 中新增晚于本章才允许公开的事实；固定契约已经授权的事件与 hook 不属于越界。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -357,11 +359,6 @@ function publicScene(chapter: SpikeChapterContract, packet: RoleKnowledgePacket)
   }
 }
 
-function opaqueFactGuards(ids: string[]): string[] {
-  const indexes = new Map(SPIKE_SAMPLE_BOOK.facts.map((fact, index) => [fact.id, index + 1]))
-  return ids.map(id => `LOCKED_FACT_${String(indexes.get(id) ?? 0).padStart(2, '0')}`)
-}
-
 function chapterBriefShape(chapter: SpikeChapterContract) {
   return {
     chapterIndex: chapter.index,
@@ -372,7 +369,7 @@ function chapterBriefShape(chapter: SpikeChapterContract) {
     endingState: chapter.endingState,
     mustHappen: chapter.mustHappen,
     forbiddenFacts: chapter.forbiddenFactIds,
-    characterBoundaries: chapter.participantIds.map(roleId => ({ roleId, knows: ['本章可用事实'], mustNotAssume: ['不得越权的认知'] })),
+    characterBoundaries: buildChapterCharacterBoundaries(chapter.index),
     foreshadowActions: ['本章新增、推进或暂不处理的伏笔动作'],
     hook: chapter.hook
   }

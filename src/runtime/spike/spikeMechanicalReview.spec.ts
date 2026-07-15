@@ -65,4 +65,24 @@ describe('inspectSpikeChapter', () => {
       'DUPLICATE_TITLE', 'REPEATED_PREVIOUS_ENDING'
     ]))
   })
+
+  it('拦截超过六句的普通说明长段但仍保留全章内容', () => {
+    const longParagraph = Array.from({ length: 7 }, (_, index) => (
+      `第${index + 1}次观察里，林砚沿着钥匙齿槽记录锈层方向和颜色变化，没有增加新的剧情事实`
+    )).join('。') + '。'
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: {
+        chapterIndex: 1,
+        title: '每天生锈的钥匙',
+        chapter: `${longParagraph}\n\n${prose()}`,
+        summary: '林砚记录锈层。',
+        changes: ['保存观察记录']
+      },
+      prior: []
+    })
+
+    expect(result.approved).toBe(false)
+    expect(result.findings.map(item => item.code)).toContain('OVERLONG_EXPOSITION_PARAGRAPH')
+  })
 })

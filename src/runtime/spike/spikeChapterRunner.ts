@@ -38,6 +38,7 @@ import {
 } from './spikePrompts'
 import {
   SPIKE_SAMPLE_BOOK,
+  buildChapterCharacterBoundaries,
   buildRoleKnowledgePacket,
   requireChapter
 } from './spikeSample'
@@ -130,7 +131,8 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     openingState: chapter.openingState,
     endingState: chapter.endingState,
     mustHappen: chapter.mustHappen,
-    hook: chapter.hook
+    hook: chapter.hook,
+    characterBoundaries: buildChapterCharacterBoundaries(chapter.index)
   })
   const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-revision')
 

@@ -90,6 +90,7 @@ export interface ChapterBriefExpectations {
   endingState?: string
   mustHappen?: string[]
   hook?: string
+  characterBoundaries?: ChapterBriefArtifact['characterBoundaries']
 }
 
 export interface RoleSimulationExpectations {
@@ -150,6 +151,20 @@ export function chapterBriefValidator(
           .map(boundary => expectObjectWithoutIssue(boundary)?.roleId)
           .filter((roleId): roleId is string => typeof roleId === 'string')
         expectExactSet(roleIds, expectations.participantRoleIds, '$.characterBoundaries[*].roleId', issues)
+      }
+      if (expectations.characterBoundaries) {
+        const expectedByRole = new Map(expectations.characterBoundaries.map(boundary => [boundary.roleId, boundary]))
+        data.characterBoundaries.forEach((boundary, index) => {
+          const item = expectObjectWithoutIssue(boundary)
+          const expected = typeof item?.roleId === 'string' ? expectedByRole.get(item.roleId) : undefined
+          if (!item || !expected) return
+          if (Array.isArray(item.knows)) {
+            expectExactSet(item.knows, expected.knows, `$.characterBoundaries[${index}].knows`, issues)
+          }
+          if (Array.isArray(item.mustNotAssume)) {
+            expectExactSet(item.mustNotAssume, expected.mustNotAssume, `$.characterBoundaries[${index}].mustNotAssume`, issues)
+          }
+        })
       }
     }
     return issues.length > 0 ? failed(issues) : passed(value as ChapterBriefArtifact)

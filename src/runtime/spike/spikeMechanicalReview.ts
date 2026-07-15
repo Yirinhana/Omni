@@ -51,6 +51,16 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
     findings.push(finding('medium', 'PARAGRAPH_RHYTHM', `${Math.round(shortParagraphRatio * 100)}% 短段落`, '短段落比例偏低，不符合默认番茄节奏', '拆开连续解释与动作，保留必要的情绪或动作长段'))
   }
 
+  for (const paragraph of paragraphs.filter(item => sentenceCount(item) > 6 && item.replace(/\s/g, '').length > 240)) {
+    findings.push(finding(
+      'high',
+      'OVERLONG_EXPOSITION_PARAGRAPH',
+      excerpt(paragraph),
+      '普通说明段超过六句且信息过密，不符合默认短段落节奏',
+      '按观察、动作或判断切成一至两句的短段；不删减事实内容'
+    ))
+  }
+
   for (const pattern of AI_PATTERNS) {
     const match = chapter.match(pattern.regex)
     if (match) findings.push(finding(pattern.severity, pattern.code, excerpt(match[0]), pattern.message, pattern.fix))

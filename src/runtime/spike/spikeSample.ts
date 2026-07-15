@@ -59,6 +59,12 @@ export interface RoleKnowledgePacket {
   hardBoundary: string
 }
 
+export interface SpikeCharacterBoundary {
+  roleId: string
+  knows: string[]
+  mustNotAssume: string[]
+}
+
 export interface KnowledgeLeak {
   factId: string
   marker: string
@@ -231,6 +237,27 @@ export function buildRoleKnowledgePacket(roleId: string, chapterIndex: number): 
     speech: character.speech,
     hardBoundary: '只依据本知识包推演。不得猜测作者真相、其他角色私密线索或终局。遇到未知信息时按人物性格保留未知。'
   }
+}
+
+export function buildChapterCharacterBoundaries(chapterIndex: number): SpikeCharacterBoundary[] {
+  const chapter = requireChapter(chapterIndex)
+  const guards = opaqueFactGuards(chapter.forbiddenFactIds)
+  return chapter.participantIds.map(roleId => {
+    const packet = buildRoleKnowledgePacket(roleId, chapterIndex)
+    return {
+      roleId,
+      knows: [...new Set([...packet.knownFacts, ...packet.privateCues])],
+      mustNotAssume: [
+        '不得把本角色知识包以外的身份、动机、机制、他人私念或终局当作已知事实',
+        ...guards
+      ]
+    }
+  })
+}
+
+export function opaqueFactGuards(ids: string[]): string[] {
+  const indexes = new Map(SPIKE_SAMPLE_BOOK.facts.map((fact, index) => [fact.id, index + 1]))
+  return ids.map(id => `LOCKED_FACT_${String(indexes.get(id) ?? 0).padStart(2, '0')}`)
 }
 
 export function readerKnownFacts(chapterIndex: number): string[] {

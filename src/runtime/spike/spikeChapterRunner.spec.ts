@@ -3,7 +3,7 @@ import { BookCommitQueue } from '@/runtime/books/bookCommitQueue'
 import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
 import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
 import { runSpikeChapter, spikeAttemptsFor, type SpikeBookAssets } from './spikeChapterRunner'
-import { SPIKE_SAMPLE_BOOK, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
+import { SPIKE_SAMPLE_BOOK, buildChapterCharacterBoundaries, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
 import { SpikeBookCommitStore, type SpikeFileStorage } from './spikeBookCommitStore'
 
 class MemoryFiles implements SpikeFileStorage {
@@ -44,11 +44,7 @@ function responseFor(
       endingState: chapter.endingState,
       mustHappen: chapter.mustHappen,
       forbiddenFacts: chapter.forbiddenFactIds,
-      characterBoundaries: chapter.participantIds.map(roleId => ({
-        roleId,
-        knows: ['只使用本章可知线索'],
-        mustNotAssume: ['不得猜中隐藏机制']
-      })),
+      characterBoundaries: buildChapterCharacterBoundaries(1),
       foreshadowActions: ['保留异常表象'],
       hook: chapter.hook
     }

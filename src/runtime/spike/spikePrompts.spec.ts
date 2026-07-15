@@ -38,6 +38,8 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('forgetting-office')
     expect(prompt).toContain('forbiddenFacts 只能逐项原样填写')
     expect(prompt).toContain('必须逐字逐项照录')
+    expect(prompt).toContain('不得自行新增或收紧角色边界')
+    expect(prompt).toContain('LOCKED_FACT_')
   })
 
   it('写前纠偏携带原 Brief、预检证据与不可改动的固定契约', () => {
