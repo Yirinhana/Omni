@@ -38,7 +38,9 @@ function responseFor(
   firstRevisionMechanicalFailure: boolean,
   revisionCalls: { value: number },
   preflightArbitrationRejected: boolean,
-  firstRevisionReceiptIncomplete: boolean
+  firstRevisionReceiptIncomplete: boolean,
+  preflightArbitrationRejectOnce: boolean,
+  preflightArbitrationCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -100,11 +102,14 @@ function responseFor(
   }
   if (system.includes('你是砚秋')) {
     if (prompt.includes('【写前预检与复检】')) {
+      preflightArbitrationCalls.value += 1
+      const rejected = preflightArbitrationRejected
+        || (preflightArbitrationRejectOnce && preflightArbitrationCalls.value === 1)
       return {
         chapterIndex: 1,
-        approved: !preflightArbitrationRejected,
-        summary: preflightArbitrationRejected ? '纠偏后仍有真实泄密' : '复检意见只是未发生的假设风险',
-        requiredRevisions: preflightArbitrationRejected ? [{
+        approved: !rejected,
+        summary: rejected ? '纠偏后仍有真实泄密' : '复检意见只是未发生的假设风险',
+        requiredRevisions: rejected ? [{
           code: 'PREFLIGHT_LEAK',
           target: '公开线索',
           evidence: 'Brief 明确要求公开禁揭事实',
@@ -160,7 +165,8 @@ async function setup(
   initialRejected = false,
   firstRevisionMechanicalFailure = false,
   preflightArbitrationRejected = false,
-  firstRevisionReceiptIncomplete = false
+  firstRevisionReceiptIncomplete = false,
+  preflightArbitrationRejectOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -183,6 +189,7 @@ async function setup(
   const mergeCalls = { value: 0 }
   const preflightCalls = { value: 0 }
   const revisionCalls = { value: 0 }
+  const preflightArbitrationCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -200,7 +207,9 @@ async function setup(
             firstRevisionMechanicalFailure,
             revisionCalls,
             preflightArbitrationRejected,
-            firstRevisionReceiptIncomplete
+            firstRevisionReceiptIncomplete,
+            preflightArbitrationRejectOnce,
+            preflightArbitrationCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -295,6 +304,27 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'preflight-arbitration')?.attemptCount).toBe(1)
     expect(result.report.artifacts['preflight-arbitration']).toMatchObject({ approved: true })
     expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('复检发现新问题时允许一次砚秋驱动的最终 Brief 纠偏', async () => {
+    const { result, state } = await setup(
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'preflight-arbitration')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'brief-final-revision')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'preflight-final-recheck')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'preflight-final-arbitration')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['preflight-final-arbitration']).toMatchObject({ approved: true })
     expect(state?.snapshot.version).toBe(1)
   })
 

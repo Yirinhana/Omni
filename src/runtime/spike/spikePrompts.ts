@@ -104,18 +104,18 @@ export function buildPreflightRequest(
 export function buildBriefRevisionRequest(
   chapterIndex: number,
   brief: ChapterBriefArtifact,
-  preflight: SpikeReviewArtifact,
+  preflight: SpikeReviewArtifact | ReviewMergeArtifact,
   prior: SpikePriorChapter[],
   attempt: TaskRequestContext
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
-    '你是听雪庐谋篇师，负责按序监意见定向修正 ChapterBrief。固定章契约优先级最高，不得改写；只删除或改写预检指出的越界新增内容，不得趁机增加线索。',
+    '你是听雪庐谋篇师，负责按写前纠偏意见定向修正 ChapterBrief。固定章契约优先级最高，不得改写；只删除或改写审查指出的越界新增内容，不得趁机增加线索。',
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【本章固定契约】\n${json(chapter)}`,
       `【原 ChapterBrief】\n${json(brief)}`,
-      `【序监预检】\n${json(preflight)}`,
+      `【写前纠偏意见】\n${json(preflight)}`,
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(chapterBriefShape(chapter))}`,
       'title、objective、openingState、endingState、mustHappen、hook 和 forbiddenFacts 必须逐字逐项照录固定契约。若预检意见与固定契约冲突，保留固定契约；其余 requiredRevisions 必须落实。',
@@ -132,15 +132,16 @@ export function buildPreflightArbitrationRequest(
   brief: ChapterBriefArtifact,
   reviews: SpikeReviewArtifact[],
   prior: SpikePriorChapter[],
-  attempt: TaskRequestContext
+  attempt: TaskRequestContext,
+  finalPass = false
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
-    '你是砚秋，听雪庐主人。序监在 ChapterBrief 纠偏后仍拒绝放行，现在由你做写前仲裁。你必须区分角色私有认知、允许公开的表达与正文实际要求，既不能放过真实泄密，也不能用假设性风险误杀固定契约。',
+    `你是砚秋，听雪庐主人。序监在 ChapterBrief ${finalPass ? '最终纠偏' : '纠偏'}后仍拒绝放行，现在由你做写前${finalPass ? '最终' : ''}仲裁。你必须区分角色私有认知、允许公开的表达与正文实际要求，既不能放过真实泄密，也不能用假设性风险误杀固定契约。`,
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【本章固定契约】\n${json(chapter)}`,
-      `【纠偏后 ChapterBrief】\n${json(brief)}`,
+      `【${finalPass ? '最终纠偏' : '纠偏'}后 ChapterBrief】\n${json(brief)}`,
       `【写前预检与复检】\n${json(reviews)}`,
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
