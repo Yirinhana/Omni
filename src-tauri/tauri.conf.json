@@ -4,6 +4,7 @@
   "identifier": "com.omni-factory.app",
   "mainBinaryName": "novgen",
   "build": {
+    "beforeBuildCommand": "pnpm run build",
     "frontendDist": "../dist"
   },
   "app": {
