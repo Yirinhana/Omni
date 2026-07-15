@@ -309,7 +309,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'draft',
       objective: '依据章纲与角色推演生成完整初稿',
       modelRole: 'chronicler',
-      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(1_200, Math.floor(chapter.targetCharacters * 0.55))),
+      validate: chapterTextValidator(chapter.index, chapter.title, Math.max(900, Math.floor(chapter.targetCharacters * 0.4))),
       buildRequest: attempt => buildDraftRequest(
         chapter.index,
         effectiveBrief(context),

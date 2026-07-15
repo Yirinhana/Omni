@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { TaskExecutionResult } from '@/runtime/subagents/types'
 import type { ChapterDagReport } from './chapterSpikeDag'
 import type { SpikeBookAssets, SpikeChapterRunResult } from './spikeChapterRunner'
 import { runSpikeExperiment } from './spikeExperimentRunner'
@@ -100,5 +101,73 @@ describe('runSpikeExperiment', () => {
     expect(report.status).toBe('cancelled')
     expect(report.chapters).toHaveLength(1)
     expect(files.data.get('novgen_spike/runs/run-2/report.json')).toContain('cancelled')
+  })
+
+  it('从失败任务账本汇总重试、fallback、token 与首字延迟', async () => {
+    const files = new MemoryFiles()
+    const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
+    const failedReport = dagReport(1)
+    failedReport.status = 'failed'
+    failedReport.stages[0] = {
+      ...failedReport.stages[0],
+      status: 'failed',
+      error: 'all attempts failed'
+    }
+    const draftLedger: TaskExecutionResult<unknown> = {
+      task: {
+        taskId: 'chapter-1-draft', runId: 'run-3', taskVersion: 1,
+        bookId: 'slice-05-run-3', batchId: 'batch-3', chapterIndex: 1,
+        phase: 'draft', objective: '生成初稿', artifactRefs: [], constraints: [],
+        toolGrant: [], modelRole: 'chronicler', createdAt: '2026-07-15T08:00:00.000Z'
+      },
+      status: 'failed',
+      attempts: [
+        {
+          attemptId: 'a1', modelRole: 'chronicler', kind: 'primary',
+          startedAt: '', finishedAt: '', durationMs: 10, firstTokenMs: 40,
+          outcome: 'invalid-result', failureKind: 'semantic', validationErrors: ['过短'],
+          repairCount: 0, retryCount: 0, usage: { prompt_tokens: 10, completion_tokens: 5 }, rawRef: 'r1'
+        },
+        {
+          attemptId: 'a2', modelRole: 'chronicler', kind: 'repair',
+          startedAt: '', finishedAt: '', durationMs: 10, firstTokenMs: 50,
+          outcome: 'invalid-result', failureKind: 'semantic', validationErrors: ['仍过短'],
+          repairCount: 0, retryCount: 1, usage: { prompt_tokens: 11, completion_tokens: 6 }, rawRef: 'r2'
+        },
+        {
+          attemptId: 'a3', modelRole: 'editor', kind: 'fallback',
+          startedAt: '', finishedAt: '', durationMs: 10, firstTokenMs: 60,
+          outcome: 'invalid-result', failureKind: 'semantic', validationErrors: ['仍过短'],
+          repairCount: 0, retryCount: 2, usage: { prompt_tokens: 12, completion_tokens: 7 }, rawRef: 'r3'
+        }
+      ],
+      validationErrors: ['仍过短'],
+      error: 'all attempts failed'
+    }
+
+    const report = await runSpikeExperiment({
+      identity: {
+        bookId: 'slice-05-run-3', runId: 'run-3', batchId: 'batch-3',
+        taskVersion: 1, lockVersion: 1, instructionVersion: 1
+      },
+      runtime: { execute: async () => { throw new Error('unused') } },
+      store,
+      files,
+      chapterIndices: [1],
+      runChapter: (async () => ({
+        chapterIndex: 1,
+        report: failedReport,
+        taskLedgers: { draft: draftLedger }
+      })) as typeof import('./spikeChapterRunner').runSpikeChapter
+    })
+
+    expect(report.status).toBe('failed')
+    expect(report.summary.structuredTasks).toBe(1)
+    expect(report.summary.firstPassSuccessRate).toBe(0)
+    expect(report.summary.semanticRetryRate).toBe(1)
+    expect(report.summary.fallbackCount).toBe(1)
+    expect(report.summary.inputTokens).toBe(33)
+    expect(report.summary.outputTokens).toBe(18)
+    expect(report.summary.averageFirstTokenMs).toBe(40)
   })
 })

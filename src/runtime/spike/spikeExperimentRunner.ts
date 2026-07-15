@@ -11,6 +11,7 @@ import {
 } from './spikeChapterRunner'
 import { SPIKE_SAMPLE_BOOK, requireChapter } from './spikeSample'
 import type { SpikeBookCommitStore, SpikeFileStorage } from './spikeBookCommitStore'
+import { telemetryFromTaskResult } from './spikeMetrics'
 
 export interface SpikeExperimentChapterRecord {
   chapterIndex: number
@@ -267,9 +268,15 @@ export function renderMarkdownReport(report: SpikeExperimentReport): string {
 function summarize(report: SpikeExperimentReport): SpikeExperimentSummary {
   const reports = report.chapters.map(item => item.report).filter((item): item is ChapterDagReport => Boolean(item))
   const totals = reports.map(item => item.totals)
-  const structuredTasks = sum(totals.map(item => item.structuredTaskCount))
-  const firstTokens = reports.flatMap(item => item.stages)
-    .map(stage => stage.firstTokenMs)
+  const taskTelemetry = report.chapters.flatMap(item => Object.values(item.taskLedgers ?? {}))
+    .map(result => telemetryFromTaskResult(result))
+  const hasTaskLedgers = taskTelemetry.length > 0
+  const structuredTasks = hasTaskLedgers
+    ? sum(taskTelemetry.map(item => item.structuredTaskCount ?? 0))
+    : sum(totals.map(item => item.structuredTaskCount))
+  const firstTokens = (hasTaskLedgers
+    ? taskTelemetry.map(item => item.firstTokenMs)
+    : reports.flatMap(item => item.stages).map(stage => stage.firstTokenMs))
     .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
     .sort((a, b) => a - b)
   return {
@@ -277,12 +284,24 @@ function summarize(report: SpikeExperimentReport): SpikeExperimentSummary {
     completedChapters: report.chapters.filter(item => item.status === 'completed' || item.status === 'already-committed').length,
     failedChapters: report.chapters.filter(item => item.status === 'failed').length,
     structuredTasks,
-    firstPassSuccessRate: ratio(sum(totals.map(item => item.firstPassSuccessCount)), structuredTasks),
-    syntaxRepairRate: ratio(sum(totals.map(item => item.syntaxRepairCount)), structuredTasks),
-    semanticRetryRate: ratio(sum(totals.map(item => item.semanticRetryCount)), structuredTasks),
-    fallbackCount: sum(totals.map(item => item.fallbackCount)),
-    inputTokens: sum(totals.map(item => item.inputTokens)),
-    outputTokens: sum(totals.map(item => item.outputTokens)),
+    firstPassSuccessRate: ratio(hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.firstPassSuccessCount ?? 0))
+      : sum(totals.map(item => item.firstPassSuccessCount)), structuredTasks),
+    syntaxRepairRate: ratio(hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.syntaxRepairCount ?? 0))
+      : sum(totals.map(item => item.syntaxRepairCount)), structuredTasks),
+    semanticRetryRate: ratio(hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.semanticRetryCount ?? 0))
+      : sum(totals.map(item => item.semanticRetryCount)), structuredTasks),
+    fallbackCount: hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.fallbackCount ?? 0))
+      : sum(totals.map(item => item.fallbackCount)),
+    inputTokens: hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.inputTokens ?? 0))
+      : sum(totals.map(item => item.inputTokens)),
+    outputTokens: hasTaskLedgers
+      ? sum(taskTelemetry.map(item => item.outputTokens ?? 0))
+      : sum(totals.map(item => item.outputTokens)),
     costCny: report.costAccounting.kind === 'provider-usage-unavailable'
       ? null
       : sum(totals.map(item => item.costCny)),
