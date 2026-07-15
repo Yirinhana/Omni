@@ -18,6 +18,28 @@
 
 ### 当前状态（v0.7.0，2026-07-15）—— **agent 为根**：砚秋是圆心，管线是她的工具
 
+#### Slice 0.5 听雪庐多侍从风险验证（2026-07-15，进行中）
+
+用户已将 `docs/superpowers/specs/2026-07-15-novgen-qianqiu-subagent-writing-system-design.md`
+v0.2 设为 Codex 长期实现目标。实施计划见
+`docs/superpowers/plans/2026-07-15-novgen-slice-0.5-risk-spike.md`。正式接管现有管线前，必须先用
+3-5 章隔离实验验证结构化调用、任务并发、单书提交和实际质量。
+
+当前已经落地但**尚未接入正式书籍**的地基：
+
+- `src/utils/structuredResultAdapter.ts`：对象/数组结构化提取、确定性控制字符修复、调用方 Schema
+  校验和截断拒绝；缺失人物/剧情/证据等语义时只报错，绝不由程序补造。
+- `src/runtime/subagents/`：每次 attempt 独立流客户端，取消互不串扰；同任务新代次作废旧结果；
+  最多一次语义 repair，随后按计划 retry/fallback；账本记录每次尝试。
+- `src/runtime/books/bookCommitQueue.ts`：同书串行、跨书并行，提交前检查 run、版本、锁和用户指令
+  版本，支持幂等回执和“提交成功但响应丢失”恢复。
+- `src/runtime/spike/`：实验书把章节、台账、版本和回执收进单个原子 JSON 状态，候选文件单独保留
+  prepared/committed/discarded 诊断状态；路径固定在 `novgen_spike/`，不触碰用户正式资产。
+
+本批完整门禁已通过：全量前端测试、TypeScript、Vite production build、20 项 Rust 测试。
+下一步是章节 DAG、指标报告和 3-5 章真实模型验证。不要提前把这些基础类直接替换进
+`useAutoNovel.ts`，也不要把前端多文件连续写入误称为事务；正式书籍需要单独的原子提交适配。
+
 **最新范式（2026-07-13/14 拍板，最重要，覆盖此前一切"管线为中心"的假设）：**
 NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不是管线。砚秋 = 网文
 **作者 + 主编 + 所有文件（设定/canon/章节/状态）的制作者**本人；管线/译官/史官只是她
