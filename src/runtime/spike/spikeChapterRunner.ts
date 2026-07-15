@@ -224,7 +224,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
     reviewStages: [string, string],
     finalPass: boolean,
-    mechanicalStage?: 'final-mechanical' | 'last-mechanical'
+    mechanicalStage?: 'final-mechanical' | 'last-mechanical',
+    priorCycle?: (context: SpikeStageContext) => {
+      decision: ReviewMergeArtifact
+      verification: ReviewMergeArtifact
+    }
   ) => async (context: SpikeStageContext) => {
     const result = await runStructured({
       stageId,
@@ -238,7 +242,8 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         reviewStages.map(id => context.get<SpikeReviewArtifact>(id)),
         attempt,
         finalPass,
-        mechanicalStage ? context.get<SpikeMechanicalArtifact>(mechanicalStage) : undefined
+        mechanicalStage ? context.get<SpikeMechanicalArtifact>(mechanicalStage) : undefined,
+        priorCycle?.(context)
       )
     })
     return result
@@ -564,7 +569,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       'revision-compliance-repair',
       ['final-continuity', 'final-supervision'],
       true,
-      'final-mechanical'
+      'final-mechanical',
+      context => ({
+        decision: context.get<ReviewMergeArtifact>('review-merge'),
+        verification: context.get<ReviewMergeArtifact>('revision-verification')
+      })
     ),
     secondRevision: async (context: SpikeStageContext) => {
       const decision = secondRevisionDecision(context)
@@ -672,7 +681,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         'second-revision-compliance-repair',
         ['last-continuity', 'last-supervision'],
         true,
-        'last-mechanical'
+        'last-mechanical',
+        current => ({
+          decision: secondRevisionDecision(current),
+          verification: current.get<ReviewMergeArtifact>('second-revision-verification')
+        })
       )(context)
     },
     qualityGate: async (context: SpikeStageContext) => {

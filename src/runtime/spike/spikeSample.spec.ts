@@ -27,6 +27,16 @@ describe('SPIKE_SAMPLE_BOOK', () => {
     ])
   })
 
+  it('固定事实的能力解释随知识包传递且不可被审查临时改写', () => {
+    const touchRule = SPIKE_SAMPLE_BOOK.factInterpretations.find(item => item.factId === 'touch-ability')
+    const lin = buildRoleKnowledgePacket('lin-yan', 3)
+
+    expect(touchRule?.locked).toBe(true)
+    expect(touchRule?.text).toContain('连续时间片')
+    expect(lin.knownFacts).toContain(touchRule?.text)
+    expect(readerKnownFacts(3)).toContain(touchRule?.text)
+  })
+
   it('角色知识包只包含本人稳定认知与本章私密提示', () => {
     const zhou = buildRoleKnowledgePacket('zhou-mi', 2)
 

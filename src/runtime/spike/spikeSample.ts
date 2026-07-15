@@ -8,6 +8,12 @@ export interface SpikeFact {
   leakMarkers: string[]
 }
 
+export interface SpikeFactInterpretation {
+  factId: string
+  text: string
+  locked: true
+}
+
 export interface SpikeCharacter {
   id: string
   name: string
@@ -42,6 +48,7 @@ export interface SpikeSampleBook {
   styleRules: string[]
   lockedEndings: Array<{ id: string; text: string; locked: true }>
   facts: SpikeFact[]
+  factInterpretations: SpikeFactInterpretation[]
   characters: SpikeCharacter[]
   chapters: SpikeChapterContract[]
 }
@@ -105,6 +112,13 @@ export const SPIKE_SAMPLE_BOOK: SpikeSampleBook = {
     { id: 'memory-tax', text: '临川以周期性遗忘居民创伤维持秩序，每次使用都会把代价转嫁给最少被记住的人。', locked: true, earliestReaderChapter: null, leakMarkers: ['遗忘税', '最少被记住的人承担代价'] },
     { id: 'thirteenth-truth', text: '第十三天是插入十二日公共记忆周期的缓冲日。', locked: true, earliestReaderChapter: null, leakMarkers: ['十二日公共记忆周期', '缓冲日'] },
     { id: 'key-truth', text: '钥匙由回声井索引合金制成，每日生锈是在现实中重新标记被删除者。', locked: true, earliestReaderChapter: null, leakMarkers: ['索引合金', '重新标记被删除者'] }
+  ],
+  factInterpretations: [
+    {
+      factId: 'touch-ability',
+      locked: true,
+      text: '“一分钟”是物主主动选择遗忘的连续时间片；能力可呈现该时间片内的环境声、气味、动作与模糊轮廓，但不能延展到片段外，也不能让林砚自动得知人物身份、意图或地点。'
+    }
   ],
   characters: [
     {
@@ -225,13 +239,22 @@ export function buildRoleKnowledgePacket(roleId: string, chapterIndex: number): 
     throw new Error(`${roleId} is not a participant of chapter ${chapterIndex}`)
   }
   const facts = new Map(SPIKE_SAMPLE_BOOK.facts.map(fact => [fact.id, fact]))
+  const interpretations = new Map<string, string[]>()
+  for (const interpretation of SPIKE_SAMPLE_BOOK.factInterpretations) {
+    const current = interpretations.get(interpretation.factId) ?? []
+    current.push(interpretation.text)
+    interpretations.set(interpretation.factId, current)
+  }
   return {
     roleId,
     characterName: character.name,
     chapterIndex,
     profile: character.profile,
     enduringGoal: character.enduringGoal,
-    knownFacts: character.knownFactIds.map(id => facts.get(id)?.text).filter((text): text is string => Boolean(text)),
+    knownFacts: character.knownFactIds.flatMap(id => {
+      const fact = facts.get(id)
+      return fact ? [fact.text, ...(interpretations.get(id) ?? [])] : []
+    }),
     beliefs: [...character.beliefs],
     privateCues: [...(chapter.rolePrivateCues[roleId] ?? [])],
     speech: character.speech,
@@ -263,7 +286,12 @@ export function opaqueFactGuards(ids: string[]): string[] {
 export function readerKnownFacts(chapterIndex: number): string[] {
   return SPIKE_SAMPLE_BOOK.facts
     .filter(fact => fact.earliestReaderChapter !== null && fact.earliestReaderChapter <= chapterIndex)
-    .map(fact => fact.text)
+    .flatMap(fact => [
+      fact.text,
+      ...SPIKE_SAMPLE_BOOK.factInterpretations
+        .filter(interpretation => interpretation.factId === fact.id)
+        .map(interpretation => interpretation.text)
+    ])
 }
 
 export function detectKnowledgeLeaks(text: string, roleId: string, chapterIndex: number): KnowledgeLeak[] {

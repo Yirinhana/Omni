@@ -8,11 +8,12 @@ import {
   buildMergeRequest,
   buildRevisionRequest,
   buildRevisionVerificationRequest,
+  buildReviewRequest,
   buildRoleSimulationRequest,
   type SpikePriorChapter
 } from './spikePrompts'
 import { SPIKE_SAMPLE_BOOK } from './spikeSample'
-import type { ChapterBriefArtifact, RoleSimulationArtifact } from './spikeStageSchemas'
+import type { ChapterBriefArtifact, RoleSimulationArtifact, SpikeReviewArtifact } from './spikeStageSchemas'
 
 const primary: TaskRequestContext = {
   attemptId: 'a1',
@@ -110,6 +111,7 @@ describe('spike prompt isolation', () => {
     expect(prompt).not.toContain('forgetting-office')
     expect(prompt).not.toContain('living-anchor')
     expect(prompt).not.toContain(SPIKE_SAMPLE_BOOK.lockedEndings[0].text)
+    expect(prompt).toContain('foreshadowActions 是正文交付要求')
   })
 
   it('修复尝试携带校验错误和上次原文且限制内部传输重试', () => {
@@ -155,6 +157,7 @@ describe('spike prompt isolation', () => {
     }, primary)
 
     expect(request.messages[0].content).toContain('不得缩写、概述或删减既有事件')
+    expect(request.messages[0].content).toContain('foreshadowActions、endingState 与 hook 必须逐项保留或落实')
     expect(request.messages[0].content).toContain('去除空白后不得少于')
   })
 
@@ -180,7 +183,7 @@ describe('spike prompt isolation', () => {
       summary: '获得线索',
       changes: ['锁定地点']
     }
-    const request = buildMergeRequest(chapter.index, brief, text, [{
+    const reviews: SpikeReviewArtifact[] = [{
       chapterIndex: chapter.index,
       dimension: 'supervision',
       approved: false,
@@ -188,12 +191,54 @@ describe('spike prompt isolation', () => {
       findings: [{ severity: 'high', code: 'IDENTITY_GUESS', evidence: '瘦高', message: '不是姐姐', fix: '明确否定身份' }],
       requiredRevisions: ['明确不是姐姐'],
       globalImpact: '动机'
-    }], primary, true)
+    }]
+    const priorDecision = {
+      chapterIndex: chapter.index,
+      approved: false,
+      summary: '需降低身份判断',
+      requiredRevisions: [{
+        code: 'REMOVE_IDENTITY_GUESS',
+        target: '人影身份',
+        evidence: '那是姐姐',
+        instruction: '改成无法辨认的人影'
+      }],
+      retainedStrengths: ['证据链']
+    }
+    const priorVerification = {
+      chapterIndex: chapter.index,
+      approved: true,
+      summary: '已落实',
+      requiredRevisions: [],
+      retainedStrengths: ['身份保持未知']
+    }
+    const request = buildMergeRequest(
+      chapter.index,
+      brief,
+      text,
+      [...reviews],
+      primary,
+      true,
+      undefined,
+      { decision: priorDecision, verification: priorVerification }
+    )
+    const independentReview = buildReviewRequest(
+      chapter.index,
+      'supervision',
+      brief,
+      text,
+      [],
+      primary
+    )
 
     expect(request.messages[0].content).toContain('【全局权威事实】')
+    expect(request.messages[0].content).toContain('连续时间片')
+    expect(request.messages[0].content).toContain('【上一轮有效裁决（含程序机械门禁）与返修合规核验】')
+    expect(request.messages[0].content).toContain('PRIOR_DECISION_CONFLICT_')
+    expect(request.messages[0].content).toContain('mustHappen、foreshadowActions、endingState 与 hook')
     expect(request.messages[0].content).toContain('审查只是待核证意见，不是权威事实')
     expect(request.messages[0].content).toContain('否定性身份认定')
     expect(request.messages[0].content).toContain('EXAMPLE_ISSUE_DO_NOT_COPY')
+    expect(independentReview.messages[0].content).toContain('foreshadowActions、endingState 与 hook 是否在正文真实落地')
   })
 
   it('返修提示词要求逐条回执砚秋裁决并保留必发生事件', () => {
@@ -232,7 +277,7 @@ describe('spike prompt isolation', () => {
     }, decision, primary)
     const prompt = request.messages[0].content
 
-    expect(prompt).toContain('mustHappen 必须全部保留或落实')
+    expect(prompt).toContain('mustHappen、foreshadowActions、endingState 与 hook 必须全部保留或落实')
     expect(prompt).toContain('revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应')
     expect(prompt).toContain('RESTORE_RUST_EVIDENCE')
     expect(prompt).toContain('返修后正文中落实该指令的具体句子或事件')

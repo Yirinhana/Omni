@@ -50,6 +50,11 @@ export interface SpikeMechanicalArtifact {
   }
 }
 
+export interface SpikeReviewCycleContext {
+  decision: ReviewMergeArtifact
+  verification: ReviewMergeArtifact
+}
+
 const JSON_ONLY = [
   '只输出一个合法 JSON 对象，不要 Markdown 围栏、解释、前言或尾注。',
   '不得省略字段，不得用 null、TODO、占位符或“同上”。',
@@ -195,6 +200,7 @@ export function buildDraftRequest(
       `【本章章纲】\n${json(safeBrief)}`,
       `【角色推演】\n${json(roles)}`,
       `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；短段落为默认节奏，动作或高密度情绪允许必要长段。`,
+      'mustHappen、foreshadowActions、endingState 与 hook 必须逐项落实；foreshadowActions 是正文交付要求，不是可选建议。',
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -219,7 +225,7 @@ export function buildEditRequest(
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【机械检查】\n${json(mechanical)}`,
       `【待修正文】\n${json(draft)}`,
-      `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
+      `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -247,6 +253,7 @@ export function buildReviewRequest(
       `【ChapterBrief】\n${json(brief)}`,
       `【待审正文】\n${json(text)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, dimension))}`,
+      '必须先逐项核对 ChapterBrief 的 mustHappen、foreshadowActions、endingState 与 hook 是否在正文真实落地；任一缺失均为 high，必须引用缺失项原文并给出最小补回方案，不得只检查主事件。',
       'blocker/high 的结论必须能同时由“全局权威事实、已通过章节、ChapterBrief、待审正文”中的明确内容支持；若推理依赖未提供的外貌、性别、关系或身份细节，该问题无效。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
       'code 必须按问题语义生成稳定的大写英文下划线编码，例如 MOTIVE_GAP；不得复制输出结构中的 EXAMPLE_ISSUE_DO_NOT_COPY。',
       repairBlock(attempt)
@@ -263,7 +270,8 @@ export function buildMergeRequest(
   reviews: SpikeReviewArtifact[],
   attempt: TaskRequestContext,
   finalPass = false,
-  mechanical?: SpikeMechanicalArtifact
+  mechanical?: SpikeMechanicalArtifact,
+  priorCycle?: SpikeReviewCycleContext
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
@@ -275,8 +283,11 @@ export function buildMergeRequest(
       `【当前正文】\n${json(text)}`,
       `【独立审查】\n${json(reviews)}`,
       mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
+      priorCycle ? `【上一轮有效裁决（含程序机械门禁）与返修合规核验】\n${json(priorCycle)}` : '',
       `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
       mechanical ? '程序机械检查中的 blocker 或 high 必须进入 requiredRevisions，并将 approved 设为 false；不得以文风判断覆盖确定性门禁。' : '',
+      priorCycle ? '必须审计裁决一致性：上一轮明确指定的改法若已由合规核验确认落实，不得在事实依据完全相同的情况下反向判为同类错误。若上一轮裁决本身确与锁定事实冲突，必须以 PRIOR_DECISION_CONFLICT_ 加原编码生成 code，并在 evidence 中同时引用冲突的锁定事实、上一轮 instruction 与当前正文；不得悄悄改换能力定义。' : '',
+      '必须逐项核对 ChapterBrief 的 mustHappen、foreshadowActions、endingState 与 hook；任一缺失均须进入 requiredRevisions。',
       '独立审查只是待核证意见，不是权威事实。逐项核对 blocker/high：若它依赖输入中不存在的人物外貌、经历、关系或身份细节，必须驳回，不得进入 requiredRevisions。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
       'requiredRevisions.code 必须按问题语义生成稳定的大写英文下划线编码；不得复制输出结构中的 EXAMPLE_ISSUE_DO_NOT_COPY。',
       repairBlock(attempt)
@@ -304,7 +315,7 @@ export function buildRevisionRequest(
       `【砚秋裁决】\n${json(decision)}`,
       compliance ? `【返修合规核验】\n${json(compliance)}` : '',
       `【当前正文】\n${json(text)}`,
-      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。章级约束中的 mustHappen 必须全部保留或落实。`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。章级约束中的 mustHappen、foreshadowActions、endingState 与 hook 必须全部保留或落实。`,
       'revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应，不得漏项、合并或新增。每项 applied 必须为 true，evidence 必须引用返修后正文中实际落实该指令的句子或事件；若尚未落实，先修改正文再填写回执。回执不是审查结论，后续侍从仍会独立复核。',
       `【输出结构】\n${json(revisionTextShape(chapter, decision))}`,
       repairBlock(attempt)
@@ -374,6 +385,7 @@ function globalBookContext(): string {
     styleRules: SPIKE_SAMPLE_BOOK.styleRules,
     lockedEndings: SPIKE_SAMPLE_BOOK.lockedEndings,
     facts: SPIKE_SAMPLE_BOOK.facts,
+    factInterpretations: SPIKE_SAMPLE_BOOK.factInterpretations,
     characters: SPIKE_SAMPLE_BOOK.characters
   })
 }
