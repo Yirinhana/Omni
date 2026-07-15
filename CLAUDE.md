@@ -35,9 +35,13 @@ v0.2 设为 Codex 长期实现目标。实施计划见
   版本，支持幂等回执和“提交成功但响应丢失”恢复。
 - `src/runtime/spike/`：实验书把章节、台账、版本和回执收进单个原子 JSON 状态，候选文件单独保留
   prepared/committed/discarded 诊断状态；路径固定在 `novgen_spike/`，不触碰用户正式资产。
+- `src/runtime/spike/chapterSpikeDag.ts`：角色推演与双审查按依赖并行，失败依赖会阻断后续提交；
+  汇总结构化首轮成功、修复、fallback、token、费用、排队与关键路径指标。
+- DeepSeek 正式岗位已在前端默认、设置页、快捷菜单和 Rust 运行路由统一锁定
+  `deepseek-v4-flash`；旧运行配置加载后也会归一化，MiniMax 岗位不受影响。
 
-本批完整门禁已通过：全量前端测试、TypeScript、Vite production build、20 项 Rust 测试。
-下一步是章节 DAG、指标报告和 3-5 章真实模型验证。不要提前把这些基础类直接替换进
+本批完整门禁已通过：全量前端测试、TypeScript、Vite production build、21 项 Rust 测试。
+下一步是固定样书资产、真实 stage worker 和 3-5 章模型验证。不要提前把这些基础类直接替换进
 `useAutoNovel.ts`，也不要把前端多文件连续写入误称为事务；正式书籍需要单独的原子提交适配。
 
 **最新范式（2026-07-13/14 拍板，最重要，覆盖此前一切"管线为中心"的假设）：**

@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 pub const MINIMAX_BASE_URL: &str = "https://api.minimaxi.com/v1";
 pub const MINIMAX_MODEL: &str = "MiniMax-M2.7";
 pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
-pub const DEEPSEEK_PRO_MODEL: &str = "deepseek-v4-pro";
 pub const DEEPSEEK_FLASH_MODEL: &str = "deepseek-v4-flash";
 pub const SILICONFLOW_BASE_URL: &str = "https://api.siliconflow.cn/v1";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
@@ -82,10 +81,10 @@ pub fn default_factory_config() -> FactoryConfig {
     });
     roles.insert("chronicler".to_string(), RoleConfig {
         provider: "deepseek".to_string(),
-        model: DEEPSEEK_PRO_MODEL.to_string(),
+        model: DEEPSEEK_FLASH_MODEL.to_string(),
         temperature: 0.7,
         max_tokens: 393216,
-        thinking: true,
+        thinking: false,
         api_key: None,
         base_url: None,
     });
@@ -158,7 +157,8 @@ fn load_factory_config_impl() -> FactoryConfig {
     candidates.extend(crate::state::legacy_project_file_candidates("factory_config.json"));
     for path in &candidates {
         if let Ok(content) = std::fs::read_to_string(path) {
-            if let Ok(cfg) = serde_json::from_str::<FactoryConfig>(&content) {
+            if let Ok(mut cfg) = serde_json::from_str::<FactoryConfig>(&content) {
+                normalize_deepseek_roles(&mut cfg);
                 tracing::info!(target = "omni::config", path = %path.display(), "Loaded factory config");
                 if canonical.as_ref().is_some_and(|target| target != path && !target.exists()) {
                     if let (Some(target), Ok(json)) = (&canonical, serde_json::to_string_pretty(&cfg)) {
@@ -259,8 +259,15 @@ pub fn provider_for_role(
                     (url, key)
                 }
             };
-            // ★ thinking 控制：request 显式禁用 thinking 时覆盖配置
-            let thinking_enabled = if request.get("thinking")
+            // NovGen 的 DeepSeek 岗位统一锁定 V4 Flash；MiniMax/其它厂商保留角色配置。
+            let model = if role_cfg.provider == "deepseek" {
+                DEEPSEEK_FLASH_MODEL.to_string()
+            } else {
+                role_cfg.model.clone()
+            };
+            let thinking_enabled = if role_cfg.provider == "deepseek" {
+                false
+            } else if request.get("thinking")
                 .and_then(|v| v.as_object())
                 .and_then(|o| o.get("type"))
                 .and_then(|v| v.as_str())
@@ -270,7 +277,7 @@ pub fn provider_for_role(
             } else {
                 role_cfg.thinking
             };
-            return (base_url, api_key, role_cfg.model.clone(), thinking_enabled);
+            return (base_url, api_key, model, thinking_enabled);
         }
     }
 
@@ -305,10 +312,7 @@ pub fn provider_for_role(
         return (MINIMAX_BASE_URL.to_string(), minimax_key.to_string(), "MiniMax-M3".to_string(), false);
     }
     if role_lower.contains("chronicler") || role_lower.contains("史官") || role_lower.contains("writer") {
-        if thinking_disabled {
-            return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
-        }
-        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_PRO_MODEL.to_string(), true);
+        return (DEEPSEEK_BASE_URL.to_string(), deepseek_key.to_string(), DEEPSEEK_FLASH_MODEL.to_string(), false);
     }
     if role_lower.contains("architect") || role_lower.contains("分析师") {
         if thinking_disabled {
@@ -342,7 +346,8 @@ pub fn load_factory_config_cmd() -> Result<String, String> {
 /// Tauri 命令：保存工厂配置
 #[tauri::command]
 pub async fn save_factory_config_cmd(state: String) -> Result<(), String> {
-    let cfg: FactoryConfig = serde_json::from_str(&state).map_err(|e| format!("Parse error: {}", e))?;
+    let mut cfg: FactoryConfig = serde_json::from_str(&state).map_err(|e| format!("Parse error: {}", e))?;
+    normalize_deepseek_roles(&mut cfg);
     let path = crate::state::shared_workspace_path(Some("factory_config.json"))?;
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     crate::state::atomic_write(&path, &json).await?;
@@ -351,4 +356,35 @@ pub async fn save_factory_config_cmd(state: String) -> Result<(), String> {
     *guard = cfg;
     tracing::info!(target = "omni::config", "factory config saved");
     Ok(())
+}
+
+fn normalize_deepseek_roles(config: &mut FactoryConfig) {
+    for role in config.roles.values_mut() {
+        if role.provider == "deepseek" {
+            role.model = DEEPSEEK_FLASH_MODEL.to_string();
+            role.thinking = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_every_deepseek_role_to_flash_without_touching_minimax() {
+        let mut config = default_factory_config();
+        let chronicler = config.roles.get_mut("chronicler").unwrap();
+        chronicler.model = "deepseek-v4-pro".to_string();
+        chronicler.thinking = true;
+        let editor_before = config.roles.get("editor").unwrap().model.clone();
+
+        normalize_deepseek_roles(&mut config);
+
+        for role in config.roles.values().filter(|role| role.provider == "deepseek") {
+            assert_eq!(role.model, DEEPSEEK_FLASH_MODEL);
+            assert!(!role.thinking);
+        }
+        assert_eq!(config.roles.get("editor").unwrap().model, editor_before);
+    }
 }

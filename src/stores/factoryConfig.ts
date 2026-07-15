@@ -181,7 +181,7 @@ export const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; 
   deepseek: {
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    models: ['deepseek-v4-pro', 'deepseek-v4-flash'],
+    models: ['deepseek-v4-flash'],
     color: '#8b5cf6'
   },
   siliconflow: {
@@ -242,7 +242,7 @@ function createDefaultConfig(): FactoryConfig {
       worldbuilder: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.55, maxTokens: 32768, thinking: false },
       planner: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.6, maxTokens: 65536, thinking: false },
       continuity: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.25, maxTokens: 32768, thinking: false },
-      chronicler: { provider: 'deepseek', model: 'deepseek-v4-pro', temperature: 0.7, maxTokens: 393216, thinking: true },
+      chronicler: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.7, maxTokens: 393216, thinking: false },
       editor: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.5, maxTokens: 16384, thinking: false },
       auditor: { provider: 'deepseek', model: 'deepseek-v4-flash', temperature: 0.5, maxTokens: 16384, thinking: false },
       comicAdapter: { provider: 'minimax', model: 'MiniMax-M2.7', temperature: 0.65, maxTokens: 32768, thinking: false },
@@ -296,7 +296,7 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
         const data = JSON.parse(saved) as Partial<FactoryConfig>
         const defaults = createDefaultConfig()
         // 合并配置，确保新字段有默认值
-        config.value = {
+        config.value = normalizeDeepSeekRoles({
           roles: {
             analyst: { ...defaults.roles.analyst, ...data.roles?.analyst },
             worldbuilder: { ...defaults.roles.worldbuilder, ...data.roles?.worldbuilder },
@@ -314,7 +314,7 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
           styleTemplate: data.styleTemplate ?? defaults.styleTemplate,
           styleEnabled: data.styleEnabled ?? defaults.styleEnabled,
           tavilyApiKey: data.tavilyApiKey
-        }
+        })
         console.log('[factoryConfig] 已从后端加载工厂配置')
       } else {
         config.value = createDefaultConfig()
@@ -368,3 +368,12 @@ export const useFactoryConfigStore = defineStore('factoryConfig', () => {
     resetToDefault
   }
 })
+
+function normalizeDeepSeekRoles(config: FactoryConfig): FactoryConfig {
+  const roles = { ...config.roles }
+  for (const key of Object.keys(roles) as FactoryRoleKey[]) {
+    if (roles[key].provider !== 'deepseek') continue
+    roles[key] = { ...roles[key], model: 'deepseek-v4-flash', thinking: false }
+  }
+  return { ...config, roles }
+}

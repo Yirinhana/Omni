@@ -440,7 +440,6 @@ async function toggleApproval() {
 const MODEL_OPTIONS = [
   { provider: 'minimax' as const, model: 'MiniMax-M3', label: 'MiniMax' },
   { provider: 'minimax' as const, model: 'MiniMax-M2.7', label: 'MiniMax' },
-  { provider: 'deepseek' as const, model: 'deepseek-v4-pro', label: 'DeepSeek' },
   { provider: 'deepseek' as const, model: 'deepseek-v4-flash', label: 'DeepSeek' }
 ]
 const modelMenuOpen = ref(false)

@@ -114,7 +114,7 @@
                   />
                   <span class="toggle-slider"></span>
                 </label>
-                <span v-if="!canThink(role.key)" class="hint-text">仅 deepseek-v4-pro</span>
+                <span v-if="!canThink(role.key)" class="hint-text">当前模型不启用</span>
               </div>
             </div>
           </transition>
@@ -261,10 +261,7 @@ function setProvider(role: FactoryRoleKey, provider: ProviderType) {
   } else if (models.length === 0) {
     config.roles[role].model = ''
   }
-  // thinking 仅 deepseek-v4-pro 可用
-  if (config.roles[role].model !== 'deepseek-v4-pro') {
-    config.roles[role].thinking = false
-  }
+  config.roles[role].thinking = false
 }
 
 function onUrlBlur(roleKey: string) {
@@ -276,8 +273,8 @@ function onUrlBlur(roleKey: string) {
   }
 }
 
-function canThink(role: FactoryRoleKey): boolean {
-  return config.roles[role].model === 'deepseek-v4-pro'
+function canThink(_role: FactoryRoleKey): boolean {
+  return false
 }
 
 function resetStyle() {
