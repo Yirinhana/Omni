@@ -85,6 +85,8 @@ export function buildPreflightRequest(
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, 'preflight'))}`,
       '固定契约中的 objective、openingState、endingState、mustHappen 与 hook 已由砚秋授权，不得仅因它们暗示后续人物或地点而判为越界；只审查 Brief 的新增内容和具体执行方式是否泄底。',
+      'rolePrivateCues 是角色私有认知及披露上限，不是默认会写进对白的公开事实。若 cue 明确“知道 X，但只透露 Y”，只能检查 Brief 是否要求公开 X；不得因角色私域持有 X 就判定泄密。',
+      'high/blocker 必须引用 ChapterBrief 中已经要求执行的越界内容；“如果说出”“可能会透露”等假设性风险只能在 Brief 确实缺少披露约束时阻断。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -115,6 +117,33 @@ export function buildBriefRevisionRequest(
     ].filter(Boolean).join('\n\n'),
     attempt,
     16_384
+  )
+}
+
+export function buildPreflightArbitrationRequest(
+  chapterIndex: number,
+  brief: ChapterBriefArtifact,
+  reviews: SpikeReviewArtifact[],
+  prior: SpikePriorChapter[],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  return request(
+    '你是砚秋，听雪庐主人。序监在 ChapterBrief 纠偏后仍拒绝放行，现在由你做写前仲裁。你必须区分角色私有认知、允许公开的表达与正文实际要求，既不能放过真实泄密，也不能用假设性风险误杀固定契约。',
+    [
+      `【全局权威事实】\n${globalBookContext()}`,
+      `【本章固定契约】\n${json(chapter)}`,
+      `【纠偏后 ChapterBrief】\n${json(brief)}`,
+      `【写前预检与复检】\n${json(reviews)}`,
+      `【已通过章节】\n${json(prior)}`,
+      `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      'rolePrivateCues 是固定的内部知识与披露上限。例如“知道十三次，但只透露多次”表示具体数字必须留在角色私域，正文只能出现“多次”；私域中存在该数字本身不构成泄密。',
+      '阻断项必须引用纠偏后 ChapterBrief 中要求实际公开的原文证据。仅描述“如果角色说出”“可能会泄露”而 Brief 已明确禁止公开的假设，不得作为拒绝依据。',
+      '若仍有真实 blocker/high，approved=false 并给出可执行修法；若复检只是误读固定契约，approved=true、requiredRevisions=[]，同时说明驳回理由。',
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    12_288
   )
 }
 

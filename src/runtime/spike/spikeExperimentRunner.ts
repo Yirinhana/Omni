@@ -81,6 +81,7 @@ export interface RunSpikeExperimentOptions {
   signal?: AbortSignal
   now?: () => string
   onProgress?: (progress: SpikeExperimentProgress) => void
+  onReport?: (snapshot: SpikeExperimentReport) => void
   estimateCostCny?: RunSpikeChapterOptions['estimateCostCny']
   costAccounting?: SpikeExperimentReport['costAccounting']
   runChapter?: typeof runSpikeChapter
@@ -134,6 +135,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
   const executeChapter = options.runChapter ?? runSpikeChapter
 
   await persistReport(options.files, report)
+  emitReportSnapshot(options, report)
   for (const chapterIndex of chapterIndices) {
     const contract = requireChapter(chapterIndex)
     if (options.signal?.aborted) {
@@ -153,6 +155,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
       options.onProgress?.({ chapterIndex, message: `第 ${chapterIndex} 章已有原子提交回执，跳过重复生成` })
       report.summary = summarize(report)
       await persistReport(options.files, report)
+      emitReportSnapshot(options, report)
       continue
     }
 
@@ -203,6 +206,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
 
     report.summary = summarize(report)
     await persistReport(options.files, report)
+    emitReportSnapshot(options, report)
     if (report.status === 'failed' || report.status === 'cancelled') break
   }
 
@@ -210,7 +214,12 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
   report.finishedAt = now()
   report.summary = summarize(report)
   await persistReport(options.files, report)
+  emitReportSnapshot(options, report)
   return report
+}
+
+function emitReportSnapshot(options: RunSpikeExperimentOptions, report: SpikeExperimentReport): void {
+  options.onReport?.(structuredClone(report))
 }
 
 async function persistReport(files: SpikeFileStorage, report: SpikeExperimentReport): Promise<void> {

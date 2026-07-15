@@ -28,7 +28,8 @@ function responseFor(
   preflightStaysRejected: boolean,
   initialRejected: boolean,
   firstRevisionMechanicalFailure: boolean,
-  revisionCalls: { value: number }
+  revisionCalls: { value: number },
+  preflightArbitrationRejected: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -82,6 +83,20 @@ function responseFor(
     }
   }
   if (system.includes('你是砚秋')) {
+    if (prompt.includes('【写前预检与复检】')) {
+      return {
+        chapterIndex: 1,
+        approved: !preflightArbitrationRejected,
+        summary: preflightArbitrationRejected ? '纠偏后仍有真实泄密' : '复检意见只是未发生的假设风险',
+        requiredRevisions: preflightArbitrationRejected ? [{
+          code: 'PREFLIGHT_LEAK',
+          target: '公开线索',
+          evidence: 'Brief 明确要求公开禁揭事实',
+          instruction: '删除公开要求'
+        }] : [],
+        retainedStrengths: ['私有知识与公开表达已区分']
+      }
+    }
     mergeCalls.value += 1
     const approved = !(initialRejected && mergeCalls.value === 1)
       && !(finalRejected && mergeCalls.value >= 2)
@@ -127,7 +142,8 @@ async function setup(
   preflightNeedsCorrection = false,
   preflightStaysRejected = false,
   initialRejected = false,
-  firstRevisionMechanicalFailure = false
+  firstRevisionMechanicalFailure = false,
+  preflightArbitrationRejected = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -165,7 +181,8 @@ async function setup(
             preflightStaysRejected,
             initialRejected,
             firstRevisionMechanicalFailure,
-            revisionCalls
+            revisionCalls,
+            preflightArbitrationRejected
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -234,7 +251,7 @@ describe('runSpikeChapter', () => {
   })
 
   it('纠偏后写前复检仍拒绝时由确定性门禁硬停且不提交', async () => {
-    const { result, state } = await setup(false, true, true)
+    const { result, state } = await setup(false, true, true, false, false, true)
 
     expect(result.report.status).toBe('failed')
     expect(result.report.stages.find(item => item.id === 'preflight-recheck')?.status).toBe('completed')
@@ -243,6 +260,16 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
+  })
+
+  it('序监只提出假设性泄密时由砚秋仲裁放行', async () => {
+    const { result, state } = await setup(false, true, true)
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'preflight-arbitration')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['preflight-arbitration']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
   })
 
   it('首轮返修留下机械高危项时强制进入第二轮并重新审查', async () => {

@@ -46,6 +46,7 @@ describe('runSpikeExperiment', () => {
     const files = new MemoryFiles()
     const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
     const seen: number[] = []
+    const snapshots: number[] = []
     const fakeRunChapter = async (options: { chapterIndex: number }): Promise<SpikeChapterRunResult> => {
       seen.push(options.chapterIndex)
       return { chapterIndex: options.chapterIndex, report: dagReport(options.chapterIndex), taskLedgers: {} }
@@ -61,6 +62,7 @@ describe('runSpikeExperiment', () => {
       files,
       chapterIndices: [1, 2],
       costAccounting: { kind: 'estimated-rates', note: '测试单价' },
+      onReport: snapshot => snapshots.push(snapshot.summary.completedChapters),
       runChapter: fakeRunChapter as typeof import('./spikeChapterRunner').runSpikeChapter,
       now: () => '2026-07-15T08:00:00.000Z'
     })
@@ -72,6 +74,7 @@ describe('runSpikeExperiment', () => {
     expect(report.summary.inputTokens).toBe(20)
     expect(report.summary.costCny).toBeCloseTo(0.02)
     expect(report.summary.averageFirstTokenMs).toBe(22)
+    expect(snapshots).toEqual([0, 1, 2, 2])
     expect(files.data.get('novgen_spike/runs/run-1/report.json')).toContain('real-model-risk-spike')
     expect(files.data.get('novgen_spike/runs/run-1/report.md')).toContain('人工阅读样本裁决')
   })

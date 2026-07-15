@@ -188,6 +188,7 @@ export interface ChapterSpikeWorkers {
   preflight: ChapterDagNode['run']
   briefRevision: ChapterDagNode['run']
   preflightRecheck: ChapterDagNode['run']
+  preflightArbitration: ChapterDagNode['run']
   preflightGate: ChapterDagNode['run']
   role: (roleId: string, context: SpikeStageContext) => Promise<SpikeStageOutput>
   draft: ChapterDagNode['run']
@@ -221,7 +222,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('preflight', '序监写前全局预检', ['brief'], workers.preflight),
     node('brief-revision', '谋篇师按预检纠偏', ['preflight'], workers.briefRevision),
     node('preflight-recheck', '序监写前复检', ['brief-revision'], workers.preflightRecheck),
-    node('preflight-gate', '写前确定性门禁', ['preflight-recheck'], workers.preflightGate),
+    node('preflight-arbitration', '砚秋写前仲裁', ['preflight-recheck'], workers.preflightArbitration),
+    node('preflight-gate', '写前确定性门禁', ['preflight-arbitration'], workers.preflightGate),
     ...uniqueRoles.map((roleId, index) => node(
       roleStageIds[index],
       `角色推演：${roleId}`,

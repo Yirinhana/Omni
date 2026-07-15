@@ -227,6 +227,9 @@ async function startRun() {
       files,
       signal: controller.signal,
       maxConcurrency: 6,
+      onReport(snapshot) {
+        report.value = snapshot
+      },
       onProgress(progress) {
         selectedChapter.value = progress.chapterIndex
         latestMessage.value = progress.message

@@ -28,6 +28,7 @@ import {
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
+  buildPreflightArbitrationRequest,
   buildPreflightRequest,
   buildRevisionRequest,
   buildReviewRequest,
@@ -282,10 +283,37 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
     },
+    preflightArbitration: async (context: SpikeStageContext) => {
+      const recheck = context.get<SpikeReviewArtifact>('preflight-recheck')
+      if (recheck.approved) {
+        return {
+          artifact: {
+            chapterIndex: chapter.index,
+            approved: true,
+            summary: '序监写前复检已通过，无需额外仲裁。',
+            requiredRevisions: [],
+            retainedStrengths: ['固定契约与信息边界可执行']
+          } satisfies ReviewMergeArtifact
+        }
+      }
+      return runStructured({
+        stageId: 'preflight-arbitration',
+        objective: '砚秋仲裁写前复检的阻断意见',
+        modelRole: 'concierge',
+        validate: reviewMergeValidator(chapter.index),
+        buildRequest: attempt => buildPreflightArbitrationRequest(
+          chapter.index,
+          effectiveBrief(context),
+          [context.get<SpikeReviewArtifact>('preflight'), recheck],
+          options.prior,
+          attempt
+        )
+      })
+    },
     preflightGate: async (context: SpikeStageContext) => {
-      const review = context.get<SpikeReviewArtifact>('preflight-recheck')
-      if (!review.approved) {
-        throw new Error(`preflight rejected chapter ${chapter.index} after bounded correction: ${review.summary}`)
+      const decision = context.get<ReviewMergeArtifact>('preflight-arbitration')
+      if (!decision.approved) {
+        throw new Error(`preflight rejected chapter ${chapter.index} after Qianqiu arbitration: ${decision.summary}`)
       }
       return { artifact: { approved: true } }
     },
