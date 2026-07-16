@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest'
+import type { StructuredValidator } from '@/utils/structuredResultAdapter'
+import { buildChapterAuthorityIndex } from './spikeClaimLedger'
 import {
   chapterBriefValidator,
   chapterBriefPatchValidator,
   chapterTextValidator,
   decisionVerificationValidator,
+  groundingAuditValidator,
+  mergeWithInventionsValidator,
   preflightReviewValidator,
   revisionTextValidator,
   revisionComplianceValidator,
   reviewMergeValidator,
   reviewValidator,
-  roleSimulationValidator
+  roleSimulationValidator,
+  withLeakMarkerGuard
 } from './spikeStageSchemas'
 
 describe('spike stage schemas', () => {
@@ -157,7 +162,8 @@ describe('spike stage schemas', () => {
       title: '没有编号的站台',
       chapter: '夜班灯一盏盏熄下去。林砚沿着锈粉走到封闭站台门前。',
       summary: '三人找到磁带。',
-      changes: ['获得磁带']
+      changes: ['获得磁带'],
+      claims: []
     }).ok).toBe(true)
 
     const short = validator({
@@ -165,7 +171,8 @@ describe('spike stage schemas', () => {
       title: '没有编号的站台',
       chapter: '略。',
       summary: '无',
-      changes: ['无']
+      changes: ['无'],
+      claims: []
     })
     expect(short.ok).toBe(false)
     if (!short.ok) expect(short.issues.some(issue => issue.message.includes('截断'))).toBe(true)
@@ -175,7 +182,8 @@ describe('spike stage schemas', () => {
       title: '没有编号的站台',
       chapter: '甲 乙\n\n丙',
       summary: '空白不计入长度。',
-      changes: ['无']
+      changes: ['无'],
+      claims: []
     }).ok).toBe(false)
   })
 
@@ -189,7 +197,8 @@ describe('spike stage schemas', () => {
       title: '没有编号的站台',
       chapter: '林砚先看见锈粉，再把结论压回疑问。',
       summary: '锈粉补全证据链。',
-      changes: ['补回锈粉证据']
+      changes: ['补回锈粉证据'],
+      claims: []
     }
 
     expect(validator({
@@ -411,5 +420,133 @@ describe('spike stage schemas', () => {
       }],
       retainedStrengths: ['其余内容未动']
     }).ok).toBe(false)
+  })
+})
+
+describe('claims on chapter text artifacts', () => {
+  const authority = buildChapterAuthorityIndex(1, [], [])
+  const base = {
+    chapterIndex: 1, title: '每天生锈的钥匙',
+    chapter: '林砚发现钥匙重新生锈。'.repeat(200), summary: '摘要', changes: ['变化']
+  }
+
+  it('缺 claims 字段被拒', () => {
+    const result = chapterTextValidator(1, '每天生锈的钥匙', 100, authority)(base)
+    expect(result.ok).toBe(false)
+  })
+
+  it('claims 引用有效来源时通过', () => {
+    const result = chapterTextValidator(1, '每天生锈的钥匙', 100, authority)({
+      ...base,
+      claims: [{ quote: '钥匙重新生锈', category: 'object-origin', sourceRefs: ['fact:rusting-key'] }]
+    })
+    expect(result.ok).toBe(true)
+  })
+
+  it('不传 authority 时仍要求 claims 是数组', () => {
+    expect(chapterTextValidator(1, '每天生锈的钥匙', 100)(base).ok).toBe(false)
+    expect(chapterTextValidator(1, '每天生锈的钥匙', 100)({ ...base, claims: [] }).ok).toBe(true)
+  })
+})
+
+describe('groundingAuditValidator', () => {
+  const authority = buildChapterAuthorityIndex(1, [], [])
+  const text = '林砚确认钥匙每天清晨重新长出薄锈。'
+  const validate = groundingAuditValidator(1, authority, text, ['回声井', '索引合金'])
+
+  it('合法提取通过', () => {
+    expect(validate({
+      chapterIndex: 1,
+      extractedClaims: [{ quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'sourced', sourceRefs: ['fact:rusting-key'], note: '权威事实' }],
+      summary: '正文主张均已核对'
+    }).ok).toBe(true)
+  })
+
+  it('引证不在正文被拒；sourced 无有效来源被拒；unsourced 携带来源被拒', () => {
+    expect(validate({
+      chapterIndex: 1,
+      extractedClaims: [{ quote: '他用WD-40擦过凹槽', category: 'past-event', verdict: 'unsourced', sourceRefs: [], note: '无来源' }],
+      summary: 'x'
+    }).ok).toBe(false)
+    expect(validate({
+      chapterIndex: 1,
+      extractedClaims: [{ quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'sourced', sourceRefs: [], note: 'x' }],
+      summary: 'x'
+    }).ok).toBe(false)
+    expect(validate({
+      chapterIndex: 1,
+      extractedClaims: [{ quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'unsourced', sourceRefs: ['fact:rusting-key'], note: 'x' }],
+      summary: 'x'
+    }).ok).toBe(false)
+  })
+
+  it('输出命中泄露标记被拒（杀 globalImpact 泄露路径）', () => {
+    expect(validate({
+      chapterIndex: 1,
+      extractedClaims: [],
+      summary: '钥匙由回声井索引合金制成，均有来源'
+    }).ok).toBe(false)
+  })
+})
+
+describe('mergeWithInventionsValidator', () => {
+  const pending = [{ quote: '门口的旧风铃', category: 'object-origin' as const, note: '' }]
+  const base = { chapterIndex: 1, approved: true, summary: '通过', requiredRevisions: [], retainedStrengths: ['优点'] }
+
+  it('待裁发明必须逐条裁决，缺项被拒', () => {
+    expect(mergeWithInventionsValidator(1, pending)(base).ok).toBe(false)
+    expect(mergeWithInventionsValidator(1, pending)({
+      ...base,
+      inventionRulings: [{ quote: '门口的旧风铃', ruling: 'adopt', reason: '无害' }]
+    }).ok).toBe(true)
+  })
+
+  it('无待裁发明时不得输出 rulings', () => {
+    expect(mergeWithInventionsValidator(1, [])({
+      ...base,
+      inventionRulings: [{ quote: '幻觉', ruling: 'adopt', reason: 'x' }]
+    }).ok).toBe(false)
+    expect(mergeWithInventionsValidator(1, [])(base).ok).toBe(true)
+  })
+
+  it('多裁或重复裁决被拒', () => {
+    expect(mergeWithInventionsValidator(1, pending)({
+      ...base,
+      inventionRulings: [
+        { quote: '门口的旧风铃', ruling: 'adopt', reason: '无害' },
+        { quote: '不存在的发明', ruling: 'remove', reason: 'x' }
+      ]
+    }).ok).toBe(false)
+  })
+})
+
+describe('withLeakMarkerGuard', () => {
+  it('包装后的校验器拦截含泄露标记的输出', () => {
+    const inner: StructuredValidator<{ note: string }> = value => ({ ok: true, value: value as { note: string } })
+    const guarded = withLeakMarkerGuard(inner, ['活体锚'])
+    expect(guarded({ note: '林晚被固定在井底充当活体锚' }).ok).toBe(false)
+    expect(guarded({ note: '正常内容' }).ok).toBe(true)
+  })
+})
+
+describe('revision removedQuotes', () => {
+  it('被裁移除的引证仍在返修稿中即拒', () => {
+    const validate = revisionTextValidator(1, '每天生锈的钥匙', 100, ['REMOVE_INVENTION_1'], undefined, ['藏青色外套'])
+    const artifact = {
+      chapterIndex: 1, title: '每天生锈的钥匙',
+      chapter: '她穿着藏青色外套离开。'.repeat(60), summary: 'x', changes: ['x'], claims: [],
+      revisionReceipts: [{ code: 'REMOVE_INVENTION_1', applied: true, evidence: '已删除外套描写' }]
+    }
+    expect(validate(artifact).ok).toBe(false)
+  })
+
+  it('引证已删除时通过', () => {
+    const validate = revisionTextValidator(1, '每天生锈的钥匙', 100, ['REMOVE_INVENTION_1'], undefined, ['藏青色外套'])
+    const artifact = {
+      chapterIndex: 1, title: '每天生锈的钥匙',
+      chapter: '她转身离开修复铺。'.repeat(60), summary: 'x', changes: ['x'], claims: [],
+      revisionReceipts: [{ code: 'REMOVE_INVENTION_1', applied: true, evidence: '已删除外套描写' }]
+    }
+    expect(validate(artifact).ok).toBe(true)
   })
 })

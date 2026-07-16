@@ -210,9 +210,7 @@ export function withInventionRemovals(
   decision: ReviewMergeArtifact,
   pendingInventions: PendingInvention[]
 ): { decision: ReviewMergeArtifact; removedQuotes: string[] } {
-  const rulings = (decision as ReviewMergeArtifact & {
-    inventionRulings?: Array<{ quote: string; ruling: 'adopt' | 'remove'; reason: string }>
-  }).inventionRulings ?? []
+  const rulings = decision.inventionRulings ?? []
   const removedQuotes: string[] = []
   const additions: ReviewMergeArtifact['requiredRevisions'] = []
   pendingInventions.forEach((invention, position) => {

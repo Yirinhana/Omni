@@ -3,6 +3,16 @@ import type {
   StructuredValidationIssue,
   StructuredValidator
 } from '@/utils/structuredResultAdapter'
+import {
+  CLAIM_CATEGORIES,
+  normalizeQuote,
+  validateChapterClaims,
+  type AuthorityIndex,
+  type ChapterClaim,
+  type ClaimCategory,
+  type GroundingExtractedClaim,
+  type PendingInvention
+} from './spikeClaimLedger'
 import { unsupportedPrecisionClaims } from './spikePrecision'
 
 export type SpikeSeverity = 'blocker' | 'high' | 'medium' | 'low' | 'info'
@@ -70,6 +80,7 @@ export interface ChapterTextArtifact {
   chapter: string
   summary: string
   changes: string[]
+  claims: ChapterClaim[]
   revisionReceipts?: RevisionReceipt[]
 }
 
@@ -102,6 +113,13 @@ export interface ReviewMergeArtifact {
   summary: string
   requiredRevisions: ReviewRevision[]
   retainedStrengths: string[]
+  inventionRulings?: Array<{ quote: string; ruling: 'adopt' | 'remove'; reason: string }>
+}
+
+export interface GroundingAuditArtifact {
+  chapterIndex: number
+  extractedClaims: GroundingExtractedClaim[]
+  summary: string
 }
 
 export interface DecisionVerificationArtifact {
@@ -316,7 +334,8 @@ function toChineseNumber(value: number): string {
 export function chapterTextValidator(
   expectedChapter: number,
   expectedTitle: string,
-  minCharacters = 1200
+  minCharacters = 1200,
+  authority?: AuthorityIndex
 ): StructuredValidator<ChapterTextArtifact> {
   return value => {
     const issues: StructuredValidationIssue[] = []
@@ -330,6 +349,11 @@ export function chapterTextValidator(
     }
     expectNonEmptyString(data.summary, '$.summary', issues)
     expectStringArray(data.changes, '$.changes', issues, true)
+    if (!Array.isArray(data.claims)) {
+      issue(issues, '$.claims', '必须是数组；无高风险主张时输出空数组')
+    } else if (authority && typeof data.chapter === 'string') {
+      issues.push(...validateChapterClaims(data.claims, data.chapter, authority))
+    }
     return issues.length > 0 ? failed(issues) : passed(value as ChapterTextArtifact)
   }
 }
@@ -338,14 +362,25 @@ export function revisionTextValidator(
   expectedChapter: number,
   expectedTitle: string,
   minCharacters: number,
-  requiredCodes: string[]
+  requiredCodes: string[],
+  authority?: AuthorityIndex,
+  removedQuotes: string[] = []
 ): StructuredValidator<RevisionTextArtifact> {
-  const validateChapter = chapterTextValidator(expectedChapter, expectedTitle, minCharacters)
+  const validateChapter = chapterTextValidator(expectedChapter, expectedTitle, minCharacters, authority)
   return value => {
     const chapterResult = validateChapter(value)
     const issues: StructuredValidationIssue[] = chapterResult.ok ? [] : [...chapterResult.issues]
     const data = expectObject(value, '$', issues)
     if (!data) return failed(issues)
+
+    if (typeof data.chapter === 'string') {
+      const normalized = normalizeQuote(data.chapter)
+      for (const quote of removedQuotes) {
+        if (quote && normalized.includes(normalizeQuote(quote))) {
+          issue(issues, '$.chapter', `砚秋已裁定移除的新发明仍在正文中：${quote}`)
+        }
+      }
+    }
 
     if (!Array.isArray(data.revisionReceipts)) {
       issue(issues, '$.revisionReceipts', '必须是数组')
@@ -509,6 +544,123 @@ export function revisionComplianceValidator(
 
     return issues.length > 0 ? failed(issues) : mergeResult
   }
+}
+
+export function withLeakMarkerGuard<T>(
+  validator: StructuredValidator<T>,
+  markers: string[]
+): StructuredValidator<T> {
+  return value => {
+    const serialized = JSON.stringify(value)
+    const leaked = markers.filter(marker => marker && serialized.includes(marker))
+    if (leaked.length > 0) {
+      return failed([{ path: '$', message: `输出包含本章不可公开的标记：${leaked.join('、')}；删除全部相关表述` }])
+    }
+    return validator(value)
+  }
+}
+
+export function groundingAuditValidator(
+  expectedChapter: number,
+  index: AuthorityIndex,
+  chapterText: string,
+  forbiddenMarkers: string[]
+): StructuredValidator<GroundingAuditArtifact> {
+  return withLeakMarkerGuard(value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    expectNonEmptyString(data.summary, '$.summary', issues)
+    const normalizedText = normalizeQuote(chapterText)
+    if (!Array.isArray(data.extractedClaims)) {
+      issue(issues, '$.extractedClaims', '必须是数组；未发现高风险主张时输出空数组')
+    } else {
+      data.extractedClaims.forEach((claim, position) => {
+        const path = `$.extractedClaims[${position}]`
+        const item = expectObject(claim, path, issues)
+        if (!item) return
+        if (typeof item.quote !== 'string' || !item.quote.trim()) {
+          issue(issues, `${path}.quote`, '必须是非空字符串')
+        } else if (!normalizedText.includes(normalizeQuote(item.quote))) {
+          issue(issues, `${path}.quote`, '引证必须逐字出现在待审正文中')
+        }
+        if (!CLAIM_CATEGORIES.includes(item.category as ClaimCategory)) {
+          issue(issues, `${path}.category`, `类别必须是：${CLAIM_CATEGORIES.join('、')}`)
+        }
+        if (!['sourced', 'unsourced', 'proposal-as-fact'].includes(String(item.verdict))) {
+          issue(issues, `${path}.verdict`, 'verdict 只能是 sourced、unsourced 或 proposal-as-fact')
+        }
+        if (!Array.isArray(item.sourceRefs) || item.sourceRefs.some(ref => typeof ref !== 'string')) {
+          issue(issues, `${path}.sourceRefs`, '必须是字符串数组')
+        } else if (item.verdict === 'sourced') {
+          const refs = item.sourceRefs as string[]
+          if (refs.length === 0) {
+            issue(issues, `${path}.sourceRefs`, 'sourced 判定必须给出至少一个来源 id')
+          }
+          const invalid = refs.filter(ref => !index.ids.has(ref))
+          if (invalid.length > 0) {
+            issue(issues, `${path}.sourceRefs`, `引用了权威索引不存在的来源：${invalid.join('、')}`)
+          }
+        } else if ((item.sourceRefs as string[]).length > 0) {
+          issue(issues, `${path}.sourceRefs`, '非 sourced 判定不得携带来源 id')
+        }
+        expectNonEmptyString(item.note, `${path}.note`, issues)
+      })
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as GroundingAuditArtifact)
+  }, forbiddenMarkers)
+}
+
+export function mergeWithInventionsValidator(
+  expectedChapter: number,
+  pendingInventions: PendingInvention[]
+): StructuredValidator<ReviewMergeArtifact> {
+  const validateMerge = reviewMergeValidator(expectedChapter)
+  return value => {
+    const merge = validateMerge(value)
+    if (!merge.ok) return merge
+    const issues: StructuredValidationIssue[] = []
+    const rulings = merge.value.inventionRulings ?? []
+    if (pendingInventions.length === 0) {
+      if (rulings.length > 0) issue(issues, '$.inventionRulings', '本轮没有待裁新发明，不得输出裁决')
+      return issues.length > 0 ? failed(issues) : merge
+    }
+    rulings.forEach((ruling, position) => {
+      if (!ruling || typeof ruling !== 'object') {
+        issue(issues, `$.inventionRulings[${position}]`, '必须是对象')
+        return
+      }
+      if (!['adopt', 'remove'].includes(ruling.ruling)) {
+        issue(issues, `$.inventionRulings[${position}].ruling`, '只能是 adopt 或 remove')
+      }
+      if (typeof ruling.reason !== 'string' || !ruling.reason.trim()) {
+        issue(issues, `$.inventionRulings[${position}].reason`, '必须说明裁决理由')
+      }
+    })
+    const matched = new Set<number>()
+    for (const invention of pendingInventions) {
+      const hit = rulings.findIndex((ruling, position) => !matched.has(position)
+        && typeof ruling?.quote === 'string'
+        && normalizedOverlap(ruling.quote, invention.quote))
+      if (hit === -1) {
+        issue(issues, '$.inventionRulings', `缺少对该新发明的裁决：${invention.quote}`)
+      } else {
+        matched.add(hit)
+      }
+    }
+    if (matched.size !== rulings.length) {
+      issue(issues, '$.inventionRulings', '裁决必须与待裁清单一一对应，不得多裁或重复')
+    }
+    return issues.length > 0 ? failed(issues) : merge
+  }
+}
+
+function normalizedOverlap(a: string, b: string): boolean {
+  const left = normalizeQuote(a)
+  const right = normalizeQuote(b)
+  if (!left || !right) return false
+  return left.includes(right) || right.includes(left)
 }
 
 function validateFindings(
