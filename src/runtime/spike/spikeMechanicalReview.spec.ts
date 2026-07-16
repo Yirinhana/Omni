@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CHAPTER_1_EDIT_A6 } from './__fixtures__/chapter1EditA6'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
 
 function prose(paragraphs = 30): string {
@@ -17,7 +18,8 @@ describe('inspectSpikeChapter', () => {
         title: '每天生锈的钥匙',
         chapter: prose(),
         summary: '林砚确认钥匙重新生锈。',
-        changes: ['留下锈样']
+        changes: ['留下锈样'],
+        claims: []
       },
       prior: []
     })
@@ -36,7 +38,8 @@ describe('inspectSpikeChapter', () => {
         title: '没有编号的站台',
         chapter: `${duplicated}\n\n${duplicated}\n\n他像处理器一样精确计算。回声井底藏着活体锚。`,
         summary: '提前揭底。',
-        changes: ['错误']
+        changes: ['错误'],
+        claims: []
       },
       prior: []
     })
@@ -55,7 +58,8 @@ describe('inspectSpikeChapter', () => {
         title: '第二只早餐碗',
         chapter: `${prose()}\n\n周弥说：“我是警察，不能坏了程序。先按照程序办理，再启动应急程序，走正常程序。这像办案程序里的正常复核。”`,
         summary: '周弥坚持遵守办案程序。',
-        changes: ['确认只查看封条外围']
+        changes: ['确认只查看封条外围'],
+        claims: []
       },
       prior: []
     })
@@ -73,7 +77,8 @@ describe('inspectSpikeChapter', () => {
           title: '第二只早餐碗',
           chapter: `${prose()}\n\n${metaphor}`,
           summary: '出现不合语境的计算机比喻。',
-          changes: ['错误表达']
+          changes: ['错误表达'],
+          claims: []
         },
         prior: []
       })
@@ -94,7 +99,8 @@ describe('inspectSpikeChapter', () => {
         title: '第二只早餐碗',
         chapter: `${tail}\n\n${prose()}`,
         summary: '承接。',
-        changes: ['无']
+        changes: ['无'],
+        claims: []
       },
       prior: [{ index: 1, title: '第二只早餐碗', summary: '前章', endingState: '停住', tail }]
     })
@@ -112,7 +118,8 @@ describe('inspectSpikeChapter', () => {
         title: '每天生锈的钥匙',
         chapter: `${prose()}\n\n清晨六点十二分，他确认这是第二十三次生锈。旧客运站还有四十分钟车程，寄存影像持续一分钟并露出314号柜。`,
         summary: '林砚获得314号柜线索。',
-        changes: ['触发一分钟影像']
+        changes: ['触发一分钟影像'],
+        claims: []
       },
       prior: []
     })
@@ -133,7 +140,8 @@ describe('inspectSpikeChapter', () => {
         title: '每天生锈的钥匙',
         chapter: `${prose()}\n\n他向四周看了一眼，把灯转到四十五度。四周后，他再次回来。`,
         summary: '林砚检查环境。',
-        changes: ['调整台灯']
+        changes: ['调整台灯'],
+        claims: []
       },
       prior: []
     })
@@ -152,7 +160,8 @@ describe('inspectSpikeChapter', () => {
         title: '每天生锈的钥匙',
         chapter: `${prose()}\n\n这是刚形成的、没有经历过氧化的新锈。`,
         summary: '林砚检查锈层。',
-        changes: ['确认新锈']
+        changes: ['确认新锈'],
+        claims: []
       },
       prior: []
     })
@@ -174,7 +183,8 @@ describe('inspectSpikeChapter', () => {
         title: '每天生锈的钥匙',
         chapter: `${longParagraph}\n\n${prose()}`,
         summary: '林砚记录锈层。',
-        changes: ['保存观察记录']
+        changes: ['保存观察记录'],
+        claims: []
       },
       prior: []
     })
@@ -202,7 +212,8 @@ describe('inspectSpikeChapter', () => {
           title: '第二只早餐碗',
           chapter: `${prose()}\n\n周弥看着碗底说：“${contrast}”`,
           summary: '周弥检查碗底。',
-          changes: ['确认第二只碗长期使用']
+          changes: ['确认第二只碗长期使用'],
+          claims: []
         },
         prior: []
       })
@@ -221,11 +232,67 @@ describe('inspectSpikeChapter', () => {
         title: '第二只早餐碗',
         chapter: `${prose()}\n\n乔姨问：“你不是独生子吗？”`,
         summary: '乔姨否认林晚存在。',
-        changes: ['呈现乔姨的记忆断层']
+        changes: ['呈现乔姨的记忆断层'],
+        claims: []
       },
       prior: []
     })
 
     expect(ordinaryNegation.findings.map(item => item.code)).not.toContain('AI_CONTRAST_FRAME')
+  })
+})
+
+describe('claim ledger mechanical gates', () => {
+  const wrap = (chapter: string) => ({
+    chapterIndex: 1,
+    text: {
+      chapterIndex: 1,
+      title: '每天生锈的钥匙',
+      chapter: `${prose()}\n\n${chapter}`,
+      summary: '摘要',
+      changes: ['变化'],
+      claims: []
+    },
+    prior: []
+  })
+
+  it('权威文本没有的拉丁词元被 blocker 拦截（WD-40 回归）', () => {
+    const result = inspectSpikeChapter(wrap('他拿出WD-40喷了喷钥匙孔。'))
+    expect(result.findings.some(item => item.code === 'UNSOURCED_FOREIGN_TOKEN' && item.severity === 'blocker')).toBe(true)
+  })
+
+  it('锁定事实顶撞标记被 blocker 拦截（铜钥匙回归）', () => {
+    const result = inspectSpikeChapter(wrap('昨晚亲手除净的那把铜钥匙又生锈了。'))
+    expect(result.findings.some(item => item.code === 'LOCKED_FACT_CONTRADICTION' && item.severity === 'blocker')).toBe(true)
+  })
+
+  it('a6 幻觉终稿整体过闸必须不通过，且同时命中两个回归编码', () => {
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: {
+        chapterIndex: 1,
+        title: '每天生锈的钥匙',
+        chapter: CHAPTER_1_EDIT_A6,
+        summary: '真实失败运行的幻觉终稿',
+        changes: ['回归样本'],
+        claims: []
+      },
+      prior: []
+    })
+    expect(result.approved).toBe(false)
+    const codes = result.findings.map(item => item.code)
+    expect(codes).toContain('UNSOURCED_FOREIGN_TOKEN')
+    expect(codes).toContain('LOCKED_FACT_CONTRADICTION')
+  })
+
+  it('已 adopt 的新发明词元不被拉丁闸误伤', () => {
+    const input = wrap('他检查了那台Kodak旧相机。')
+    const result = inspectSpikeChapter({ ...input, approvedInventionQuotes: ['那台Kodak旧相机'] })
+    expect(result.findings.some(item => item.code === 'UNSOURCED_FOREIGN_TOKEN')).toBe(false)
+  })
+
+  it('铜色光泽类表层描写不触发顶撞闸（防误伤）', () => {
+    const result = inspectSpikeChapter(wrap('钥匙泛着均匀的铜色光泽。'))
+    expect(result.findings.some(item => item.code === 'LOCKED_FACT_CONTRADICTION')).toBe(false)
   })
 })

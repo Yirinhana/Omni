@@ -7,6 +7,7 @@ export interface SpikeMechanicalReviewInput {
   chapterIndex: number
   text: ChapterTextArtifact
   prior: SpikePriorChapter[]
+  approvedInventionQuotes?: string[]
 }
 
 export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMechanicalArtifact {
@@ -76,6 +77,37 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
   for (const pattern of AI_PATTERNS) {
     const match = chapter.match(pattern.regex)
     if (match) findings.push(finding(pattern.severity, pattern.code, excerpt(match[0]), pattern.message, pattern.fix))
+  }
+
+  const foreignAuthority = [
+    authorizedPrecisionText(contract.index),
+    ...input.prior.flatMap(item => [item.summary, item.endingState, item.tail]),
+    ...(input.approvedInventionQuotes ?? [])
+  ].join('\n').toLowerCase()
+  const foreignTokens = [...new Set(chapter.match(/[A-Za-z][A-Za-z0-9-]*/g) ?? [])]
+    .filter(token => !foreignAuthority.includes(token.toLowerCase()))
+  if (foreignTokens.length > 0) {
+    findings.push(finding(
+      'blocker',
+      'UNSOURCED_FOREIGN_TOKEN',
+      foreignTokens.slice(0, 8).join('、'),
+      '正文出现权威输入中不存在的拉丁字母词元（品牌、型号或外来标识）',
+      '删除该词元或改为权威输入已有的中文表达；确需保留的新发明必须申报并经砚秋采纳'
+    ))
+  }
+
+  for (const fact of SPIKE_SAMPLE_BOOK.facts) {
+    for (const marker of fact.contradictionMarkers ?? []) {
+      if (marker && chapter.includes(marker)) {
+        findings.push(finding(
+          'blocker',
+          'LOCKED_FACT_CONTRADICTION',
+          marker,
+          `正文把表层细节写死成与锁定事实 ${fact.id} 冲突的假事实`,
+          '只描述可观察表象，不断言与锁定真相冲突的材质、来历或机制'
+        ))
+      }
+    }
   }
 
   const leaks = detectKnowledgeLeaks(chapter, contract.povCharacterId, contract.index)

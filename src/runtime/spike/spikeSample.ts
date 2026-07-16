@@ -6,6 +6,8 @@ export interface SpikeFact {
   locked: boolean
   earliestReaderChapter: number | null
   leakMarkers: string[]
+  /** 把表层细节写死成与隐藏真相冲突的假事实时命中的标记（leak 是提前说出真相，contradiction 是写死假表层）。 */
+  contradictionMarkers?: string[]
 }
 
 export interface SpikeFactInterpretation {
@@ -116,7 +118,11 @@ export const SPIKE_SAMPLE_BOOK: SpikeSampleBook = {
     { id: 'living-anchor', text: '林晚的身体仍活着，被固定在回声井底充当活体锚。', locked: true, earliestReaderChapter: null, leakMarkers: ['回声井底', '活体锚'] },
     { id: 'memory-tax', text: '临川以周期性遗忘居民创伤维持秩序，每次使用都会把代价转嫁给最少被记住的人。', locked: true, earliestReaderChapter: null, leakMarkers: ['遗忘税', '最少被记住的人承担代价'] },
     { id: 'thirteenth-truth', text: '第十三天是插入十二日公共记忆周期的缓冲日。', locked: true, earliestReaderChapter: null, leakMarkers: ['十二日公共记忆周期', '缓冲日'] },
-    { id: 'key-truth', text: '钥匙由回声井索引合金制成，每日生锈是在现实中重新标记被删除者。', locked: true, earliestReaderChapter: null, leakMarkers: ['索引合金', '重新标记被删除者', '机制标记', '材质异常'] }
+    {
+      id: 'key-truth', text: '钥匙由回声井索引合金制成，每日生锈是在现实中重新标记被删除者。', locked: true, earliestReaderChapter: null,
+      leakMarkers: ['索引合金', '重新标记被删除者', '机制标记', '材质异常'],
+      contradictionMarkers: ['铜钥匙', '黄铜', '铜制', '铜质', '未氧化的铜']
+    }
   ],
   factInterpretations: [
     {

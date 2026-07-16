@@ -93,4 +93,10 @@ describe('SPIKE_SAMPLE_BOOK', () => {
   it('拒绝为不在场角色构造本章知识包', () => {
     expect(() => buildRoleKnowledgePacket('gu-bochuan', 2)).toThrow('not a participant')
   })
+
+  it('key-truth 携带材质顶撞标记，且标记不含允许的铜色表层描写', () => {
+    const fact = SPIKE_SAMPLE_BOOK.facts.find(item => item.id === 'key-truth')!
+    expect(fact.contradictionMarkers).toEqual(expect.arrayContaining(['铜钥匙', '黄铜', '铜制', '铜质', '未氧化的铜']))
+    expect(fact.contradictionMarkers).not.toContain('铜色')
+  })
 })
