@@ -47,6 +47,44 @@ describe('inspectSpikeChapter', () => {
     ]))
   })
 
+  it('只拦截程序化比喻，不误伤办案程序等制度用语', () => {
+    const proceduralDialogue = inspectSpikeChapter({
+      chapterIndex: 2,
+      text: {
+        chapterIndex: 2,
+        title: '第二只早餐碗',
+        chapter: `${prose()}\n\n周弥说：“我是警察，不能坏了程序。先按照程序办理，再启动应急程序，走正常程序。这像办案程序里的正常复核。”`,
+        summary: '周弥坚持遵守办案程序。',
+        changes: ['确认只查看封条外围']
+      },
+      prior: []
+    })
+    expect(proceduralDialogue.findings.map(item => item.code)).not.toContain('COMPUTER_METAPHOR')
+
+    for (const metaphor of [
+      '他的动作像一段提前写好的程序。',
+      '他的回答程序般准确。',
+      '他程序化地重复同一个动作。'
+    ]) {
+      const result = inspectSpikeChapter({
+        chapterIndex: 2,
+        text: {
+          chapterIndex: 2,
+          title: '第二只早餐碗',
+          chapter: `${prose()}\n\n${metaphor}`,
+          summary: '出现不合语境的计算机比喻。',
+          changes: ['错误表达']
+        },
+        prior: []
+      })
+
+      expect(result.findings).toContainEqual(expect.objectContaining({
+        code: 'COMPUTER_METAPHOR',
+        severity: 'high'
+      }))
+    }
+  })
+
   it('识别标题重复与机械复述上一章结尾', () => {
     const tail = '卷帘门落到一半，站台外的脚步同时停住，广播里传来遗失物主人的通知。'
     const result = inspectSpikeChapter({
@@ -91,7 +129,8 @@ describe('inspectSpikeChapter', () => {
       '这碗不是偶尔摆的，是天天用。',
       '钥匙不是自然生锈而是被人换过。',
       '这并非临时留下；实为长期使用。',
-      '屋里不是没人，却是没人记得她。'
+      '屋里不是没人，却是没人记得她。',
+      '我不是因为那天在巷子口看见他神色慌张、袖口沾灰、手里还攥着一张来历不明的旧车票才开始怀疑，而是因为他后来主动靠近我。'
     ]) {
       const result = inspectSpikeChapter({
         chapterIndex: 2,
