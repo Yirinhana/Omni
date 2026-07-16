@@ -3,6 +3,7 @@ import type {
   StructuredValidationIssue,
   StructuredValidator
 } from '@/utils/structuredResultAdapter'
+import { unsupportedPrecisionClaims } from './spikePrecision'
 
 export type SpikeSeverity = 'blocker' | 'high' | 'medium' | 'low' | 'info'
 
@@ -45,7 +46,7 @@ export interface RoleSimulationArtifact {
   roleId: string
   immediateGoal: string
   emotion: string
-  knownFactsUsed: string[]
+  knowledgeRefsUsed: string[]
   unknownsPreserved: string[]
   actions: Array<{
     action: string
@@ -76,7 +77,7 @@ export interface RevisionTextArtifact extends ChapterTextArtifact {
   revisionReceipts: RevisionReceipt[]
 }
 
-export type SpikeReviewDimension = 'preflight' | 'continuity' | 'supervision'
+export type SpikeReviewDimension = 'preflight' | 'continuity' | 'supervision' | 'reader' | 'grounding'
 
 export interface SpikeReviewArtifact {
   chapterIndex: number
@@ -88,17 +89,26 @@ export interface SpikeReviewArtifact {
   globalImpact: string
 }
 
+export interface ReviewRevision {
+  code: string
+  target: string
+  evidence: string
+  instruction: string
+}
+
 export interface ReviewMergeArtifact {
   chapterIndex: number
   approved: boolean
   summary: string
-  requiredRevisions: Array<{
-    code: string
-    target: string
-    evidence: string
-    instruction: string
-  }>
+  requiredRevisions: ReviewRevision[]
   retainedStrengths: string[]
+}
+
+export interface DecisionVerificationArtifact {
+  chapterIndex: number
+  approved: boolean
+  summary: string
+  requiredRevisions: ReviewRevision[]
 }
 
 export interface ChapterBriefExpectations {
@@ -113,12 +123,18 @@ export interface ChapterBriefExpectations {
 }
 
 export interface RoleSimulationExpectations {
-  allowedKnownFacts?: string[]
+  allowedKnowledgeRefs?: string[]
+  forbiddenMarkers?: string[]
+  authorizedPrecisionText?: string
+}
+
+export interface ChapterBriefPatchExpectations {
   forbiddenMarkers?: string[]
 }
 
 export function chapterBriefPatchValidator(
-  expectedChapter: number
+  expectedChapter: number,
+  expectations: ChapterBriefPatchExpectations = {}
 ): StructuredValidator<ChapterBriefPatchArtifact> {
   return value => {
     const issues: StructuredValidationIssue[] = []
@@ -126,7 +142,21 @@ export function chapterBriefPatchValidator(
     if (!data) return failed(issues)
     expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
     expectNonEmptyString(data.globalPosition, '$.globalPosition', issues)
-    expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    const foreshadowActions = expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    if (foreshadowActions.length > 5) {
+      issue(issues, '$.foreshadowActions', '单章新增伏笔行动不得超过 5 项，避免线索堆叠稀释主事件')
+    }
+    const mutableText = [data.globalPosition, ...foreshadowActions]
+      .filter(item => typeof item === 'string')
+      .join('\n')
+    for (const marker of expectations.forbiddenMarkers ?? []) {
+      if (marker && mutableText.includes(marker)) {
+        issue(issues, '$', `Brief 可变字段提前使用本章不可公开标记：${marker}`)
+      }
+    }
+    for (const reference of futureChapterReferences(mutableText, expectedChapter)) {
+      issue(issues, '$', `Brief 可变字段不得替未来章节写死排期：${reference}；只描述后续作用，不指定章节编号`)
+    }
     for (const field of [
       'title', 'objective', 'openingState', 'endingState', 'mustHappen',
       'forbiddenFacts', 'characterBoundaries', 'hook'
@@ -154,7 +184,10 @@ export function chapterBriefValidator(
     expectNonEmptyString(data.endingState, '$.endingState', issues)
     expectStringArray(data.mustHappen, '$.mustHappen', issues, true)
     expectStringArray(data.forbiddenFacts, '$.forbiddenFacts', issues, true)
-    expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    const foreshadowActions = expectStringArray(data.foreshadowActions, '$.foreshadowActions', issues, false)
+    if (foreshadowActions.length > 5) {
+      issue(issues, '$.foreshadowActions', '单章新增伏笔行动不得超过 5 项，避免线索堆叠稀释主事件')
+    }
     expectNonEmptyString(data.hook, '$.hook', issues)
     if (expectations.objective !== undefined) {
       expectExactString(data.objective, expectations.objective, '$.objective', issues)
@@ -223,14 +256,17 @@ export function roleSimulationValidator(
     expectExactString(data.roleId, expectedRoleId, '$.roleId', issues)
     expectNonEmptyString(data.immediateGoal, '$.immediateGoal', issues)
     expectNonEmptyString(data.emotion, '$.emotion', issues)
-    expectStringArray(data.knownFactsUsed, '$.knownFactsUsed', issues, true)
+    expectStringArray(data.knowledgeRefsUsed, '$.knowledgeRefsUsed', issues, true)
     expectStringArray(data.unknownsPreserved, '$.unknownsPreserved', issues, true)
     expectStringArray(data.unacceptableActions, '$.unacceptableActions', issues, true)
     expectNonEmptyString(data.dialogueIntent, '$.dialogueIntent', issues)
-    if (expectations.allowedKnownFacts && Array.isArray(data.knownFactsUsed)) {
-      data.knownFactsUsed.forEach((fact, index) => {
-        if (typeof fact === 'string' && !expectations.allowedKnownFacts!.includes(fact)) {
-          issue(issues, `$.knownFactsUsed[${index}]`, '不得使用知识包之外的事实')
+    if ('knownFactsUsed' in data) {
+      issue(issues, '$.knownFactsUsed', '旧字段已停用，必须改用 knowledgeRefsUsed')
+    }
+    if (expectations.allowedKnowledgeRefs && Array.isArray(data.knowledgeRefsUsed)) {
+      data.knowledgeRefsUsed.forEach((ref, index) => {
+        if (typeof ref === 'string' && !expectations.allowedKnowledgeRefs!.includes(ref)) {
+          issue(issues, `$.knowledgeRefsUsed[${index}]`, '不得引用知识包之外的信息')
         }
       })
     }
@@ -238,6 +274,12 @@ export function roleSimulationValidator(
       const serialized = JSON.stringify(value)
       for (const marker of expectations.forbiddenMarkers) {
         if (marker && serialized.includes(marker)) issue(issues, '$', `出现禁止泄露标记：${marker}`)
+      }
+    }
+    if (expectations.authorizedPrecisionText) {
+      const unsupported = unsupportedPrecisionClaims(JSON.stringify(value), expectations.authorizedPrecisionText)
+      if (unsupported.length > 0) {
+        issue(issues, '$', `角色推演使用知识包与本章契约未授权的精确值：${[...new Set(unsupported)].join('、')}`)
       }
     }
 
@@ -254,6 +296,21 @@ export function roleSimulationValidator(
     }
     return issues.length > 0 ? failed(issues) : passed(value as RoleSimulationArtifact)
   }
+}
+
+function futureChapterReferences(text: string, expectedChapter: number): string[] {
+  const allowed = new Set([`第${expectedChapter}章`, `第${toChineseNumber(expectedChapter)}章`])
+  return [...text.matchAll(/第(?:\d+|[零〇一二三四五六七八九十百]+)章/g)]
+    .map(match => match[0])
+    .filter(reference => !allowed.has(reference))
+}
+
+function toChineseNumber(value: number): string {
+  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
+  if (value < 10) return digits[value]
+  if (value < 20) return `十${value % 10 === 0 ? '' : digits[value % 10]}`
+  if (value < 100) return `${digits[Math.floor(value / 10)]}十${value % 10 === 0 ? '' : digits[value % 10]}`
+  return String(value)
 }
 
 export function chapterTextValidator(
@@ -346,7 +403,55 @@ export function reviewValidator(
     if (data.approved === false && revisions.length === 0) {
       issue(issues, '$.requiredRevisions', '不通过时必须给出定向修法')
     }
+    const blocking = findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+    if (data.approved === false && blocking.length === 0) {
+      issue(issues, '$.findings', '审查拒绝必须至少包含一项 blocker/high')
+    }
+    if (data.approved === true && blocking.length > 0) {
+      issue(issues, '$.approved', '存在 blocker/high 时不得批准')
+    }
+    if (data.approved === true && revisions.length > 0) {
+      issue(issues, '$.requiredRevisions', '审查批准时不得保留返修要求')
+    }
     return issues.length > 0 ? failed(issues) : passed(value as SpikeReviewArtifact)
+  }
+}
+
+export function preflightReviewValidator(
+  expectedChapter: number
+): StructuredValidator<SpikeReviewArtifact> {
+  const validateReview = reviewValidator(expectedChapter, 'preflight')
+  return value => {
+    const review = validateReview(value)
+    if (!review.ok) return review
+
+    const issues: StructuredValidationIssue[] = []
+    const blocking = review.value.findings.filter(item => (
+      item.severity === 'blocker' || item.severity === 'high'
+    ))
+    if (!review.value.approved && blocking.length === 0) {
+      issue(issues, '$.findings', '写前拒绝必须至少包含一项 blocker/high')
+    }
+    blocking.forEach((finding, index) => {
+      if (!/^(?:globalPosition|foreshadowActions\[\d+\]):/.test(finding.evidence.trim())) {
+        issue(
+          issues,
+          `$.findings[${index}].evidence`,
+          '写前 blocker/high 只能引用可变字段，证据必须以 globalPosition: 或 foreshadowActions[n]: 开头'
+        )
+      }
+    })
+    review.value.requiredRevisions.forEach((revision, index) => {
+      if (!/(?:globalPosition|foreshadowActions)/.test(revision)) {
+        issue(
+          issues,
+          `$.requiredRevisions[${index}]`,
+          '写前修法只能修改 globalPosition 或 foreshadowActions'
+        )
+      }
+    })
+
+    return issues.length > 0 ? failed(issues) : review
   }
 }
 
@@ -359,27 +464,26 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
     if (typeof data.approved !== 'boolean') issue(issues, '$.approved', '必须是布尔值')
     expectNonEmptyString(data.summary, '$.summary', issues)
     expectStringArray(data.retainedStrengths, '$.retainedStrengths', issues, true)
-    if (!Array.isArray(data.requiredRevisions)) {
-      issue(issues, '$.requiredRevisions', '必须是数组')
-    } else {
-      const codes: string[] = []
-      data.requiredRevisions.forEach((revision, index) => {
-        const item = expectObject(revision, `$.requiredRevisions[${index}]`, issues)
-        if (!item) return
-        for (const field of ['code', 'target', 'evidence', 'instruction'] as const) {
-          expectNonEmptyString(item[field], `$.requiredRevisions[${index}].${field}`, issues)
-        }
-        rejectPlaceholderCode(item.code, `$.requiredRevisions[${index}].code`, issues)
-        if (typeof item.code === 'string') codes.push(item.code)
-      })
-      if (codes.length !== new Set(codes).size) {
-        issue(issues, '$.requiredRevisions[*].code', '返修编码不得重复')
-      }
-      if (data.approved === false && data.requiredRevisions.length === 0) {
-        issue(issues, '$.requiredRevisions', '不通过时必须至少有一项返修')
-      }
-    }
+    validateReviewRevisions(data.requiredRevisions, data.approved, issues)
     return issues.length > 0 ? failed(issues) : passed(value as ReviewMergeArtifact)
+  }
+}
+
+export function decisionVerificationValidator(
+  expectedChapter: number
+): StructuredValidator<DecisionVerificationArtifact> {
+  return value => {
+    const issues: StructuredValidationIssue[] = []
+    const data = expectObject(value, '$', issues)
+    if (!data) return failed(issues)
+    expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
+    if (typeof data.approved !== 'boolean') issue(issues, '$.approved', '必须是布尔值')
+    expectNonEmptyString(data.summary, '$.summary', issues)
+    validateReviewRevisions(data.requiredRevisions, data.approved, issues)
+    if (data.approved === true && Array.isArray(data.requiredRevisions) && data.requiredRevisions.length > 0) {
+      issue(issues, '$.requiredRevisions', '裁决核验通过时不得保留裁决缺陷')
+    }
+    return issues.length > 0 ? failed(issues) : passed(value as DecisionVerificationArtifact)
   }
 }
 
@@ -428,6 +532,33 @@ function validateFindings(
     rejectPlaceholderCode(item.code, `${path}[${index}].code`, issues)
   })
   return value as SpikeFinding[]
+}
+
+function validateReviewRevisions(
+  value: unknown,
+  approved: unknown,
+  issues: StructuredValidationIssue[]
+): void {
+  if (!Array.isArray(value)) {
+    issue(issues, '$.requiredRevisions', '必须是数组')
+    return
+  }
+  const codes: string[] = []
+  value.forEach((revision, index) => {
+    const item = expectObject(revision, `$.requiredRevisions[${index}]`, issues)
+    if (!item) return
+    for (const field of ['code', 'target', 'evidence', 'instruction'] as const) {
+      expectNonEmptyString(item[field], `$.requiredRevisions[${index}].${field}`, issues)
+    }
+    rejectPlaceholderCode(item.code, `$.requiredRevisions[${index}].code`, issues)
+    if (typeof item.code === 'string') codes.push(item.code)
+  })
+  if (codes.length !== new Set(codes).size) {
+    issue(issues, '$.requiredRevisions[*].code', '返修编码不得重复')
+  }
+  if (approved === false && value.length === 0) {
+    issue(issues, '$.requiredRevisions', '不通过时必须至少有一项返修')
+  }
 }
 
 function rejectPlaceholderCode(value: unknown, path: string, issues: StructuredValidationIssue[]): void {

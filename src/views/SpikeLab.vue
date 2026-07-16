@@ -25,10 +25,15 @@
     </header>
 
     <section class="model-strip" aria-label="模型策略">
-      <span><i class="model-dot deepseek"></i>谋篇 / 史官 / 序监 / 监制 <strong>DeepSeek V4 Flash</strong></span>
+      <span><i class="model-dot deepseek"></i>谋篇 / 史官 / 序监 / 监制 / 试读 <strong>DeepSeek V4 Flash</strong></span>
       <span><i class="model-dot qianqiu"></i>砚秋 <strong>MiniMax-M3</strong></span>
       <span><i class="model-dot minimax"></i>校书 / 降级 <strong>MiniMax-M2.7</strong></span>
       <span class="isolation-mark">实验命名空间</span>
+    </section>
+
+    <section v-if="providerNotice" class="provider-alert" role="status">
+      <strong>{{ providerName(providerNotice.providerGroup) }}{{ providerNotice.kind === 'insufficient-balance' ? '余额不足' : '凭据无效' }}</strong>
+      <span>本次运行已停用该供应商，并自动切换可用备用模型。</span>
     </section>
 
     <section class="metric-band">
@@ -143,6 +148,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { openSharedWorkspace, revealSharedFile } from '@/api/ipc'
 import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
+import type { ProviderUnavailableEvent } from '@/runtime/subagents/types'
 import { createVueSubagentStreamClient, type SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
 import { createIpcSpikeFileStorage } from '@/runtime/spike/ipcSpikeFileStorage'
 import { SpikeBookCommitStore } from '@/runtime/spike/spikeBookCommitStore'
@@ -154,10 +160,12 @@ import {
   type SpikeExperimentSummary
 } from '@/runtime/spike/spikeExperimentRunner'
 import { SPIKE_SAMPLE_BOOK } from '@/runtime/spike/spikeSample'
+import { useFactoryConfigStore } from '@/stores/factoryConfig'
 
 defineOptions({ name: 'SpikeLab' })
 
 const route = useRoute()
+const factoryConfig = useFactoryConfigStore()
 const running = ref(false)
 const status = ref<'idle' | 'running' | 'completed' | 'failed' | 'cancelled'>('idle')
 const report = ref<SpikeExperimentReport | null>(null)
@@ -168,6 +176,7 @@ const selectedStageId = ref('')
 const detailTab = ref<'activity' | 'sample'>('activity')
 const latestMessage = ref('实验资产与正式书籍完全隔离')
 const errorMessage = ref('')
+const providerNotice = ref<ProviderUnavailableEvent | null>(null)
 let controller: AbortController | null = null
 
 const emptySummary: SpikeExperimentSummary = {
@@ -206,6 +215,7 @@ async function startRun() {
   selectedChapter.value = 1
   selectedStageId.value = ''
   errorMessage.value = ''
+  providerNotice.value = null
   controller = new AbortController()
   const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)
   const runId = `slice05-${stamp}`
@@ -214,6 +224,13 @@ async function startRun() {
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: createVueSubagentStreamClient,
+    resolveProviderGroup(modelRole) {
+      return factoryConfig.getRoleConfig(modelRole)?.provider ?? modelRole
+    },
+    onProviderUnavailable(event) {
+      providerNotice.value = event
+      latestMessage.value = `${providerName(event.providerGroup)}不可用，后续任务已切换备用模型`
+    },
     async persistRawAttempt({ task, attemptId, content }) {
       const path = `novgen_spike/runs/${task.runId}/attempts/${task.taskId}/${attemptId}.txt`
       await files.write(path, content)
@@ -305,6 +322,9 @@ function duration(value: number | null) {
 
 function percent(value: number) { return `${(value * 100).toFixed(0)}%` }
 function compactNumber(value: number) { return value >= 10_000 ? `${(value / 1_000).toFixed(1)}k` : value.toLocaleString() }
+function providerName(provider: string) {
+  return ({ deepseek: 'DeepSeek', minimax: 'MiniMax' } as Record<string, string>)[provider] ?? provider
+}
 
 onMounted(() => {
   if (route.query.autorun === '1' && !running.value) void startRun()
@@ -331,6 +351,8 @@ onMounted(() => {
 .model-dot { width: 7px; height: 7px; border-radius: 50%; }
 .model-dot.deepseek { background: #337c78; }.model-dot.qianqiu { background: var(--accent); }.model-dot.minimax { background: #b47a2a; }
 .model-strip .isolation-mark { margin-left: auto; border: 1px solid var(--border); padding: 3px 7px; border-radius: 4px; color: var(--success); }
+.provider-alert { min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid color-mix(in srgb, var(--warning) 38%, var(--border)); background: color-mix(in srgb, var(--warning) 8%, var(--bg)); color: var(--text-secondary); font-size: 11px; }
+.provider-alert strong { color: var(--warning); }
 .metric-band { display: grid; grid-template-columns: repeat(7, minmax(92px, 1fr)); border-bottom: 1px solid var(--border); }
 .metric { padding: 15px 16px 14px 0; min-width: 0; }
 .metric + .metric { border-left: 1px solid var(--border); padding-left: 16px; }

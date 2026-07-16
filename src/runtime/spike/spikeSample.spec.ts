@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SPIKE_SAMPLE_BOOK,
+  briefForbiddenMarkers,
   buildChapterCharacterBoundaries,
   buildRoleKnowledgePacket,
   detectKnowledgeLeaks,
@@ -34,6 +35,11 @@ describe('SPIKE_SAMPLE_BOOK', () => {
     expect(touchRule?.locked).toBe(true)
     expect(touchRule?.text).toContain('连续时间片')
     expect(lin.knownFacts).toContain(touchRule?.text)
+    expect(lin.knowledgeItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ref: 'fact:touch-ability', kind: 'fact' }),
+      expect.objectContaining({ ref: 'interpretation:touch-ability:1', kind: 'interpretation' }),
+      expect.objectContaining({ ref: 'private-cue:3:lin-yan:1', kind: 'private-cue' })
+    ]))
     expect(readerKnownFacts(3)).toContain(touchRule?.text)
   })
 
@@ -72,6 +78,16 @@ describe('SPIKE_SAMPLE_BOOK', () => {
     expect(chapterFive).toContain('第十三天交接')
     expect(chapterFive).not.toContain('缓冲日')
     expect(chapterFive).not.toContain('活体锚')
+  })
+
+  it('Brief 门禁按章节隐藏未来角色与事实标记', () => {
+    const chapterOne = briefForbiddenMarkers(1)
+    const chapterThree = briefForbiddenMarkers(3)
+
+    expect(chapterOne).toEqual(expect.arrayContaining(['周弥', '陈叔', '封闭站台', '监控异常', '机制标记', '材质异常']))
+    expect(chapterThree).not.toContain('周弥')
+    expect(chapterThree).not.toContain('封闭站台')
+    expect(chapterThree).toContain('顾泊川')
   })
 
   it('拒绝为不在场角色构造本章知识包', () => {

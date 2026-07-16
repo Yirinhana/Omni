@@ -199,6 +199,8 @@ export interface ChapterSpikeWorkers {
   edit: ChapterDagNode['run']
   continuity: ChapterDagNode['run']
   supervision: ChapterDagNode['run']
+  reader: ChapterDagNode['run']
+  grounding: ChapterDagNode['run']
   mergeReviews: ChapterDagNode['run']
   reviewDecisionVerification: ChapterDagNode['run']
   reviewDecisionReconciliation: ChapterDagNode['run']
@@ -209,6 +211,8 @@ export interface ChapterSpikeWorkers {
   finalMechanical: ChapterDagNode['run']
   finalContinuity: ChapterDagNode['run']
   finalSupervision: ChapterDagNode['run']
+  finalReader: ChapterDagNode['run']
+  finalGrounding: ChapterDagNode['run']
   finalMergeReviews: ChapterDagNode['run']
   finalDecisionVerification: ChapterDagNode['run']
   finalDecisionReconciliation: ChapterDagNode['run']
@@ -219,6 +223,8 @@ export interface ChapterSpikeWorkers {
   lastMechanical: ChapterDagNode['run']
   lastContinuity: ChapterDagNode['run']
   lastSupervision: ChapterDagNode['run']
+  lastReader: ChapterDagNode['run']
+  lastGrounding: ChapterDagNode['run']
   lastMergeReviews: ChapterDagNode['run']
   qualityGate: ChapterDagNode['run']
   commit: ChapterDagNode['run']
@@ -251,7 +257,9 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('edit', '校书语言与节奏修订', ['mechanical'], workers.edit),
     node('continuity', '序监连续性审查', ['edit'], workers.continuity),
     node('supervision', '监制全局验收', ['edit'], workers.supervision),
-    node('review-merge', '砚秋汇合审查', ['continuity', 'supervision'], workers.mergeReviews),
+    node('reader', '试读官读者体验审查', ['edit'], workers.reader),
+    node('grounding', '凭证官事实来源审查', ['edit'], workers.grounding),
+    node('review-merge', '砚秋汇合审查', ['continuity', 'supervision', 'reader', 'grounding'], workers.mergeReviews),
     node('review-decision-verification', '独立核验首轮裁决', ['review-merge'], workers.reviewDecisionVerification),
     node('review-decision-reconciliation', '砚秋重议首轮裁决', ['review-decision-verification'], workers.reviewDecisionReconciliation),
     node('revision', '定向返修', ['review-decision-reconciliation'], workers.revision),
@@ -261,7 +269,9 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('final-mechanical', '返修后机械复检', ['revision-compliance-repair'], workers.finalMechanical),
     node('final-continuity', '返修后序监复核', ['final-mechanical'], workers.finalContinuity),
     node('final-supervision', '返修后监制复核', ['final-mechanical'], workers.finalSupervision),
-    node('final-merge', '砚秋第二轮裁决', ['final-continuity', 'final-supervision'], workers.finalMergeReviews),
+    node('final-reader', '返修后试读复核', ['final-mechanical'], workers.finalReader),
+    node('final-grounding', '返修后凭证复核', ['final-mechanical'], workers.finalGrounding),
+    node('final-merge', '砚秋第二轮裁决', ['final-continuity', 'final-supervision', 'final-reader', 'final-grounding'], workers.finalMergeReviews),
     node('final-decision-verification', '独立核验第二轮裁决', ['final-merge'], workers.finalDecisionVerification),
     node('final-decision-reconciliation', '砚秋重议第二轮裁决', ['final-decision-verification'], workers.finalDecisionReconciliation),
     node('second-revision', '第二次有限返修', ['final-decision-reconciliation'], workers.secondRevision),
@@ -271,7 +281,9 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('last-mechanical', '末轮机械复检', ['second-revision-compliance-repair'], workers.lastMechanical),
     node('last-continuity', '末轮序监复核', ['last-mechanical'], workers.lastContinuity),
     node('last-supervision', '末轮监制复核', ['last-mechanical'], workers.lastSupervision),
-    node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision'], workers.lastMergeReviews),
+    node('last-reader', '末轮试读复核', ['last-mechanical'], workers.lastReader),
+    node('last-grounding', '末轮凭证复核', ['last-mechanical'], workers.lastGrounding),
+    node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision', 'last-reader', 'last-grounding'], workers.lastMergeReviews),
     node('quality-gate', '末轮确定性质量门禁', ['last-merge'], workers.qualityGate),
     node('commit', '实验章节提交', ['quality-gate'], workers.commit)
   ]

@@ -3,6 +3,8 @@ import {
   chapterBriefValidator,
   chapterBriefPatchValidator,
   chapterTextValidator,
+  decisionVerificationValidator,
+  preflightReviewValidator,
   revisionTextValidator,
   revisionComplianceValidator,
   reviewMergeValidator,
@@ -23,6 +25,24 @@ describe('spike stage schemas', () => {
       globalPosition: '第二章对话验证',
       foreshadowActions: [],
       mustHappen: ['擅自增加硬事件']
+    }).ok).toBe(false)
+
+    expect(chapterBriefPatchValidator(1, { forbiddenMarkers: ['封闭站台', '周弥'] })({
+      chapterIndex: 1,
+      globalPosition: '开篇后与周弥协作',
+      foreshadowActions: ['后续进入封闭站台']
+    }).ok).toBe(false)
+
+    expect(chapterBriefPatchValidator(2)({
+      chapterIndex: 2,
+      globalPosition: '第二章对话验证',
+      foreshadowActions: ['一', '二', '三', '四', '五', '六']
+    }).ok).toBe(false)
+
+    expect(chapterBriefPatchValidator(1)({
+      chapterIndex: 1,
+      globalPosition: '第一章建立地点线索',
+      foreshadowActions: ['第二章立即前往旧客运站']
     }).ok).toBe(false)
   })
 
@@ -55,18 +75,33 @@ describe('spike stage schemas', () => {
   })
 
   it('角色推演必须给出动机链与保留未知', () => {
-    const result = roleSimulationValidator(2, 'zhou-mi')({
+    const simulation = {
       chapterIndex: 2,
       roleId: 'zhou-mi',
       immediateGoal: '核对无名记录',
       emotion: '担心但克制',
-      knownFactsUsed: ['无名记录存在'],
+      knowledgeRefsUsed: ['fact:archive-anomaly'],
       unknownsPreserved: ['林晚是否真实存在'],
       actions: [{ action: '展示记录', motive: '交换证据', trigger: '看到第二只碗', expectedConsequence: '林砚提供物证' }],
       unacceptableActions: ['直接认定超自然'],
       dialogueIntent: '逼林砚给出可验证信息'
-    })
+    }
+    const result = roleSimulationValidator(2, 'zhou-mi')(simulation)
     expect(result.ok).toBe(true)
+
+    expect(roleSimulationValidator(2, 'zhou-mi', {
+      authorizedPrecisionText: '第二章允许展示多次访问，不公开具体次数'
+    })({
+      ...simulation,
+      actions: [{ ...simulation.actions[0], action: '用40倍放大镜检查记录' }]
+    }).ok).toBe(false)
+
+    expect(roleSimulationValidator(2, 'zhou-mi', {
+      authorizedPrecisionText: '固定契约允许十秒断电'
+    })({
+      ...simulation,
+      actions: [{ ...simulation.actions[0], action: '等待十秒后行动' }]
+    }).ok).toBe(true)
   })
 
   it('严格覆盖参与角色与禁揭事实，并拒绝角色使用知识包外事实', () => {
@@ -93,21 +128,24 @@ describe('spike stage schemas', () => {
       roleId: 'hero',
       immediateGoal: '找证据',
       emotion: '戒备',
-      knownFactsUsed: ['知识包外事实'],
+      knowledgeRefsUsed: ['fact:outside-packet'],
       unknownsPreserved: ['原因'],
       actions: [{ action: '询问', motive: '查证', trigger: '异常', expectedConsequence: '得到回答' }],
       unacceptableActions: ['猜中真相'],
       dialogueIntent: '查证'
     }
     expect(roleSimulationValidator(2, 'hero', {
-      allowedKnownFacts: ['已知事实'],
+      allowedKnowledgeRefs: ['fact:known'],
       forbiddenMarkers: ['隐藏真相']
     })(simulation).ok).toBe(false)
 
-    simulation.knownFactsUsed = ['已知事实']
+    simulation.knowledgeRefsUsed = ['fact:known']
+    expect(roleSimulationValidator(2, 'hero', {
+      allowedKnowledgeRefs: ['fact:known']
+    })({ ...simulation, knownFactsUsed: ['已知事实'] }).ok).toBe(false)
     simulation.dialogueIntent = '追问隐藏真相'
     expect(roleSimulationValidator(2, 'hero', {
-      allowedKnownFacts: ['已知事实'],
+      allowedKnowledgeRefs: ['fact:known'],
       forbiddenMarkers: ['隐藏真相']
     })(simulation).ok).toBe(false)
   })
@@ -247,6 +285,49 @@ describe('spike stage schemas', () => {
       globalImpact: '无'
     })
     expect(placeholder.ok).toBe(false)
+
+    expect(reviewValidator(1, 'reader')({
+      chapterIndex: 1,
+      dimension: 'reader',
+      approved: true,
+      summary: '声称问题已修好',
+      findings: [{ severity: 'high', code: 'EVIDENCE_GAP', evidence: '只看见14却认定314', message: '证据断裂', fix: '补足数字' }],
+      requiredRevisions: ['补足314证据'],
+      globalImpact: '无法可信推进'
+    }).ok).toBe(false)
+  })
+
+  it('写前阻断只能落到可变 Brief 字段', () => {
+    const fixedContractFinding = {
+      chapterIndex: 1,
+      dimension: 'preflight',
+      approved: false,
+      summary: '要求修改固定契约',
+      findings: [{
+        severity: 'high',
+        code: 'FIXED_CONTRACT_CHANGE',
+        evidence: 'openingState 与 mustHappen 重复',
+        message: '固定字段需要调整',
+        fix: '删除 mustHappen'
+      }],
+      requiredRevisions: ['修改 openingState'],
+      globalImpact: '无'
+    }
+    expect(preflightReviewValidator(1)(fixedContractFinding).ok).toBe(false)
+
+    const mutableFinding = {
+      ...fixedContractFinding,
+      summary: 'Brief 新增了无来源道具',
+      findings: [{
+        severity: 'high',
+        code: 'UNSUPPORTED_PROP',
+        evidence: 'foreshadowActions[1]: 新增没有来源的丝带',
+        message: '权威输入中没有丝带',
+        fix: '删除该伏笔动作'
+      }],
+      requiredRevisions: ['从 foreshadowActions 删除无来源丝带']
+    }
+    expect(preflightReviewValidator(1)(mutableFinding).ok).toBe(true)
   })
 
   it('汇合结果不通过时必须形成可执行返修条目', () => {
@@ -267,6 +348,27 @@ describe('spike stage schemas', () => {
       retainedStrengths: ['结构']
     })
     expect(placeholder.ok).toBe(false)
+  })
+
+  it('裁决核验使用独立契约，不要求正文优点清单', () => {
+    const fallbackResult = {
+      chapterIndex: 3,
+      approved: true,
+      summary: '裁决已覆盖全部有效阻断项。',
+      requiredRevisions: []
+    }
+
+    expect(decisionVerificationValidator(3)(fallbackResult).ok).toBe(true)
+    expect(reviewMergeValidator(3)(fallbackResult).ok).toBe(false)
+    expect(decisionVerificationValidator(3)({
+      ...fallbackResult,
+      requiredRevisions: [{
+        code: 'DECISION_OMISSION_EVIDENCE',
+        target: '原裁决',
+        evidence: '原裁决遗漏一项高危证据',
+        instruction: '补充裁决理由'
+      }]
+    }).ok).toBe(false)
   })
 
   it('返修合规核验只能引用原始裁决编码', () => {

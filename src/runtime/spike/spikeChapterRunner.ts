@@ -22,6 +22,7 @@ import {
 } from './chapterSpikeDag'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
 import { telemetryFromTaskResult } from './spikeMetrics'
+import { createSpikeEditedChapterValidator, createSpikeRevisionValidator } from './spikeRevisionValidator'
 import {
   buildBriefRequest,
   buildBriefRevisionRequest,
@@ -41,27 +42,30 @@ import {
 } from './spikePrompts'
 import {
   SPIKE_SAMPLE_BOOK,
+  briefForbiddenMarkers,
   buildChapterCharacterBoundaries,
   buildRoleKnowledgePacket,
   requireChapter
 } from './spikeSample'
 import type { SpikeBookCommitStore } from './spikeBookCommitStore'
 import {
-  chapterBriefValidator,
   chapterBriefPatchValidator,
   chapterTextValidator,
-  minimumCompleteChapterCharacters,
+  decisionVerificationValidator,
+  minimumPublishableChapterCharacters,
+  preflightReviewValidator,
   revisionComplianceValidator,
-  revisionTextValidator,
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator,
   type ChapterBriefArtifact,
   type ChapterBriefPatchArtifact,
   type ChapterTextArtifact,
+  type DecisionVerificationArtifact,
   type ReviewMergeArtifact,
   type RoleSimulationArtifact,
-  type SpikeReviewArtifact
+  type SpikeReviewArtifact,
+  type SpikeReviewDimension
 } from './spikeStageSchemas'
 
 export interface SpikeTaskExecutor {
@@ -129,17 +133,21 @@ export interface RunSpikeChapterOptions {
 
 export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<SpikeChapterRunResult> {
   const chapter = requireChapter(options.chapterIndex)
+  const forbiddenBriefMarkers = briefForbiddenMarkers(chapter.index)
   const taskLedgers: Record<string, TaskExecutionResult<unknown>> = {}
   const now = options.now ?? (() => new Date().toISOString())
-  const briefValidator = () => chapterBriefValidator(chapter.index, chapter.title, {
-    forbiddenFactIds: chapter.forbiddenFactIds,
-    participantRoleIds: chapter.participantIds,
+  const canonicalBrief = (): ChapterBriefArtifact => ({
+    chapterIndex: chapter.index,
+    title: chapter.title,
+    globalPosition: '',
     objective: chapter.objective,
     openingState: chapter.openingState,
     endingState: chapter.endingState,
-    mustHappen: chapter.mustHappen,
-    hook: chapter.hook,
-    characterBoundaries: buildChapterCharacterBoundaries(chapter.index)
+    mustHappen: [...chapter.mustHappen],
+    forbiddenFacts: [...chapter.forbiddenFactIds],
+    characterBoundaries: buildChapterCharacterBoundaries(chapter.index),
+    foreshadowActions: [],
+    hook: chapter.hook
   })
   const correctedBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-revision')
   const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-final-revision')
@@ -203,12 +211,18 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const reviewStage = (
     stageId: string,
-    dimension: 'continuity' | 'supervision',
+    dimension: Exclude<SpikeReviewDimension, 'preflight'>,
     sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
     modelRole: 'continuity' | 'auditor'
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
-    objective: dimension === 'continuity' ? '审查连续性与信息边界' : '验收全局质量与终局方向',
+    objective: dimension === 'continuity'
+      ? '审查连续性与信息边界'
+      : dimension === 'supervision'
+        ? '验收全局质量与终局方向'
+        : dimension === 'reader'
+          ? '以读者视角审查可信度与追读力'
+          : '逐句核验正文具体事实的授权来源',
     modelRole,
     validate: reviewValidator(chapter.index, dimension),
     buildRequest: attempt => buildReviewRequest(
@@ -217,14 +231,15 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       effectiveBrief(context),
       context.get<ChapterTextArtifact>(sourceStage),
       options.prior,
-      attempt
+      attempt,
+      chapter.participantIds.map(roleId => context.get<RoleSimulationArtifact>(`role-${roleId}`))
     )
   })
 
   const mergeStage = (
     stageId: string,
     sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
-    reviewStages: [string, string],
+    reviewStages: string[],
     finalPass: boolean,
     mechanicalStage?: 'final-mechanical' | 'last-mechanical',
     priorCycle?: (context: SpikeStageContext) => {
@@ -271,19 +286,22 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   )
 
   const workers = {
-    brief: async () => runStructured({
-      stageId: 'brief',
-      objective: '形成严格章级契约',
-      modelRole: 'planner',
-      validate: briefValidator(),
-      buildRequest: attempt => buildBriefRequest(chapter.index, options.prior, attempt)
-    }),
+    brief: async () => {
+      const result = await runStructured({
+        stageId: 'brief',
+        objective: '形成严格章级契约的可变规划字段',
+        modelRole: 'planner',
+        validate: chapterBriefPatchValidator(chapter.index, { forbiddenMarkers: forbiddenBriefMarkers }),
+        buildRequest: attempt => buildBriefRequest(chapter.index, options.prior, attempt)
+      })
+      return { ...result, artifact: applyBriefPatch(canonicalBrief(), result.artifact) }
+    },
     preflight: async (context: SpikeStageContext) => {
       const result = await runStructured({
         stageId: 'preflight',
         objective: '写前全局预检',
         modelRole: 'continuity',
-        validate: reviewValidator(chapter.index, 'preflight'),
+        validate: preflightReviewValidator(chapter.index),
         buildRequest: attempt => buildPreflightRequest(
           chapter.index,
           context.get<ChapterBriefArtifact>('brief'),
@@ -301,7 +319,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'brief-revision',
         objective: '依据写前预检定向纠正章级契约',
         modelRole: 'planner',
-        validate: chapterBriefPatchValidator(chapter.index),
+        validate: chapterBriefPatchValidator(chapter.index, { forbiddenMarkers: forbiddenBriefMarkers }),
         buildRequest: attempt => buildBriefRevisionRequest(
           chapter.index,
           base,
@@ -319,7 +337,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'preflight-recheck',
         objective: '复检纠偏后的章级契约',
         modelRole: 'continuity',
-        validate: reviewValidator(chapter.index, 'preflight'),
+        validate: preflightReviewValidator(chapter.index),
         buildRequest: attempt => buildPreflightRequest(
           chapter.index,
           correctedBrief(context),
@@ -363,7 +381,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'brief-final-revision',
         objective: '依据砚秋写前仲裁最终纠正章级契约',
         modelRole: 'planner',
-        validate: chapterBriefPatchValidator(chapter.index),
+        validate: chapterBriefPatchValidator(chapter.index, { forbiddenMarkers: forbiddenBriefMarkers }),
         buildRequest: attempt => buildBriefRevisionRequest(
           chapter.index,
           base,
@@ -393,7 +411,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'preflight-final-recheck',
         objective: '复检砚秋仲裁后的最终章级契约',
         modelRole: 'continuity',
-        validate: reviewValidator(chapter.index, 'preflight'),
+        validate: preflightReviewValidator(chapter.index),
         buildRequest: attempt => buildPreflightRequest(
           chapter.index,
           effectiveBrief(context),
@@ -451,8 +469,21 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         objective: `按 ${packet.characterName} 的限知信息推演行动`,
         modelRole: 'planner',
         validate: roleSimulationValidator(chapter.index, roleId, {
-          allowedKnownFacts: [...packet.knownFacts, ...packet.privateCues, ...packet.beliefs],
-          forbiddenMarkers: hiddenMarkers
+          allowedKnowledgeRefs: packet.knowledgeItems.map(item => item.ref),
+          forbiddenMarkers: hiddenMarkers,
+          authorizedPrecisionText: [
+            packet.profile,
+            packet.enduringGoal,
+            packet.knownFacts.join('\n'),
+            packet.beliefs.join('\n'),
+            packet.privateCues.join('\n'),
+            packet.speech,
+            chapter.openingState,
+            chapter.objective,
+            chapter.mustHappen.join('\n'),
+            chapter.endingState,
+            chapter.hook
+          ].join('\n')
         }),
         buildRequest: attempt => buildRoleSimulationRequest(chapter.index, roleId, attempt)
       })
@@ -461,7 +492,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'draft',
       objective: '依据章纲与角色推演生成完整初稿',
       modelRole: 'chronicler',
-      validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
+      validate: chapterTextValidator(chapter.index, chapter.title, minimumPublishableChapterCharacters(chapter.targetCharacters)),
       buildRequest: attempt => buildDraftRequest(
         chapter.index,
         effectiveBrief(context),
@@ -481,23 +512,27 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'edit',
       objective: '修订语言、节奏、重复和 AI 痕迹',
       modelRole: 'editor',
-      validate: chapterTextValidator(chapter.index, chapter.title, minimumCompleteChapterCharacters(chapter.targetCharacters)),
+      validate: createSpikeEditedChapterValidator(chapter.index, options.prior),
       buildRequest: attempt => buildEditRequest(
         chapter.index,
         effectiveBrief(context),
         context.get<ChapterTextArtifact>('draft'),
         context.get<SpikeMechanicalArtifact>('mechanical'),
+        options.prior,
+        chapter.participantIds.map(roleId => context.get<RoleSimulationArtifact>(`role-${roleId}`)),
         attempt
       )
     }),
     continuity: reviewStage('continuity', 'continuity', 'edit', 'continuity'),
     supervision: reviewStage('supervision', 'supervision', 'edit', 'auditor'),
-    mergeReviews: mergeStage('review-merge', 'edit', ['continuity', 'supervision'], false),
+    reader: reviewStage('reader', 'reader', 'edit', 'auditor'),
+    grounding: reviewStage('grounding', 'grounding', 'edit', 'auditor'),
+    mergeReviews: mergeStage('review-merge', 'edit', ['continuity', 'supervision', 'reader', 'grounding'], false),
     reviewDecisionVerification: async (context: SpikeStageContext) => runStructured({
       stageId: 'review-decision-verification',
       objective: '独立核验首轮砚秋裁决是否服从章级契约并完整覆盖有效问题',
       modelRole: 'auditor',
-      validate: reviewMergeValidator(chapter.index),
+      validate: decisionVerificationValidator(chapter.index),
       buildRequest: attempt => buildDecisionVerificationRequest(
         chapter.index,
         effectiveBrief(context),
@@ -505,14 +540,16 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         context.get<ReviewMergeArtifact>('review-merge'),
         [
           context.get<SpikeReviewArtifact>('continuity'),
-          context.get<SpikeReviewArtifact>('supervision')
+          context.get<SpikeReviewArtifact>('supervision'),
+          context.get<SpikeReviewArtifact>('reader'),
+          context.get<SpikeReviewArtifact>('grounding')
         ],
         attempt
       )
     }),
     reviewDecisionReconciliation: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('review-merge')
-      const verification = context.get<ReviewMergeArtifact>('review-decision-verification')
+      const verification = context.get<DecisionVerificationArtifact>('review-decision-verification')
       if (verification.approved) return { artifact: decision }
       return runStructured({
         stageId: 'review-decision-reconciliation',
@@ -527,7 +564,9 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
           verification,
           [
             context.get<SpikeReviewArtifact>('continuity'),
-            context.get<SpikeReviewArtifact>('supervision')
+            context.get<SpikeReviewArtifact>('supervision'),
+            context.get<SpikeReviewArtifact>('reader'),
+            context.get<SpikeReviewArtifact>('grounding')
           ],
           attempt
         )
@@ -540,11 +579,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision',
         objective: '执行砚秋裁定的定向返修',
         modelRole: 'chronicler',
-        validate: revisionTextValidator(
+        validate: createSpikeRevisionValidator(
           chapter.index,
-          chapter.title,
-          minimumCompleteChapterCharacters(chapter.targetCharacters),
-          decision.requiredRevisions.map(item => item.code)
+          decision,
+          options.prior
         ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
@@ -566,7 +604,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       const mechanical = context.get<SpikeMechanicalArtifact>('revision-mechanical')
       const decision = initialComplianceDecision(context)
       if (!mechanical.approved) {
-        return { artifact: mechanicalComplianceFailure(chapter.index, mechanical, '首轮返修稿', decision) }
+        return { artifact: mechanicalComplianceFailure(chapter.index, '首轮返修稿', decision) }
       }
       if (decision.approved) {
         return {
@@ -605,11 +643,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision-compliance-repair',
         objective: '在首轮内补齐未真实落实的砚秋返修指令',
         modelRole: 'chronicler',
-        validate: revisionTextValidator(
+        validate: createSpikeRevisionValidator(
           chapter.index,
-          chapter.title,
-          minimumCompleteChapterCharacters(chapter.targetCharacters),
-          decision.requiredRevisions.map(item => item.code)
+          decision,
+          options.prior
         ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
@@ -631,10 +668,12 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     },
     finalContinuity: reviewStage('final-continuity', 'continuity', 'revision-compliance-repair', 'continuity'),
     finalSupervision: reviewStage('final-supervision', 'supervision', 'revision-compliance-repair', 'auditor'),
+    finalReader: reviewStage('final-reader', 'reader', 'revision-compliance-repair', 'auditor'),
+    finalGrounding: reviewStage('final-grounding', 'grounding', 'revision-compliance-repair', 'auditor'),
     finalMergeReviews: mergeStage(
       'final-merge',
       'revision-compliance-repair',
-      ['final-continuity', 'final-supervision'],
+      ['final-continuity', 'final-supervision', 'final-reader', 'final-grounding'],
       true,
       'final-mechanical',
       context => ({
@@ -646,7 +685,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'final-decision-verification',
       objective: '独立核验第二轮砚秋裁决是否服从章级契约并完整覆盖有效问题',
       modelRole: 'auditor',
-      validate: reviewMergeValidator(chapter.index),
+      validate: decisionVerificationValidator(chapter.index),
       buildRequest: attempt => buildDecisionVerificationRequest(
         chapter.index,
         effectiveBrief(context),
@@ -654,7 +693,9 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         proposedSecondRevisionDecision(context),
         [
           context.get<SpikeReviewArtifact>('final-continuity'),
-          context.get<SpikeReviewArtifact>('final-supervision')
+          context.get<SpikeReviewArtifact>('final-supervision'),
+          context.get<SpikeReviewArtifact>('final-reader'),
+          context.get<SpikeReviewArtifact>('final-grounding')
         ],
         attempt,
         context.get<SpikeMechanicalArtifact>('final-mechanical'),
@@ -667,7 +708,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     finalDecisionReconciliation: async (context: SpikeStageContext) => {
       const mechanical = context.get<SpikeMechanicalArtifact>('final-mechanical')
       const decision = proposedSecondRevisionDecision(context)
-      const verification = context.get<ReviewMergeArtifact>('final-decision-verification')
+      const verification = context.get<DecisionVerificationArtifact>('final-decision-verification')
       if (verification.approved) return { artifact: decision }
       const result = await runStructured({
         stageId: 'final-decision-reconciliation',
@@ -682,7 +723,9 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
           verification,
           [
             context.get<SpikeReviewArtifact>('final-continuity'),
-            context.get<SpikeReviewArtifact>('final-supervision')
+            context.get<SpikeReviewArtifact>('final-supervision'),
+            context.get<SpikeReviewArtifact>('final-reader'),
+            context.get<SpikeReviewArtifact>('final-grounding')
           ],
           attempt,
           mechanical,
@@ -701,11 +744,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision',
         objective: '执行砚秋第二轮裁定的有限返修',
         modelRole: 'chronicler',
-        validate: revisionTextValidator(
+        validate: createSpikeRevisionValidator(
           chapter.index,
-          chapter.title,
-          minimumCompleteChapterCharacters(chapter.targetCharacters),
-          decision.requiredRevisions.map(item => item.code)
+          decision,
+          options.prior
         ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
@@ -727,7 +769,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       const mechanical = context.get<SpikeMechanicalArtifact>('second-revision-mechanical')
       const decision = secondComplianceDecision(context)
       if (!mechanical.approved) {
-        return { artifact: mechanicalComplianceFailure(chapter.index, mechanical, '末轮返修稿', decision) }
+        return { artifact: mechanicalComplianceFailure(chapter.index, '末轮返修稿', decision) }
       }
       if (decision.approved) {
         return {
@@ -766,11 +808,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision-compliance-repair',
         objective: '在末轮内补齐未真实落实的砚秋返修指令',
         modelRole: 'chronicler',
-        validate: revisionTextValidator(
+        validate: createSpikeRevisionValidator(
           chapter.index,
-          chapter.title,
-          minimumCompleteChapterCharacters(chapter.targetCharacters),
-          decision.requiredRevisions.map(item => item.code)
+          decision,
+          options.prior
         ),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
@@ -802,6 +843,18 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       }
       return reviewStage('last-supervision', 'supervision', 'second-revision-compliance-repair', 'auditor')(context)
     },
+    lastReader: async (context: SpikeStageContext) => {
+      if (!needsSecondRevision(context)) {
+        return { artifact: context.get<SpikeReviewArtifact>('final-reader') }
+      }
+      return reviewStage('last-reader', 'reader', 'second-revision-compliance-repair', 'auditor')(context)
+    },
+    lastGrounding: async (context: SpikeStageContext) => {
+      if (!needsSecondRevision(context)) {
+        return { artifact: context.get<SpikeReviewArtifact>('final-grounding') }
+      }
+      return reviewStage('last-grounding', 'grounding', 'second-revision-compliance-repair', 'auditor')(context)
+    },
     lastMergeReviews: async (context: SpikeStageContext) => {
       if (!needsSecondRevision(context)) {
         return { artifact: secondRevisionDecision(context) }
@@ -809,7 +862,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       return mergeStage(
         'last-merge',
         'second-revision-compliance-repair',
-        ['last-continuity', 'last-supervision'],
+        ['last-continuity', 'last-supervision', 'last-reader', 'last-grounding'],
         true,
         'last-mechanical',
         current => ({
@@ -861,13 +914,13 @@ async function commitChapter(
     draft: context.get('draft'),
     mechanical: context.get('mechanical'),
     edited: context.get('edit'),
-    initialReviews: [context.get('continuity'), context.get('supervision')],
+    initialReviews: [context.get('continuity'), context.get('supervision'), context.get('reader'), context.get('grounding')],
     initialDecision: context.get('review-decision-reconciliation'),
     firstRevision: context.get('revision-compliance-repair'),
     secondDecision: context.get('final-decision-reconciliation'),
     finalText: context.get('second-revision-compliance-repair'),
     finalMechanical: context.get('last-mechanical'),
-    finalReviews: [context.get('last-continuity'), context.get('last-supervision')],
+    finalReviews: [context.get('last-continuity'), context.get('last-supervision'), context.get('last-reader'), context.get('last-grounding')],
     finalDecision: context.get('last-merge')
   }
   const chapters = [
@@ -938,31 +991,47 @@ function decisionWithMechanical(
 
 function mechanicalComplianceFailure(
   chapterIndex: number,
-  mechanical: SpikeMechanicalArtifact,
   source: string,
   complianceDecision: ReviewMergeArtifact
 ): ReviewMergeArtifact {
   const pendingCodes = complianceDecision.requiredRevisions.map(item => item.code).join('、')
-  return decisionWithMechanical({
+  return {
+    ...complianceDecision,
     chapterIndex,
-    approved: true,
+    approved: false,
     summary: `${source}新引入程序可确定的高危问题，必须在本轮补修；本轮完整待覆盖编码：${pendingCodes}。`,
-    requiredRevisions: [],
-    retainedStrengths: ['已落实的原裁决不得回退']
-  }, mechanical)
+    retainedStrengths: [
+      ...complianceDecision.retainedStrengths,
+      '已落实的原裁决不得回退'
+    ]
+  }
 }
 
 export function spikeAttemptsFor(modelRole: string): TaskAttemptPlan[] {
   if (modelRole === 'editor') {
     return [
       { modelRole, kind: 'primary' },
+      { modelRole, kind: 'retry' },
       { modelRole, kind: 'repair' },
-      { modelRole: 'chronicler', kind: 'fallback' }
+      { modelRole: 'concierge', kind: 'fallback' },
+      { modelRole: 'concierge', kind: 'retry' },
+      { modelRole: 'concierge', kind: 'repair' }
     ]
   }
-  return [
+  const attempts: TaskAttemptPlan[] = [
     { modelRole, kind: 'primary' },
+    { modelRole, kind: 'retry' },
     { modelRole, kind: 'repair' },
-    { modelRole: 'editor', kind: 'fallback' }
+    { modelRole: 'editor', kind: 'fallback' },
+    { modelRole: 'editor', kind: 'retry' },
+    { modelRole: 'editor', kind: 'repair' }
   ]
+  if (modelRole !== 'concierge') {
+    attempts.push(
+      { modelRole: 'concierge', kind: 'fallback' },
+      { modelRole: 'concierge', kind: 'retry' },
+      { modelRole: 'concierge', kind: 'repair' }
+    )
+  }
+  return attempts
 }

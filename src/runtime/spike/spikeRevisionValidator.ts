@@ -1,0 +1,96 @@
+import type {
+  StructuredValidationIssue,
+  StructuredValidator
+} from '@/utils/structuredResultAdapter'
+import { inspectSpikeChapter } from './spikeMechanicalReview'
+import type { SpikePriorChapter } from './spikePrompts'
+import { requireChapter } from './spikeSample'
+import {
+  chapterTextValidator,
+  minimumCompleteChapterCharacters,
+  minimumPublishableChapterCharacters,
+  revisionTextValidator,
+  type ChapterTextArtifact,
+  type ReviewMergeArtifact,
+  type RevisionTextArtifact
+} from './spikeStageSchemas'
+
+export function createSpikeEditedChapterValidator(
+  chapterIndex: number,
+  prior: SpikePriorChapter[]
+): StructuredValidator<ChapterTextArtifact> {
+  const chapter = requireChapter(chapterIndex)
+  const baseValidator = chapterTextValidator(
+    chapter.index,
+    chapter.title,
+    minimumPublishableChapterCharacters(chapter.targetCharacters)
+  )
+
+  return value => {
+    const base = baseValidator(value)
+    const issues = base.ok ? [] : [...base.issues]
+    const text = base.ok ? base.value : chapterTextCandidate(value)
+    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior))
+    return issues.length > 0 ? { ok: false, issues } : base
+  }
+}
+
+export function createSpikeRevisionValidator(
+  chapterIndex: number,
+  decision: ReviewMergeArtifact,
+  prior: SpikePriorChapter[]
+): StructuredValidator<RevisionTextArtifact> {
+  const chapter = requireChapter(chapterIndex)
+  const baseValidator = revisionTextValidator(
+    chapter.index,
+    chapter.title,
+    minimumCompleteChapterCharacters(chapter.targetCharacters),
+    decision.requiredRevisions.map(item => item.code)
+  )
+  const enforceLengthBudget = decision.requiredRevisions.some(item => (
+    item.code === 'TOO_LONG' || item.code.includes('LENGTH_OVER_BUDGET')
+  ))
+  const maximumCharacters = Math.ceil(chapter.targetCharacters * 1.4)
+
+  return value => {
+    const base = baseValidator(value)
+    const issues = base.ok ? [] : [...base.issues]
+    const text = base.ok ? base.value : chapterTextCandidate(value)
+    const mechanical = text ? inspectSpikeChapter({ chapterIndex, text, prior }) : undefined
+    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior))
+    if (enforceLengthBudget && mechanical && mechanical.stats.characters > maximumCharacters) {
+      issues.push({
+        path: '$.chapter',
+        message: `TOO_LONG: 正文 ${mechanical.stats.characters} 字符，砚秋已要求压缩，必须不超过 ${maximumCharacters} 字符`
+      })
+    }
+
+    return issues.length > 0 ? { ok: false, issues } : base
+  }
+}
+
+function chapterTextCandidate(value: unknown): ChapterTextArtifact | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const data = value as Record<string, unknown>
+  if (
+    typeof data.chapterIndex !== 'number'
+    || typeof data.title !== 'string'
+    || typeof data.chapter !== 'string'
+    || typeof data.summary !== 'string'
+    || !Array.isArray(data.changes)
+  ) return null
+  return value as ChapterTextArtifact
+}
+
+function blockingMechanicalIssues(
+  chapterIndex: number,
+  text: ChapterTextArtifact,
+  prior: SpikePriorChapter[]
+): StructuredValidationIssue[] {
+  return inspectSpikeChapter({ chapterIndex, text, prior }).findings
+    .filter(item => item.severity === 'blocker' || item.severity === 'high')
+    .map(item => ({
+      path: '$.chapter',
+      message: `${item.code}: ${item.message}；证据：${item.evidence}；修法：${item.fix}`
+    }))
+}

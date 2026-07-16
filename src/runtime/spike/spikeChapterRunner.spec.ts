@@ -14,8 +14,8 @@ class MemoryFiles implements SpikeFileStorage {
 
 function prose(): string {
   return Array.from({ length: 36 }, (_, index) => [
-    `林砚把第${index + 1}片薄锈扫进纸袋。窗外的早点摊刚掀开蒸笼，他在标签上记下时间。`,
-    `第${index + 1}次转动后，钥匙齿间还留着潮气。他换了角度看光泽，没有急着给这种变化找名字。`
+    `观察记录${index + 1}：林砚把一片薄锈扫进纸袋。窗外的早点摊刚掀开蒸笼，他在标签上记下时间。`,
+    `复核记录${index + 1}：钥匙齿间还留着潮气。他换了角度看光泽，没有急着给这种变化找名字。`
   ].join('\n\n')).join('\n\n')
 }
 
@@ -61,25 +61,10 @@ function responseFor(
   const prompt = request.messages[0].content
   const chapter = requireChapter(1)
   if (system.includes('谋篇师')) {
-    if (system.includes('可变字段补丁')) {
-      return {
-        chapterIndex: 1,
-        globalPosition: '开篇立证与异常入场',
-        foreshadowActions: ['保留异常表象']
-      }
-    }
     return {
       chapterIndex: 1,
-      title: chapter.title,
       globalPosition: '开篇立证与异常入场',
-      objective: chapter.objective,
-      openingState: chapter.openingState,
-      endingState: chapter.endingState,
-      mustHappen: chapter.mustHappen,
-      forbiddenFacts: chapter.forbiddenFactIds,
-      characterBoundaries: buildChapterCharacterBoundaries(1),
-      foreshadowActions: ['保留异常表象'],
-      hook: chapter.hook
+      foreshadowActions: ['保留异常表象']
     }
   }
   if (system.includes('严格限知的角色侍从')) {
@@ -90,7 +75,7 @@ function responseFor(
       roleId,
       immediateGoal: packet.enduringGoal,
       emotion: '警惕但克制',
-      knownFactsUsed: [packet.knownFacts[0]],
+      knowledgeRefsUsed: [packet.knowledgeItems[0].ref],
       unknownsPreserved: ['异常原因'],
       actions: [{ action: '留下物证', motive: '需要可复查证据', trigger: '看见异常锈迹', expectedConsequence: '稍后能够对照' }],
       unacceptableActions: ['凭空猜中隐藏机制'],
@@ -109,8 +94,7 @@ function responseFor(
         target: '原裁决',
         evidence: '原裁决要求弱化明确伏笔',
         instruction: '恢复 Brief 的可观察信号'
-      }] : [],
-      retainedStrengths: ['裁决指令可在本轮执行']
+      }] : []
     }
   }
   if (system.includes('返修合规核验')) {
@@ -191,7 +175,11 @@ function responseFor(
   }
   const dimension = prompt.includes('"dimension": "preflight"')
     ? 'preflight'
-    : prompt.includes('"dimension": "continuity"') ? 'continuity' : 'supervision'
+    : prompt.includes('"dimension": "continuity"')
+      ? 'continuity'
+      : prompt.includes('"dimension": "reader"')
+        ? 'reader'
+        : prompt.includes('"dimension": "grounding"') ? 'grounding' : 'supervision'
   if (dimension === 'preflight') preflightCalls.value += 1
   const preflightRejected = dimension === 'preflight'
     && preflightNeedsCorrection
@@ -204,11 +192,11 @@ function responseFor(
     findings: preflightRejected ? [{
       severity: 'high',
       code: 'future-clue',
-      evidence: '提前出现未来日期戳',
+      evidence: 'foreshadowActions[0]: 提前出现未来日期戳',
       message: '本章不得公开',
       fix: '删除新增日期戳'
     }] : [],
-    requiredRevisions: preflightRejected ? ['删除新增日期戳'] : [],
+    requiredRevisions: preflightRejected ? ['从 foreshadowActions 删除新增日期戳'] : [],
     globalImpact: '不改变锁定终局，后续可继续推进'
   }
 }
@@ -297,27 +285,58 @@ describe('runSpikeChapter', () => {
   it('校书在一次定向修复后切换 DeepSeek 史官模型兜底', () => {
     expect(spikeAttemptsFor('editor')).toEqual([
       { modelRole: 'editor', kind: 'primary' },
+      { modelRole: 'editor', kind: 'retry' },
       { modelRole: 'editor', kind: 'repair' },
-      { modelRole: 'chronicler', kind: 'fallback' }
+      { modelRole: 'concierge', kind: 'fallback' },
+      { modelRole: 'concierge', kind: 'retry' },
+      { modelRole: 'concierge', kind: 'repair' }
+    ])
+  })
+
+  it('DeepSeek 与 M2.7 都未通过时仍可交给砚秋 M3 独立兜底', () => {
+    expect(spikeAttemptsFor('planner')).toEqual([
+      { modelRole: 'planner', kind: 'primary' },
+      { modelRole: 'planner', kind: 'retry' },
+      { modelRole: 'planner', kind: 'repair' },
+      { modelRole: 'editor', kind: 'fallback' },
+      { modelRole: 'editor', kind: 'retry' },
+      { modelRole: 'editor', kind: 'repair' },
+      { modelRole: 'concierge', kind: 'fallback' },
+      { modelRole: 'concierge', kind: 'retry' },
+      { modelRole: 'concierge', kind: 'repair' }
     ])
   })
 
   it('执行完整侍从链路并只在最终门禁通过后原子提交', async () => {
     const { result, state, invocations } = await setup()
 
-    expect(result.report.status).toBe('completed')
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-continuity')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-supervision')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'final-grounding')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
     expect(state?.snapshot.version).toBe(1)
     expect(state?.assets?.chapters).toHaveLength(1)
     expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
+    expect(state?.assets?.chapters[0].initialReviews.map(item => item.dimension)).toContain('grounding')
+    expect(state?.assets?.chapters[0].finalReviews.map(item => item.dimension)).toContain('grounding')
+    expect(state?.assets?.chapters[0].brief).toMatchObject({
+      title: requireChapter(1).title,
+      objective: requireChapter(1).objective,
+      mustHappen: requireChapter(1).mustHappen,
+      globalPosition: '开篇立证与异常入场'
+    })
+    expect(state?.assets?.chapters[0].brief.characterBoundaries).toEqual(buildChapterCharacterBoundaries(1))
     expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
       'brief', 'preflight', 'draft', 'edit', 'continuity', 'supervision',
+      'reader', 'grounding',
       'review-merge', 'review-decision-verification',
-      'final-continuity', 'final-supervision', 'final-merge',
+      'final-continuity', 'final-supervision', 'final-reader', 'final-grounding', 'final-merge',
       'final-decision-verification'
     ]))
     expect(result.report.stages.find(item => item.id === 'review-decision-reconciliation')?.attemptCount).toBeUndefined()
@@ -395,29 +414,30 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('首轮返修新引入机械高危项时在同一轮补修', async () => {
+  it('首轮返修新引入机械高危项时在任务 repair 槽立即重做', async () => {
     const { result, state, invocations } = await setup(false, false, false, true, true)
 
     expect(result.report.status).toBe('completed')
-    expect(result.report.artifacts['revision-mechanical']).toMatchObject({ approved: false })
-    expect(result.report.stages.find(item => item.id === 'revision-verification')?.attemptCount).toBeUndefined()
-    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(2)
+    expect(result.report.artifacts['revision-mechanical']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBeUndefined()
     expect(result.report.artifacts['final-mechanical']).toMatchObject({ approved: true })
     expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBeUndefined()
     expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
     expect(invocations.filter(request => (
       request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
     ))).toHaveLength(2)
+    expect(invocations.some(request => request.messages[0].content.includes('COMPUTER_METAPHOR'))).toBe(true)
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('末轮返修新引入机械高危项时在末轮内补修后再硬验收', async () => {
+  it('末轮返修新引入机械高危项时先在任务 repair 槽清除再硬验收', async () => {
     const { result, state } = await setup(true, false, false, false, true)
 
     expect(result.report.status).toBe('failed')
-    expect(result.report.artifacts['second-revision-mechanical']).toMatchObject({ approved: false })
-    expect(result.report.stages.find(item => item.id === 'second-revision-verification')?.attemptCount).toBeUndefined()
-    expect(result.report.stages.find(item => item.id === 'second-revision-compliance-repair')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBe(2)
+    expect(result.report.artifacts['second-revision-mechanical']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'second-revision-compliance-repair')?.attemptCount).toBeUndefined()
     expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
     expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('failed')
     expect(state?.snapshot.version).toBe(0)

@@ -1,6 +1,7 @@
 import { minimumPublishableChapterCharacters, type ChapterTextArtifact } from './spikeStageSchemas'
-import { detectKnowledgeLeaks, requireChapter } from './spikeSample'
+import { SPIKE_SAMPLE_BOOK, detectKnowledgeLeaks, readerKnownFacts, requireChapter } from './spikeSample'
 import type { SpikeMechanicalArtifact, SpikePriorChapter } from './spikePrompts'
+import { unsupportedPrecisionClaims } from './spikePrecision'
 
 export interface SpikeMechanicalReviewInput {
   chapterIndex: number
@@ -32,6 +33,17 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
 
   if (input.text.chapterIndex !== contract.index || input.text.title !== contract.title) {
     findings.push(finding('blocker', 'CHAPTER_IDENTITY', `${input.text.chapterIndex}/${input.text.title}`, '章节编号或标题不匹配固定契约', `恢复为第 ${contract.index} 章《${contract.title}》`))
+  }
+
+  const unsupportedPrecision = unsupportedPrecisionClaims(chapter, authorizedPrecisionText(contract.index))
+  if (unsupportedPrecision.length > 0) {
+    findings.push(finding(
+      'high',
+      'UNSUPPORTED_PRECISION',
+      [...new Set(unsupportedPrecision)].slice(0, 8).join('、'),
+      '正文新增了权威输入未授权的精确时间、次数、时长、距离或编号',
+      '删除无来源精确值，或改为不改变事件因果的模糊日常表达；固定契约明确授权的数字必须保留'
+    ))
   }
 
   if (input.prior.some(item => item.title === input.text.title)) {
@@ -98,13 +110,50 @@ const AI_PATTERNS: Array<{
     fix: '直接陈述观察、动作或判断，不使用否定再转折的解释框架'
   },
   {
+    regex: /(?:不是|并非)[^。！？\n]{0,120}[。！？]\s*(?:而?是|(?:(?:那|这|它)(?:才)?是)|(?:那|这|它)?只是)/,
+    severity: 'high',
+    code: 'AI_CONTRAST_FRAME',
+    message: '出现跨句拆分的否定纠正式 AI 句型',
+    fix: '删除否定铺垫，直接写后句中的观察、动作或判断'
+  },
+  {
     regex: /(?:算法|代码|数据流|处理器|逻辑模块|精确计算|(?:像|如同|仿佛)(?=[^。！？\n]{0,20}(?:写好|设定|运行|编排|机械))[^。！？\n]{0,20}程序|程序(?:般|一样|似的|式地?|化地?))/,
     severity: 'high',
     code: 'COMPUTER_METAPHOR',
     message: '出现与故事语境无关的计算机式表达风险',
     fix: '改用人物当下能感知的物件、动作或生活经验'
+  },
+  {
+    regex: /(?:锈|锈蚀)[\s\S]{0,80}(?:没有|未经|未曾)(?:经历|发生)?过?氧化|(?:没有|未经|未曾)(?:经历|发生)?过?氧化[\s\S]{0,80}(?:锈|锈蚀)/,
+    severity: 'high',
+    code: 'PHYSICAL_CONTRADICTION',
+    message: '锈蚀描述否认了锈形成所必需的氧化过程，存在直接常识矛盾',
+    fix: '只描述可观察的锈层形态与新旧判断，不编造互相冲突的物理结论'
   }
 ]
+
+function authorizedPrecisionText(chapterIndex: number): string {
+  const contract = requireChapter(chapterIndex)
+  const participants = SPIKE_SAMPLE_BOOK.characters.filter(character => contract.participantIds.includes(character.id))
+  return [
+    SPIKE_SAMPLE_BOOK.premise,
+    SPIKE_SAMPLE_BOOK.narrative,
+    ...readerKnownFacts(chapterIndex),
+    contract.title,
+    contract.openingState,
+    contract.objective,
+    ...contract.mustHappen,
+    contract.endingState,
+    contract.hook,
+    ...Object.values(contract.rolePrivateCues).flat(),
+    ...participants.flatMap(character => [
+      character.profile,
+      character.enduringGoal,
+      ...character.beliefs,
+      character.speech
+    ])
+  ].join('\n').replace(/\s/g, '')
+}
 
 function finding(
   severity: 'blocker' | 'high' | 'medium' | 'low',

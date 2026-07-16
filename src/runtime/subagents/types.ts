@@ -25,6 +25,16 @@ export interface TaskAttemptPlan {
   kind: 'primary' | 'repair' | 'retry' | 'fallback'
 }
 
+export type ProviderFailureKind = 'insufficient-balance' | 'authentication'
+
+export interface ProviderUnavailableEvent {
+  providerGroup: string
+  modelRole: string
+  kind: ProviderFailureKind
+  error: string
+  detectedAt: string
+}
+
 export interface TaskStreamOutcome {
   success: boolean
   content: string
@@ -72,6 +82,8 @@ export interface TaskAttemptLedger {
   repairCount: number
   retryCount: number
   error?: string
+  providerFailureKind?: ProviderFailureKind
+  providerGroup?: string
   usage?: Record<string, unknown>
   rawRef: string
   rawPersistenceError?: string

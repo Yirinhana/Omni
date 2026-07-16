@@ -180,6 +180,159 @@ describe('SubagentTaskRuntime', () => {
     expect(result.validationErrors).toContain('$.evidence: 缺少证据')
   })
 
+  it('余额不足后熔断同一供应商并让后续任务直接使用备用模型', async () => {
+    const roles: string[] = []
+    const notices: string[] = []
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      resolveProviderGroup: role => role === 'editor' ? 'minimax' : 'deepseek',
+      onProviderUnavailable: event => notices.push(`${event.providerGroup}:${event.kind}`),
+      createStreamClient: () => ({
+        invoke: async role => {
+          roles.push(role)
+          return role === 'editor'
+            ? { success: true, content: JSON.stringify({ summary: '备用模型完成', evidence: '核验结果' }) }
+            : { success: false, content: '', error: '402: Insufficient Balance' }
+        },
+        cancel: async () => undefined
+      })
+    })
+    const execution = input(task())
+    execution.attempts = [
+      { modelRole: 'continuity', kind: 'primary' },
+      { modelRole: 'continuity', kind: 'repair' },
+      { modelRole: 'editor', kind: 'fallback' }
+    ]
+
+    const first = await runtime.execute(execution)
+    const second = await runtime.execute({ ...execution, task: task({ taskId: 'continuity-13' }) })
+
+    expect(first.status).toBe('completed')
+    expect(first.attempts).toHaveLength(2)
+    expect(first.attempts[0]).toMatchObject({
+      providerFailureKind: 'insufficient-balance',
+      providerGroup: 'deepseek'
+    })
+    expect(second.status).toBe('completed')
+    expect(second.attempts).toHaveLength(1)
+    expect(second.attempts[0]).toMatchObject({ modelRole: 'editor', kind: 'fallback' })
+    expect(roles).toEqual(['continuity', 'editor', 'editor'])
+    expect(notices).toEqual(['deepseek:insufficient-balance'])
+  })
+
+  it('鉴权失败会熔断供应商，且无备用模型时明确报告不可用', async () => {
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      resolveProviderGroup: () => 'deepseek',
+      createStreamClient: () => ({
+        invoke: async () => ({ success: false, content: '', error: '401 invalid_api_key' }),
+        cancel: async () => undefined
+      })
+    })
+
+    const first = await runtime.execute(input(task({ taskId: 'auth-1' })))
+    const second = await runtime.execute(input(task({ taskId: 'auth-2' })))
+
+    expect(first.attempts[0]).toMatchObject({ providerFailureKind: 'authentication' })
+    expect(second).toMatchObject({
+      status: 'failed',
+      attempts: [],
+      error: 'all configured providers unavailable'
+    })
+    expect(second.validationErrors[0]).toContain('凭据无效')
+  })
+
+  it('主供应商熔断后仍允许备用模型执行一次语义修复', async () => {
+    const editorOutcomes: TaskStreamOutcome[] = [
+      { success: true, content: JSON.stringify({ summary: '缺少证据' }) },
+      { success: true, content: JSON.stringify({ summary: '修复完成', evidence: '正文证据' }) }
+    ]
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      resolveProviderGroup: role => role === 'editor' ? 'minimax' : 'deepseek',
+      createStreamClient: () => ({
+        invoke: async role => role === 'editor'
+          ? editorOutcomes.shift()!
+          : { success: false, content: '', error: '402 Insufficient Balance' },
+        cancel: async () => undefined
+      })
+    })
+    const execution = input(task({ taskId: 'fallback-repair' }))
+    execution.attempts = [
+      { modelRole: 'continuity', kind: 'primary' },
+      { modelRole: 'continuity', kind: 'repair' },
+      { modelRole: 'editor', kind: 'fallback' },
+      { modelRole: 'editor', kind: 'repair' }
+    ]
+
+    const result = await runtime.execute(execution)
+
+    expect(result.status).toBe('completed')
+    expect(result.attempts.map(item => `${item.modelRole}:${item.kind}:${item.outcome}`)).toEqual([
+      'continuity:primary:transport-failed',
+      'editor:fallback:invalid-result',
+      'editor:repair:completed'
+    ])
+  })
+
+  it('备用模型先修复语法后仍保留一次语义修复机会', async () => {
+    const editorOutcomes: TaskStreamOutcome[] = [
+      { success: true, content: '{"summary":"结构损坏"' },
+      { success: true, content: JSON.stringify({ summary: '结构已修好' }) },
+      { success: true, content: JSON.stringify({ summary: '语义也修好', evidence: '正文证据' }) }
+    ]
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      resolveProviderGroup: role => role === 'editor' ? 'minimax' : 'deepseek',
+      createStreamClient: () => ({
+        invoke: async role => role === 'editor'
+          ? editorOutcomes.shift()!
+          : { success: false, content: '', error: '402 Insufficient Balance' },
+        cancel: async () => undefined
+      })
+    })
+    const execution = input(task({ taskId: 'syntax-then-semantic' }))
+    execution.attempts = [
+      { modelRole: 'continuity', kind: 'primary' },
+      { modelRole: 'continuity', kind: 'retry' },
+      { modelRole: 'continuity', kind: 'repair' },
+      { modelRole: 'editor', kind: 'fallback' },
+      { modelRole: 'editor', kind: 'retry' },
+      { modelRole: 'editor', kind: 'repair' }
+    ]
+
+    const result = await runtime.execute(execution)
+
+    expect(result.status).toBe('completed')
+    expect(result.attempts.map(item => `${item.modelRole}:${item.kind}:${item.failureKind ?? item.outcome}`)).toEqual([
+      'continuity:primary:transport',
+      'editor:fallback:syntax',
+      'editor:retry:semantic',
+      'editor:repair:completed'
+    ])
+  })
+
+  it('同一模型已经完成一次语义修复后不再继续修复', async () => {
+    const outcomes: TaskStreamOutcome[] = [
+      { success: true, content: JSON.stringify({ summary: '仍缺证据' }) },
+      { success: true, content: JSON.stringify({ summary: '还是缺证据' }) }
+    ]
+    const runtime = new SubagentTaskRuntime<RequestPayload>({
+      createStreamClient: () => ({
+        invoke: async () => outcomes.shift()!,
+        cancel: async () => undefined
+      })
+    })
+    const execution = input(task({ taskId: 'semantic-cap' }))
+    execution.attempts = [
+      { modelRole: 'continuity', kind: 'primary' },
+      { modelRole: 'continuity', kind: 'retry' },
+      { modelRole: 'continuity', kind: 'repair' }
+    ]
+
+    const result = await runtime.execute(execution)
+
+    expect(result.status).toBe('failed')
+    expect(result.attempts).toHaveLength(2)
+    expect(result.validationErrors).toContain('continuity 已用尽单任务的一次语义修复机会')
+  })
+
   it('持久化每次模型原文并把可读取路径写入账本', async () => {
     const persisted: Array<{ rawRef: string; content: string }> = []
     const runtime = new SubagentTaskRuntime<RequestPayload>({
@@ -205,7 +358,7 @@ describe('SubagentTaskRuntime', () => {
     expect(result.attempts[0].rawPersistenceError).toBeUndefined()
   })
 
-  it('拒绝配置超过一次语义 repair', async () => {
+  it('拒绝同一模型配置超过一次语义 repair', async () => {
     let clientCount = 0
     const runtime = new SubagentTaskRuntime<RequestPayload>({
       createStreamClient: () => {

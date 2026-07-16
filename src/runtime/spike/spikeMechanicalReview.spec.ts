@@ -104,6 +104,65 @@ describe('inspectSpikeChapter', () => {
     ]))
   })
 
+  it('拦截无来源精确值但保留固定契约授权的数字', () => {
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: {
+        chapterIndex: 1,
+        title: '每天生锈的钥匙',
+        chapter: `${prose()}\n\n清晨六点十二分，他确认这是第二十三次生锈。旧客运站还有四十分钟车程，寄存影像持续一分钟并露出314号柜。`,
+        summary: '林砚获得314号柜线索。',
+        changes: ['触发一分钟影像']
+      },
+      prior: []
+    })
+
+    const finding = result.findings.find(item => item.code === 'UNSUPPORTED_PRECISION')
+    expect(finding?.evidence).toContain('六点十二分')
+    expect(finding?.evidence).toContain('二十三次')
+    expect(finding?.evidence).toContain('四十分钟')
+    expect(finding?.evidence).not.toContain('一分钟')
+    expect(finding?.evidence).not.toContain('314号')
+  })
+
+  it('区分方位词四周与四周时长，并拦截无来源精确角度', () => {
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: {
+        chapterIndex: 1,
+        title: '每天生锈的钥匙',
+        chapter: `${prose()}\n\n他向四周看了一眼，把灯转到四十五度。四周后，他再次回来。`,
+        summary: '林砚检查环境。',
+        changes: ['调整台灯']
+      },
+      prior: []
+    })
+
+    const finding = result.findings.find(item => item.code === 'UNSUPPORTED_PRECISION')
+    expect(finding?.evidence).toContain('四十五度')
+    expect(finding?.evidence).toContain('四周')
+    expect(finding?.evidence.match(/四周/g)).toHaveLength(1)
+  })
+
+  it('拦截把新锈写成未经历氧化的常识矛盾', () => {
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: {
+        chapterIndex: 1,
+        title: '每天生锈的钥匙',
+        chapter: `${prose()}\n\n这是刚形成的、没有经历过氧化的新锈。`,
+        summary: '林砚检查锈层。',
+        changes: ['确认新锈']
+      },
+      prior: []
+    })
+
+    expect(result.findings).toContainEqual(expect.objectContaining({
+      code: 'PHYSICAL_CONTRADICTION',
+      severity: 'high'
+    }))
+  })
+
   it('拦截超过六句的普通说明长段但仍保留全章内容', () => {
     const longParagraph = Array.from({ length: 7 }, (_, index) => (
       `第${index + 1}次观察里，林砚沿着钥匙齿槽记录锈层方向和颜色变化，没有增加新的剧情事实`
@@ -130,7 +189,11 @@ describe('inspectSpikeChapter', () => {
       '钥匙不是自然生锈而是被人换过。',
       '这并非临时留下；实为长期使用。',
       '屋里不是没人，却是没人记得她。',
-      '我不是因为那天在巷子口看见他神色慌张、袖口沾灰、手里还攥着一张来历不明的旧车票才开始怀疑，而是因为他后来主动靠近我。'
+      '我不是因为那天在巷子口看见他神色慌张、袖口沾灰、手里还攥着一张来历不明的旧车票才开始怀疑，而是因为他后来主动靠近我。',
+      '那不是窗外的阳光，也不是头顶的日光灯。那是一个轮廓。',
+      '这不是真实的。这只是一个人主动忘掉的片段。',
+      '不是因为他需要提醒自己什么。而是这张照片能够成为物证。',
+      '这里不是修复铺。是某个光线昏暗的室内。'
     ]) {
       const result = inspectSpikeChapter({
         chapterIndex: 2,

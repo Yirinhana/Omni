@@ -34,6 +34,8 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     edit: immediate,
     continuity: immediate,
     supervision: immediate,
+    reader: immediate,
+    grounding: immediate,
     mergeReviews: immediate,
     reviewDecisionVerification: immediate,
     reviewDecisionReconciliation: immediate,
@@ -44,6 +46,8 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     finalMechanical: immediate,
     finalContinuity: immediate,
     finalSupervision: immediate,
+    finalReader: immediate,
+    finalGrounding: immediate,
     finalMergeReviews: immediate,
     finalDecisionVerification: immediate,
     finalDecisionReconciliation: immediate,
@@ -54,6 +58,8 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     lastMechanical: immediate,
     lastContinuity: immediate,
     lastSupervision: immediate,
+    lastReader: immediate,
+    lastGrounding: immediate,
     lastMergeReviews: immediate,
     qualityGate: immediate,
     commit: immediate,
@@ -98,9 +104,11 @@ describe('chapter spike DAG', () => {
     expect(report.artifacts.draft).toEqual(['hero-view', 'rival-view'])
   })
 
-  it('语言修订后并行执行连续性与全局监制', async () => {
+  it('语言修订后并行执行连续性、全局监制、试读与事实来源审查', async () => {
     const continuity = deferred()
     const supervision = deferred()
+    const reader = deferred()
+    const grounding = deferred()
     const entered: string[] = []
     const dag = createChapterSpikeDag([], workers({
       continuity: async () => {
@@ -110,13 +118,23 @@ describe('chapter spike DAG', () => {
       supervision: async () => {
         entered.push('supervision')
         return supervision.promise
+      },
+      reader: async () => {
+        entered.push('reader')
+        return reader.promise
+      },
+      grounding: async () => {
+        entered.push('grounding')
+        return grounding.promise
       }
     }))
 
-    const running = executeChapterDag(dag, { maxConcurrency: 3 })
-    await waitFor(() => entered.length === 2)
+    const running = executeChapterDag(dag, { maxConcurrency: 4 })
+    await waitFor(() => entered.length === 4)
     continuity.resolve(output('continuity-ok'))
     supervision.resolve(output('supervision-ok'))
+    reader.resolve(output('reader-ok'))
+    grounding.resolve(output('grounding-ok'))
 
     const report = await running
     expect(report.status).toBe('completed')
@@ -161,14 +179,14 @@ describe('chapter spike DAG', () => {
 
     const report = await executeChapterDag(dag)
 
-    expect(report.totals.stages).toBe(37)
-    expect(report.totals.attemptCount).toBe(38)
+    expect(report.totals.stages).toBe(43)
+    expect(report.totals.attemptCount).toBe(44)
     expect(report.totals.structuredTaskCount).toBe(1)
     expect(report.totals.firstPassSuccessCount).toBe(0)
     expect(report.totals.semanticRetryCount).toBe(1)
     expect(report.totals.fallbackCount).toBe(1)
-    expect(report.totals.inputTokens).toBe(56)
-    expect(report.totals.outputTokens).toBe(82)
+    expect(report.totals.inputTokens).toBe(62)
+    expect(report.totals.outputTokens).toBe(94)
     expect(report.totals.costCny).toBeCloseTo(0.03)
   })
 

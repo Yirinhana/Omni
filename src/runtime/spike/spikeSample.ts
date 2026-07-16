@@ -62,6 +62,11 @@ export interface RoleKnowledgePacket {
   knownFacts: string[]
   beliefs: string[]
   privateCues: string[]
+  knowledgeItems: Array<{
+    ref: string
+    kind: 'fact' | 'interpretation' | 'belief' | 'private-cue'
+    text: string
+  }>
   speech: string
   hardBoundary: string
 }
@@ -102,16 +107,16 @@ export const SPIKE_SAMPLE_BOOK: SpikeSampleBook = {
     { id: 'rusting-key', text: '林晚留下的旧钥匙每天清晨都会重新长出薄锈。', locked: true, earliestReaderChapter: 1, leakMarkers: [] },
     { id: 'touch-ability', text: '林砚触碰旧物时，偶尔能看见物主主动选择忘记的一分钟。', locked: true, earliestReaderChapter: 1, leakMarkers: [] },
     { id: 'record-erasure', text: '户籍、医院和邻居的记忆里都没有林晚，旧照片中她的位置也显得自然空缺。', locked: true, earliestReaderChapter: 1, leakMarkers: [] },
-    { id: 'archive-anomaly', text: '警方内网存在一条无姓名、无照片却持续被访问的失踪记录。', locked: true, earliestReaderChapter: 2, leakMarkers: [] },
-    { id: 'two-bowls', text: '乔姨每天仍会摆两只早餐碗，却把第二只解释成多年的旧习惯。', locked: true, earliestReaderChapter: 2, leakMarkers: [] },
-    { id: 'blank-platform', text: '旧客运站有一段没有编号的封闭站台，监控会在凌晨三点十四分固定缺失一分钟。', locked: true, earliestReaderChapter: 3, leakMarkers: [] },
+    { id: 'archive-anomaly', text: '警方内网存在一条无姓名、无照片却持续被访问的失踪记录。', locked: true, earliestReaderChapter: 2, leakMarkers: ['无名失踪记录', '无姓名、无照片'] },
+    { id: 'two-bowls', text: '乔姨每天仍会摆两只早餐碗，却把第二只解释成多年的旧习惯。', locked: true, earliestReaderChapter: 2, leakMarkers: ['第二只早餐碗', '第二只碗'] },
+    { id: 'blank-platform', text: '旧客运站有一段没有编号的封闭站台，监控会在凌晨三点十四分固定缺失一分钟。', locked: true, earliestReaderChapter: 3, leakMarkers: ['封闭站台', '封闭月台', '监控缺口', '监控异常'] },
     { id: 'maintenance-phrase', text: '一盘旧值班磁带提到“第十三天交接”，但没有解释其含义。', locked: true, earliestReaderChapter: 5, leakMarkers: ['第十三天交接'] },
     { id: 'forgetting-office', text: '顾泊川维护的市档案修复处实际负责筛选与执行集体遗忘。', locked: true, earliestReaderChapter: null, leakMarkers: ['集体遗忘执行处', '筛选集体遗忘'] },
     { id: 'sister-choice', text: '林晚主动把自己从城市记忆中删除，为的是中断下一轮全城清洗。', locked: true, earliestReaderChapter: null, leakMarkers: ['林晚主动删除自己', '中断全城清洗'] },
     { id: 'living-anchor', text: '林晚的身体仍活着，被固定在回声井底充当活体锚。', locked: true, earliestReaderChapter: null, leakMarkers: ['回声井底', '活体锚'] },
     { id: 'memory-tax', text: '临川以周期性遗忘居民创伤维持秩序，每次使用都会把代价转嫁给最少被记住的人。', locked: true, earliestReaderChapter: null, leakMarkers: ['遗忘税', '最少被记住的人承担代价'] },
     { id: 'thirteenth-truth', text: '第十三天是插入十二日公共记忆周期的缓冲日。', locked: true, earliestReaderChapter: null, leakMarkers: ['十二日公共记忆周期', '缓冲日'] },
-    { id: 'key-truth', text: '钥匙由回声井索引合金制成，每日生锈是在现实中重新标记被删除者。', locked: true, earliestReaderChapter: null, leakMarkers: ['索引合金', '重新标记被删除者'] }
+    { id: 'key-truth', text: '钥匙由回声井索引合金制成，每日生锈是在现实中重新标记被删除者。', locked: true, earliestReaderChapter: null, leakMarkers: ['索引合金', '重新标记被删除者', '机制标记', '材质异常'] }
   ],
   factInterpretations: [
     {
@@ -167,7 +172,7 @@ export const SPIKE_SAMPLE_BOOK: SpikeSampleBook = {
       index: 1, title: '每天生锈的钥匙', coverage: 'progression', povCharacterId: 'lin-yan', participantIds: ['lin-yan'],
       openingState: '清晨，林砚在修复台发现昨夜除净的钥匙再次生锈。',
       objective: '让林砚从“证明姐姐存在”获得第一个可行动的地点线索。',
-      mustHappen: ['林砚用显微镜确认锈层只有数小时。', '触碰钥匙触发一分钟遗忘影像。', '影像中有人把寄存牌塞进旧客运站 314 号柜。', '林砚决定立即去旧客运站。'],
+      mustHappen: ['林砚用昨夜照片与显微镜下松散的新锈边缘交叉确认锈层在夜间重新出现。', '触碰钥匙触发一分钟遗忘影像。', '影像中有人把寄存牌塞进旧客运站 314 号柜。', '林砚决定立即去旧客运站。'],
       forbiddenFactIds: ['forgetting-office', 'sister-choice', 'living-anchor', 'memory-tax', 'thirteenth-truth', 'key-truth'],
       rolePrivateCues: { 'lin-yan': ['他记得昨夜亲手除锈并拍过照片。', '能力每次出现都伴随短暂耳鸣，但他暂时不把它当超能力。'] },
       endingState: '林砚拿着钥匙离开修复铺，目标锁定旧客运站 314 号柜。',
@@ -185,7 +190,7 @@ export const SPIKE_SAMPLE_BOOK: SpikeSampleBook = {
         'qiao-yi': ['她看到第二只碗会本能心慌，仍相信那和林晚无关。']
       },
       endingState: '周弥同意陪林砚去旧客运站，但约定不破坏封条。',
-      hook: '乔姨收碗时脱口喊了一声“小晚”，自己却没听见。', targetCharacters: 2400
+      hook: '乔姨收碗时脱口喊了一声“小晚”，回神后却说不清自己叫的是谁。', targetCharacters: 2400
     },
     {
       index: 3, title: '没有编号的站台', coverage: 'knowledge-isolation', povCharacterId: 'lin-yan', participantIds: ['lin-yan', 'zhou-mi', 'chen-shu'],
@@ -245,18 +250,36 @@ export function buildRoleKnowledgePacket(roleId: string, chapterIndex: number): 
     current.push(interpretation.text)
     interpretations.set(interpretation.factId, current)
   }
+  const knownFacts = character.knownFactIds.flatMap(id => {
+    const fact = facts.get(id)
+    return fact ? [fact.text, ...(interpretations.get(id) ?? [])] : []
+  })
+  const privateCues = [...(chapter.rolePrivateCues[roleId] ?? [])]
+  const knowledgeItems: RoleKnowledgePacket['knowledgeItems'] = []
+  for (const id of character.knownFactIds) {
+    const fact = facts.get(id)
+    if (!fact) continue
+    knowledgeItems.push({ ref: `fact:${id}`, kind: 'fact', text: fact.text })
+    for (const [index, text] of (interpretations.get(id) ?? []).entries()) {
+      knowledgeItems.push({ ref: `interpretation:${id}:${index + 1}`, kind: 'interpretation', text })
+    }
+  }
+  character.beliefs.forEach((text, index) => {
+    knowledgeItems.push({ ref: `belief:${roleId}:${index + 1}`, kind: 'belief', text })
+  })
+  privateCues.forEach((text, index) => {
+    knowledgeItems.push({ ref: `private-cue:${chapterIndex}:${roleId}:${index + 1}`, kind: 'private-cue', text })
+  })
   return {
     roleId,
     characterName: character.name,
     chapterIndex,
     profile: character.profile,
     enduringGoal: character.enduringGoal,
-    knownFacts: character.knownFactIds.flatMap(id => {
-      const fact = facts.get(id)
-      return fact ? [fact.text, ...(interpretations.get(id) ?? [])] : []
-    }),
+    knownFacts,
     beliefs: [...character.beliefs],
-    privateCues: [...(chapter.rolePrivateCues[roleId] ?? [])],
+    privateCues,
+    knowledgeItems,
     speech: character.speech,
     hardBoundary: '只依据本知识包推演。不得猜测作者真相、其他角色私密线索或终局。遇到未知信息时按人物性格保留未知。'
   }
@@ -292,6 +315,17 @@ export function readerKnownFacts(chapterIndex: number): string[] {
         .filter(interpretation => interpretation.factId === fact.id)
         .map(interpretation => interpretation.text)
     ])
+}
+
+export function briefForbiddenMarkers(chapterIndex: number): string[] {
+  const laterFactMarkers = SPIKE_SAMPLE_BOOK.facts
+    .filter(fact => fact.earliestReaderChapter === null || fact.earliestReaderChapter > chapterIndex)
+    .flatMap(fact => fact.leakMarkers)
+  const laterCharacterNames = SPIKE_SAMPLE_BOOK.characters.flatMap(character => {
+    const firstChapter = SPIKE_SAMPLE_BOOK.chapters.find(chapter => chapter.participantIds.includes(character.id))?.index
+    return firstChapter !== undefined && firstChapter > chapterIndex ? [character.name] : []
+  })
+  return [...new Set([...laterFactMarkers, ...laterCharacterNames])]
 }
 
 export function detectKnowledgeLeaks(text: string, roleId: string, chapterIndex: number): KnowledgeLeak[] {

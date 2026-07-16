@@ -4,6 +4,7 @@ import type {
   ChapterBriefArtifact,
   ChapterBriefPatchArtifact,
   ChapterTextArtifact,
+  DecisionVerificationArtifact,
   ReviewMergeArtifact,
   RevisionTextArtifact,
   RoleSimulationArtifact,
@@ -68,14 +69,16 @@ export function buildBriefRequest(
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
-    '你是听雪庐谋篇师。把锁定终局、当前因果和章契约压成一份可执行 ChapterBrief。你可以看全局真相，但不能提前揭底，也不能改变任何锁定结局。',
+    '你是听雪庐谋篇师。固定章契约与角色边界由程序原样装配；你只生成 ChapterBrief 的可变规划字段 globalPosition 与 foreshadowActions。你可以看全局真相，但不能提前揭底，也不能改变任何锁定结局。',
     [
       `【作品】\n${globalBookContext()}`,
       `【本章固定契约】\n${json(chapter)}`,
       `【已通过章节】\n${json(prior)}`,
-      `【输出结构】\n${json(chapterBriefShape(chapter))}`,
-      'forbiddenFacts 只能逐项原样填写固定契约里的 fact id；title、objective、openingState、endingState、mustHappen、hook 与 characterBoundaries 也必须逐字逐项照录输出结构中的固定值，不得自行新增或收紧角色边界。',
-      '不得在 globalPosition、characterBoundaries 或 foreshadowActions 中新增晚于本章才允许公开的事实；固定契约已经授权的事件与 hook 不属于越界。',
+      `【输出结构】\n${json(chapterBriefPatchShape(chapter))}`,
+      '只输出 chapterIndex、globalPosition、foreshadowActions。title、objective、openingState、endingState、mustHappen、hook、forbiddenFacts、characterBoundaries 均由程序继承，不得出现在输出中。',
+      '不得在 globalPosition 或 foreshadowActions 中新增晚于本章才允许公开的事实；固定契约已经授权的事件与 hook 不属于越界。',
+      'foreshadowActions 最多 5 项，每项必须能由全局权威事实、本章固定契约或已通过章节直接追溯。禁止为了显得丰富而凭空新增丝带、照片、道具、人物习惯或未来事件。',
+      'globalPosition 与 foreshadowActions 不得替未来章节写死编号排期；只能描述“后续”的因果作用，具体章节顺序服从固定契约。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -98,8 +101,10 @@ export function buildPreflightRequest(
       `【已通过章节】\n${json(prior)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, 'preflight'))}`,
       '固定契约中的 objective、openingState、endingState、mustHappen 与 hook 已由砚秋授权，不得仅因它们暗示后续人物或地点而判为越界；只审查 Brief 的新增内容和具体执行方式是否泄底。',
+      '逐项检查 globalPosition 与 foreshadowActions 是否凭空新增权威输入中不存在的道具、人物习惯、精确时间、未来事件或因果承诺；无法追溯的新增内容属于 high，必须删除而非要求正文替它补设定。',
       'rolePrivateCues 是角色私有认知及披露上限，不是默认会写进对白的公开事实。若 cue 明确“知道 X，但只透露 Y”，只能检查 Brief 是否要求公开 X；不得因角色私域持有 X 就判定泄密。',
       'high/blocker 必须引用 ChapterBrief 中已经要求执行的越界内容；“如果说出”“可能会透露”等假设性风险只能在 Brief 确实缺少披露约束时阻断。',
+      '你只能阻断 globalPosition 或 foreshadowActions 中的真实问题。blocker/high 的 evidence 必须以“globalPosition:”或“foreshadowActions[n]:”开头并逐字引用对应内容；requiredRevisions 也只能要求修改这两个字段。不得要求修改固定契约、rolePrivateCues、数据结构或新增字段。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -169,12 +174,13 @@ export function buildRoleSimulationRequest(
   const chapter = requireChapter(chapterIndex)
   const packet = buildRoleKnowledgePacket(roleId, chapterIndex)
   return request(
-    '你是一个严格限知的角色侍从。只能依据收到的人物知识包，从人物欲望、情绪、底线和现场触发推演行为。你不知道作者真相、终局、未来剧情和其他角色私念；信息不足时必须保留未知，禁止替人物猜中真相。',
+    '你是一个严格限知的角色侍从。只能依据收到的人物知识包，从人物欲望、情绪、底线和现场触发推演行为。你不知道作者真相、终局、未来剧情和其他角色私念；信息不足时必须保留未知，禁止替人物猜中真相。actions 是角色在当前现场可能采取的候选行为，不是已经发生的剧情事实。',
     [
       `【本角色唯一知识包】\n${json(packet)}`,
       `【当前可观察场景】\n${json(publicScene(chapter, packet))}`,
       `【输出结构】\n${json(roleSimulationShape(chapterIndex, roleId))}`,
-      'knownFactsUsed 只能逐字复制“本角色唯一知识包”中的 knownFacts、beliefs 或 privateCues，不得自行概括成新事实。',
+      'knowledgeRefsUsed 只能填写“本角色唯一知识包”中 knowledgeItems 的 ref；不得填写正文、改写知识文本或引用包外信息。',
+      '候选行为可以使用与职业和当前场景相符的普通方法，但不得凭空增加人物往事、固定习惯、物件来历、精确时间或隐藏身份。expectedConsequence 只能写角色此刻合理预期的结果，不得写成已被确认的客观事实。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
@@ -191,21 +197,32 @@ export function buildDraftRequest(
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   const safeBrief = { ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) }
+  const groundedRoles = roles.map(role => {
+    const packet = buildRoleKnowledgePacket(role.roleId, chapterIndex)
+    const byRef = new Map(packet.knowledgeItems.map(item => [item.ref, item]))
+    return {
+      ...role,
+      knowledgeUsed: role.knowledgeRefsUsed.map(ref => byRef.get(ref)).filter(Boolean)
+    }
+  })
   return request(
     `你是听雪庐史官，负责第三人称限知网文正文。只写本章，不解释创作过程。人物行为服从角色推演；异常先呈现为可被日常经验解释的细节。${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
     [
       `【作品公开前提】\n${SPIKE_SAMPLE_BOOK.title}：${SPIKE_SAMPLE_BOOK.premise}\n${SPIKE_SAMPLE_BOOK.narrative}`,
+      `【固定叙事焦点】\n第三人称限知，默认只跟随 ${SPIKE_SAMPLE_BOOK.characters.find(item => item.id === chapter.povCharacterId)?.name ?? chapter.povCharacterId}（${chapter.povCharacterId}）当下能感知、回忆和推断的内容。若章尾确需切到其他角色，必须有明确场景转场，且不得进入该角色未公开的私念或真相。`,
       `【读者截至本章可知事实】\n${json(readerKnownFacts(chapterIndex))}`,
       `【已通过章节接口】\n${json(prior)}`,
       `【本章章纲】\n${json(safeBrief)}`,
-      `【角色推演】\n${json(roles)}`,
+      `【角色推演（引用已由程序还原为本角色知识原文）】\n${json(groundedRoles)}`,
       `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；短段落为默认节奏，动作或高密度情绪允许必要长段。`,
       'mustHappen、foreshadowActions、endingState 与 hook 必须逐项落实；foreshadowActions 是正文交付要求，不是可选建议。',
+      '角色推演中的 actions 只是候选行为：按固定契约选择必要动作，不得把全部候选动作机械写入正文，也不得把 expectedConsequence 当作已经发生的事实。',
+      '不得新增权威输入未给出的精确时长、日期、颜色、人物习惯、物件来历或既往事件来填充正文。普通环境点染可以新增，但不得承担线索、身份、因果或人物历史功能。角色连续面对异常时，必须按其职业、动机和角色推演及时处理，不得为了延后谜题而突然忘记最明显的问题。能力画面只能提供授权的感官与模糊轮廓；身份、意图和地点必须由正文内可见证据推导，不能由旁白直接替角色确认。',
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
-    Math.max(16_384, chapter.targetCharacters * 4)
+    fullTextBudget(attempt, chapter.targetCharacters)
   )
 }
 
@@ -214,6 +231,8 @@ export function buildEditRequest(
   brief: ChapterBriefArtifact,
   draft: ChapterTextArtifact,
   mechanical: SpikeMechanicalArtifact,
+  prior: SpikePriorChapter[],
+  roles: RoleSimulationArtifact[],
   attempt: TaskRequestContext
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
@@ -223,14 +242,16 @@ export function buildEditRequest(
     `你是听雪庐校书。保留事件、人物动机、叙事视角、证据和章尾钩子，只修语言、节奏、短段落、对白质感、重复和 AI 腔。禁止新增真相或剧情。${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
     [
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
+      `【可引用事实来源（封闭集合）】\n${json(editingAuthority(chapterIndex, prior, roles))}`,
       `【机械检查】\n${json(mechanical)}`,
       `【待修正文】\n${json(draft)}`,
       `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
+      '逐句清理无来源事实：凡是“可引用事实来源”和章级约束未提供的人物往事、固定习惯、物件来历、精确值或因果结论，都必须删除或改为当场可见的普通动作。普通环境点染可以保留，但不能承担线索、身份、因果或人物历史功能。不得为保留原稿句子而反向补设定。',
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,
-    Math.max(16_384, chapter.targetCharacters * 4)
+    fullTextBudget(attempt, chapter.targetCharacters)
   )
 }
 
@@ -240,21 +261,36 @@ export function buildReviewRequest(
   brief: ChapterBriefArtifact,
   text: ChapterTextArtifact,
   prior: SpikePriorChapter[],
-  attempt: TaskRequestContext
+  attempt: TaskRequestContext,
+  roles: RoleSimulationArtifact[] = []
 ): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  const focusName = SPIKE_SAMPLE_BOOK.characters.find(item => item.id === chapter.povCharacterId)?.name ?? chapter.povCharacterId
   const role = dimension === 'continuity'
     ? '你是听雪庐序监。检查上下章连续性、角色认知越权、设定、伏笔、场景状态和证据链。'
-    : '你是听雪庐监制。从全局主线、人物行为逻辑、章节价值、终局方向、悬念层级、文风和 AI 痕迹验收。'
+    : dimension === 'supervision'
+      ? '你是听雪庐监制。从全局主线、人物行为逻辑、章节价值、终局方向、悬念层级、文风和 AI 痕迹验收。'
+      : dimension === 'reader'
+        ? '你是听雪庐试读官，也是一名严格但不挑刺成瘾的中文悬疑网文读者。检查正文是否自然可信、值得继续读；重点寻找模型容易自我放过的句意矛盾、证据对象错配、人物突然变笨、无标记视角漂移、重复解释和模板化钩子。'
+        : '你是听雪庐凭证官。你的唯一职责是逐句核对正文中的具体事实、人物往事、习惯、物件来历、精确值、身份暗示和因果结论是否有当前章节可用的来源。你不评价文风，也不替正文补设定。'
   return request(
     `${role} 不得仅给分数或空泛评价；不通过时必须引用正文证据并给出不改变锁定事实的定向修法。不得补造未提供的人物外貌、经历、关系或身份信息来证明问题。`,
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【已通过章节】\n${json(prior)}`,
       `【ChapterBrief】\n${json(brief)}`,
+      `【本章角色推演】\n${json(roles)}`,
+      `【叙事焦点契约】\n默认第三人称限知跟随 ${focusName}（${chapter.povCharacterId}）。合法切视角必须有明确场景转场；同一场景不得越过焦点角色直接断言他人私念、未说出口的判断或未公开真相。`,
       `【待审正文】\n${json(text)}`,
       `【输出结构】\n${json(reviewShape(chapterIndex, dimension))}`,
       '必须先逐项核对 ChapterBrief 的 mustHappen、foreshadowActions、endingState 与 hook 是否在正文真实落地；任一缺失均为 high，必须引用缺失项原文并给出最小补回方案，不得只检查主事件。',
       'blocker/high 的结论必须能同时由“全局权威事实、已通过章节、ChapterBrief、待审正文”中的明确内容支持；若推理依赖未提供的外貌、性别、关系或身份细节，该问题无效。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
+      '逐项对照角色推演：正文可以因现场新证据自然调整行动，但若违背 immediateGoal、unacceptableActions 或已知/未知边界，必须展示足以改变选择的新触发；不得为了让剧情按章纲走而让角色忽略持续异常或说出证据对象无法支持的台词。',
+      dimension === 'reader' ? '试读官必须做五项反向核验：一、每句判断的主语实际看见了什么；二、展示的记录或物件是否真能支持紧随其后的台词；三、同一段前后感知是否自相矛盾；四、精确时长、道具、习惯或往事是否有权威来源；五、章尾是否靠自然变化产生牵引，而非旁白替读者宣布重要。发现证据成立的逻辑或焦点问题不得因故事大方向正确而放行。' : '',
+      dimension === 'reader' ? '第三人称限知允许直接写焦点人物当下的想法、判断和回忆；只有旁白断言他人私念、焦点人物不可能知道的事实，或无转场进入另一人物意识才算越界。若影像只显示“14”却随后认定“314”，或正文新增权威输入没有的精确年份、来信、旧项目等经历，必须按证据错配或无来源事实拒绝。' : '',
+      dimension === 'grounding' ? '凭证官必须按正文顺序扫描：一、过去发生过的事件与对话；二、人物长期习惯和固定关系；三、道具来源、所有权与识别性细节；四、精确时间、次数、距离、数量和专业结论；五、由感官细节推出的身份、意图与因果。每项只能引用作品公开前提、本章前已通过章节、ChapterBrief 固定契约、当前角色明确持有的知识，或正文当场真实展示的证据。' : '',
+      dimension === 'grounding' ? '角色推演 actions 只是候选行为，不是已发生事实；expectedConsequence 只是预期，不是客观结论。普通且不承担线索、身份、因果或人物历史功能的环境点染可以放行。任何无来源内容若承担了行动理由、线索证明、人物历史或真相暗示，必须记为 high 并要求删除或改回当场可观察事实；不得建议反向补设定。全局中晚于本章公开或列入 forbiddenFacts 的事实不能作为正文来源。' : '',
+      '你只负责审查，当前正文在本 task 内不会变化。不得在修复结构化 JSON 时声称正文“已修改”“已补入”或“问题已解决”；必须始终依据【待审正文】原文决定 approved。approved=true 时 findings 中不得有 blocker/high，requiredRevisions 必须为空。',
       'code 必须按问题语义生成稳定的大写英文下划线编码，例如 MOTIVE_GAP；不得复制输出结构中的 EXAMPLE_ISSUE_DO_NOT_COPY。',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -275,7 +311,7 @@ export function buildMergeRequest(
 ): SubagentStreamRequest {
   const chapter = requireChapter(chapterIndex)
   return request(
-    `你是砚秋，听雪庐主人，也是唯一最终创作决策者。${finalPass ? '这是返修后的最终门禁。' : '汇合序监与监制的独立意见。'}你必须自己核验证据，不能机械投票；人物行为逻辑、锁定事实、信息边界和终局方向优先。`,
+    `你是砚秋，听雪庐主人，也是唯一最终创作决策者。${finalPass ? '这是返修后的最终门禁。' : '汇合序监、监制、试读官与凭证官的独立意见。'}你必须自己核验证据，不能机械投票；人物行为逻辑、锁定事实、信息边界和终局方向优先。`,
     [
       `【全局权威事实】\n${globalBookContext()}`,
       `【本章固定契约】\n${json(chapter)}`,
@@ -286,6 +322,7 @@ export function buildMergeRequest(
       priorCycle ? `【上一轮有效裁决（含程序机械门禁）与返修合规核验】\n${json(priorCycle)}` : '',
       `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
       mechanical ? '程序机械检查中的 blocker 或 high 必须进入 requiredRevisions，并将 approved 设为 false；不得以文风判断覆盖确定性门禁。' : '',
+      mechanical ? '程序机械检查中的 TOO_LONG 必须逐案裁决：若当前场景确需特殊长章，可保留并在 summary 中说明不可删减的场景价值；否则必须进入 requiredRevisions。不得静默忽略。' : '',
       priorCycle ? '必须审计裁决一致性：上一轮明确指定的改法若已由合规核验确认落实，不得在事实依据完全相同的情况下反向判为同类错误。若上一轮裁决本身确与锁定事实冲突，必须以 PRIOR_DECISION_CONFLICT_ 加原编码生成 code，并在 evidence 中同时引用冲突的锁定事实、上一轮 instruction 与当前正文；不得悄悄改换能力定义。' : '',
       '必须逐项核对 ChapterBrief 的 mustHappen、foreshadowActions、endingState 与 hook；任一缺失均须进入 requiredRevisions。',
       '独立审查只是待核证意见，不是权威事实。逐项核对 blocker/high：若它依赖输入中不存在的人物外貌、经历、关系或身份细节，必须驳回，不得进入 requiredRevisions。mustNotAssume 同时禁止正向认定与“不是某人”一类否定性身份认定。',
@@ -317,7 +354,7 @@ export function buildDecisionVerificationRequest(
       mechanical ? `【程序机械检查】\n${json(mechanical)}` : '',
       priorCycle ? `【上一轮有效裁决与合规核验】\n${json(priorCycle)}` : '',
       `【待核验砚秋裁决】\n${json(decision)}`,
-      `【输出结构】\n${json(reviewMergeShape(chapterIndex))}`,
+      `【输出结构】\n${json(decisionVerificationShape(chapterIndex))}`,
       'approved 表示“裁决本身是否合格”，不是正文是否通过。逐项检查：裁决是否处理了独立审查与程序机械检查中证据成立的 blocker/high；若驳回某项，summary 是否给出基于输入的具体理由；requiredRevisions 是否互不冲突且可在本轮执行。',
       '任何 instruction 都不得删除、弱化或重新解释 ChapterBrief 的 mustHappen、foreshadowActions、endingState、hook。“暂不解释”只禁止解释因果，不得抹掉已要求显影的可观察信号。',
       '若裁决合格，approved=true、requiredRevisions=[]。若不合格，approved=false；requiredRevisions 只描述裁决缺陷，code 使用 DECISION_CONFLICT_、DECISION_OMISSION_ 或 DECISION_UNEXECUTABLE_ 前缀，evidence 必须同时引用冲突的裁决原文与更高优先级约束。',
@@ -333,7 +370,7 @@ export function buildDecisionReconciliationRequest(
   brief: ChapterBriefArtifact,
   text: ChapterTextArtifact,
   decision: ReviewMergeArtifact,
-  verification: ReviewMergeArtifact,
+  verification: DecisionVerificationArtifact,
   reviews: SpikeReviewArtifact[],
   attempt: TaskRequestContext,
   mechanical?: SpikeMechanicalArtifact,
@@ -371,14 +408,19 @@ export function buildRevisionRequest(
   const chapter = requireChapter(chapterIndex)
   const currentCharacters = effectiveCharacters(text.chapter)
   const minimumCharacters = minimumPublishableChapterCharacters(chapter.targetCharacters)
+  const maximumCharacters = Math.ceil(chapter.targetCharacters * 1.4)
+  const enforceLengthBudget = decision.requiredRevisions.some(item => (
+    item.code === 'TOO_LONG' || item.code.includes('LENGTH_OVER_BUDGET')
+  ))
   return request(
-    '你是听雪庐史官，执行砚秋批准的定向返修。只改审查指出的位置，保留已确认优点、全部必发生事件和人物动机；禁止借返修新增解释、真相或作者全知信息。',
+    `你是听雪庐史官，执行砚秋批准的定向返修。只改审查指出的位置，保留已确认优点、全部必发生事件和人物动机；禁止借返修新增解释、真相或作者全知信息。全局文风规则：${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
     [
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【砚秋裁决】\n${json(decision)}`,
       compliance ? `【返修合规核验】\n${json(compliance)}` : '',
       `【当前正文】\n${json(text)}`,
-      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。章级约束中的 mustHappen、foreshadowActions、endingState 与 hook 必须全部保留或落实。`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。当前正文去除空白后 ${currentCharacters} 字符；返修稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。${enforceLengthBudget ? `砚秋已明确要求压缩超长正文，本次不得超过 ${maximumCharacters} 字符；超出即视为返修未执行。` : `若裁决未要求扩写，修订后不得无故长于当前 ${currentCharacters} 字符。`}章级约束中的 mustHappen、foreshadowActions、endingState 与 hook 必须全部保留或落实。`,
+      '执行顺序：先按 requiredRevisions 定位最小修改点，再通读最终全文做机械自检。不得照抄 evidence 或 instruction 中作为反例引用的禁用句式；最终正文不得含“不是 X，而是 Y”“不是 X，是 Y”及拆句变体，也不得含无关计算机比喻、重复段落或越权真相。',
       'revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应，不得漏项、合并或新增。每项 applied 必须为 true，evidence 必须引用返修后正文中实际落实该指令的句子或事件；若尚未落实，先修改正文再填写回执。回执不是审查结论，后续侍从仍会独立复核。',
       `【输出结构】\n${json(revisionTextShape(chapter, decision))}`,
       repairBlock(attempt)
@@ -417,7 +459,7 @@ function request(
   return {
     system: `${system}\n\n${JSON_ONLY}`,
     messages: [{ role: 'user', content: prompt }],
-    temperature: attempt.plan.kind === 'repair' ? 0.2 : undefined,
+    temperature: attempt.plan.kind === 'repair' || attempt.plan.kind === 'retry' ? 0.2 : undefined,
     maxTokens,
     timeoutMs: 600_000,
     transportRetries: 1
@@ -426,7 +468,8 @@ function request(
 
 function repairBlock(attempt: TaskRequestContext): string {
   if (attempt.attemptIndex === 0) return ''
-  const previous = attempt.previousRaw?.slice(-24_000) ?? ''
+  const previousLimit = attempt.previousFailureKind === 'syntax' ? 8_000 : 24_000
+  const previous = attempt.previousRaw?.slice(-previousLimit) ?? ''
   return [
     '【上次结果未通过契约】',
     `失败类型：${attempt.previousFailureKind ?? 'unknown'}`,
@@ -434,6 +477,38 @@ function repairBlock(attempt: TaskRequestContext): string {
     `上次原文：${previous}`,
     '请完整重做合法 JSON；只修契约问题，不降低语义内容。'
   ].join('\n')
+}
+
+function fullTextBudget(attempt: TaskRequestContext, targetCharacters: number): number {
+  const baseline = Math.max(8_192, targetCharacters * 3)
+  return attempt.plan.modelRole === 'concierge' ? Math.max(16_384, baseline) : baseline
+}
+
+function editingAuthority(
+  chapterIndex: number,
+  prior: SpikePriorChapter[],
+  roles: RoleSimulationArtifact[]
+) {
+  return {
+    premise: SPIKE_SAMPLE_BOOK.premise,
+    narrative: SPIKE_SAMPLE_BOOK.narrative,
+    readerKnownFacts: readerKnownFacts(chapterIndex),
+    priorChapters: prior,
+    characters: roles.map(role => {
+      const packet = buildRoleKnowledgePacket(role.roleId, chapterIndex)
+      const byRef = new Map(packet.knowledgeItems.map(item => [item.ref, item]))
+      return {
+        roleId: role.roleId,
+        name: packet.characterName,
+        profile: packet.profile,
+        enduringGoal: packet.enduringGoal,
+        beliefs: packet.beliefs,
+        speech: packet.speech,
+        knowledgeUsed: role.knowledgeRefsUsed.map(ref => byRef.get(ref)).filter(Boolean),
+        privateCues: packet.privateCues
+      }
+    })
+  }
 }
 
 function effectiveCharacters(text: string): number {
@@ -463,30 +538,14 @@ function publicScene(chapter: SpikeChapterContract, packet: RoleKnowledgePacket)
   }
 }
 
-function chapterBriefShape(chapter: SpikeChapterContract) {
-  return {
-    chapterIndex: chapter.index,
-    title: chapter.title,
-    globalPosition: '本章在五章验证与长篇主线中的位置',
-    objective: chapter.objective,
-    openingState: chapter.openingState,
-    endingState: chapter.endingState,
-    mustHappen: chapter.mustHappen,
-    forbiddenFacts: chapter.forbiddenFactIds,
-    characterBoundaries: buildChapterCharacterBoundaries(chapter.index),
-    foreshadowActions: ['本章新增、推进或暂不处理的伏笔动作'],
-    hook: chapter.hook
-  }
-}
-
 function chapterBriefPatchShape(
   chapter: SpikeChapterContract,
-  brief: ChapterBriefArtifact
+  brief?: Pick<ChapterBriefArtifact, 'globalPosition' | 'foreshadowActions'>
 ): ChapterBriefPatchArtifact {
   return {
     chapterIndex: chapter.index,
-    globalPosition: brief.globalPosition,
-    foreshadowActions: brief.foreshadowActions
+    globalPosition: brief?.globalPosition ?? '本章在五章验证与长篇主线中的位置',
+    foreshadowActions: brief?.foreshadowActions ?? ['本章新增、推进或暂不处理的伏笔动作']
   }
 }
 
@@ -496,7 +555,7 @@ function roleSimulationShape(chapterIndex: number, roleId: string): RoleSimulati
     roleId,
     immediateGoal: '角色此刻目标',
     emotion: '具体情绪与来源',
-    knownFactsUsed: ['只列知识包内事实'],
+    knowledgeRefsUsed: ['只列 knowledgeItems 中的稳定 ref'],
     unknownsPreserved: ['明确保持未知的事项'],
     actions: [{ action: '最可能行动', motive: '人物动机', trigger: '现场触发', expectedConsequence: '角色可预期后果' }],
     unacceptableActions: ['违背人设、认知或底线的行动'],
@@ -547,6 +606,20 @@ function reviewMergeShape(chapterIndex: number): ReviewMergeArtifact {
     summary: '砚秋汇合裁决',
     requiredRevisions: [{ code: 'EXAMPLE_ISSUE_DO_NOT_COPY', target: '具体段落或事件', evidence: '原文证据', instruction: '不改锁定事实的修订指令' }],
     retainedStrengths: ['返修时必须保留的优点']
+  }
+}
+
+function decisionVerificationShape(chapterIndex: number): DecisionVerificationArtifact {
+  return {
+    chapterIndex,
+    approved: false,
+    summary: '裁决是否完整、可执行且服从锁定事实与 ChapterBrief',
+    requiredRevisions: [{
+      code: 'DECISION_OMISSION_EXAMPLE_DO_NOT_COPY',
+      target: '原裁决中的具体结论或遗漏项',
+      evidence: '原裁决原文与更高优先级约束的对照证据',
+      instruction: '砚秋重议裁决时必须补足的内容'
+    }]
   }
 }
 

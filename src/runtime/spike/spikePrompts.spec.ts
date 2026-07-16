@@ -8,6 +8,7 @@ import {
   buildDraftRequest,
   buildEditRequest,
   buildMergeRequest,
+  buildPreflightRequest,
   buildRevisionRequest,
   buildRevisionVerificationRequest,
   buildReviewRequest,
@@ -37,14 +38,20 @@ describe('spike prompt isolation', () => {
     expect(prompt).not.toContain('遗失物主人')
   })
 
-  it('谋篇师能看到锁定终局并被要求逐项保留禁揭 fact id', () => {
-    const prompt = buildBriefRequest(1, [], primary).messages[0].content
+  it('谋篇师能看到锁定终局，但只输出由模型负责的可变规划字段', () => {
+    const request = buildBriefRequest(1, [], primary)
+    const prompt = request.messages[0].content
+    const outputShape = prompt.split('【输出结构】')[1].split('\n\n')[0]
     expect(prompt).toContain(SPIKE_SAMPLE_BOOK.lockedEndings[0].text)
     expect(prompt).toContain('forgetting-office')
-    expect(prompt).toContain('forbiddenFacts 只能逐项原样填写')
-    expect(prompt).toContain('必须逐字逐项照录')
-    expect(prompt).toContain('不得自行新增或收紧角色边界')
-    expect(prompt).toContain('LOCKED_FACT_')
+    expect(request.system).toContain('固定章契约与角色边界由程序原样装配')
+    expect(prompt).toContain('只输出 chapterIndex、globalPosition、foreshadowActions')
+    expect(prompt).toContain('foreshadowActions 最多 5 项')
+    expect(prompt).toContain('禁止为了显得丰富而凭空新增')
+    expect(prompt).toContain('不得替未来章节写死编号排期')
+    expect(outputShape).not.toContain('forbiddenFacts')
+    expect(outputShape).not.toContain('characterBoundaries')
+    expect(outputShape).not.toContain('mustHappen')
   })
 
   it('写前纠偏携带原 Brief、预检证据与不可改动的固定契约', () => {
@@ -81,6 +88,27 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('无需修改时必须逐字逐项照录原值')
   })
 
+  it('写前预检只允许阻断可变 Brief 字段', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: ['玻璃反光中的模糊轮廓'],
+      hook: chapter.hook
+    }
+    const prompt = buildPreflightRequest(1, brief, [], primary).messages[0].content
+
+    expect(prompt).toContain('只能阻断 globalPosition 或 foreshadowActions')
+    expect(prompt).toContain('不得要求修改固定契约、rolePrivateCues、数据结构或新增字段')
+  })
+
   it('史官只看到不透明禁揭标识，不看到锁定真相正文', () => {
     const brief: ChapterBriefArtifact = {
       chapterIndex: 1,
@@ -100,7 +128,7 @@ describe('spike prompt isolation', () => {
       roleId: 'lin-yan',
       immediateGoal: '找证据',
       emotion: '警惕',
-      knownFactsUsed: ['钥匙生锈'],
+      knowledgeRefsUsed: ['fact:rusting-key'],
       unknownsPreserved: ['原因'],
       actions: [{ action: '拍照', motive: '留证', trigger: '锈迹', expectedConsequence: '可复查' }],
       unacceptableActions: ['凭空猜中真相'],
@@ -114,6 +142,74 @@ describe('spike prompt isolation', () => {
     expect(prompt).not.toContain('living-anchor')
     expect(prompt).not.toContain(SPIKE_SAMPLE_BOOK.lockedEndings[0].text)
     expect(prompt).toContain('foreshadowActions 是正文交付要求')
+    expect(prompt).toContain('【固定叙事焦点】')
+    expect(prompt).toContain('不得新增权威输入未给出的精确时长')
+    expect(prompt).toContain('不得为了延后谜题而突然忘记最明显的问题')
+    expect(prompt).toContain('actions 只是候选行为')
+    expect(prompt).toContain('林晚留下的旧钥匙每天清晨都会重新长出薄锈。')
+    expect(prompt).toContain('引用已由程序还原为本角色知识原文')
+    expect(prompt).toContain('"knowledgeUsed"')
+    expect(buildDraftRequest(1, brief, [role], prior, primary).maxTokens).toBe(8_192)
+  })
+
+  it('试读审查不得虚构已改稿并正确理解第三人称限知', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: 1,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }
+    const request = buildReviewRequest(1, 'reader', brief, {
+      chapterIndex: 1,
+      title: chapter.title,
+      chapter: '影像只露出14，林砚却立刻认定是314号柜。',
+      summary: '线索出现。',
+      changes: ['获得地点']
+    }, [], primary)
+    const prompt = request.messages[0].content
+
+    expect(prompt).toContain('第三人称限知允许直接写焦点人物当下的想法')
+    expect(prompt).toContain('若影像只显示“14”却随后认定“314”')
+    expect(prompt).toContain('不得在修复结构化 JSON 时声称正文“已修改”')
+  })
+
+  it('凭证官逐句核验无来源往事且不把角色候选动作当事实', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: 1,
+      title: chapter.title,
+      globalPosition: '开篇',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }
+    const request = buildReviewRequest(1, 'grounding', brief, {
+      chapterIndex: 1,
+      title: chapter.title,
+      chapter: '林晚以前每天都会把钥匙挂在窗边。',
+      summary: '出现无来源往事。',
+      changes: ['无']
+    }, [], primary)
+    const prompt = request.messages[0].content
+
+    expect(request.system).toContain('听雪庐凭证官')
+    expect(prompt).toContain('过去发生过的事件与对话')
+    expect(prompt).toContain('角色推演 actions 只是候选行为')
+    expect(prompt).toContain('不得建议反向补设定')
+    expect(prompt).toContain('晚于本章公开或列入 forbiddenFacts 的事实不能作为正文来源')
   })
 
   it('修复尝试携带校验错误和上次原文且限制内部传输重试', () => {
@@ -156,11 +252,63 @@ describe('spike prompt isolation', () => {
       approved: true,
       findings: [],
       stats: { characters: 1_500, paragraphs: 1, shortParagraphRatio: 1, duplicateParagraphs: 0 }
-    }, primary)
+    }, [], [{
+      chapterIndex: chapter.index,
+      roleId: 'lin-yan',
+      immediateGoal: '确认锈迹',
+      emotion: '警觉',
+      knowledgeRefsUsed: ['fact:rusting-key'],
+      unknownsPreserved: ['锈迹成因'],
+      actions: [{ action: '检查锈层', motive: '留证', trigger: '看见薄锈', expectedConsequence: '获得可复查观察' }],
+      unacceptableActions: ['直接猜中真相'],
+      dialogueIntent: '确认物证'
+    }], primary)
 
     expect(request.messages[0].content).toContain('不得缩写、概述或删减既有事件')
     expect(request.messages[0].content).toContain('foreshadowActions、endingState 与 hook 必须逐项保留或落实')
     expect(request.messages[0].content).toContain('去除空白后不得少于')
+    expect(request.messages[0].content).toContain('可引用事实来源（封闭集合）')
+    expect(request.messages[0].content).toContain('不得为保留原稿句子而反向补设定')
+  })
+
+  it('全文任务在砚秋 M3 降级时提高输出预算，避免思考挤占完整 JSON', () => {
+    const roleRequest = buildRoleSimulationRequest(1, 'lin-yan', {
+      ...primary,
+      attemptIndex: 6,
+      plan: { modelRole: 'concierge', kind: 'fallback' }
+    })
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: 1,
+      title: '每天生锈的钥匙',
+      globalPosition: '开篇',
+      objective: SPIKE_SAMPLE_BOOK.chapters[0].objective,
+      openingState: SPIKE_SAMPLE_BOOK.chapters[0].openingState,
+      endingState: SPIKE_SAMPLE_BOOK.chapters[0].endingState,
+      mustHappen: SPIKE_SAMPLE_BOOK.chapters[0].mustHappen,
+      forbiddenFacts: SPIKE_SAMPLE_BOOK.chapters[0].forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: SPIKE_SAMPLE_BOOK.chapters[0].hook
+    }
+    const role: RoleSimulationArtifact = {
+      chapterIndex: 1,
+      roleId: 'lin-yan',
+      immediateGoal: '确认锈迹',
+      emotion: '警觉',
+      knowledgeRefsUsed: ['fact:rusting-key'],
+      unknownsPreserved: ['成因'],
+      actions: [{ action: '观察', motive: '留证', trigger: '薄锈', expectedConsequence: '形成观察' }],
+      unacceptableActions: ['猜真相'],
+      dialogueIntent: '确认物证'
+    }
+    const draft = buildDraftRequest(1, brief, [role], [], {
+      ...primary,
+      attemptIndex: 6,
+      plan: { modelRole: 'concierge', kind: 'fallback' }
+    })
+
+    expect(roleRequest.maxTokens).toBe(8_192)
+    expect(draft.maxTokens).toBe(16_384)
   })
 
   it('砚秋汇合审查时拥有全局权威事实并必须驳回无来源推断', () => {
@@ -220,7 +368,22 @@ describe('spike prompt isolation', () => {
       [...reviews],
       primary,
       true,
-      undefined,
+      {
+        approved: true,
+        findings: [{
+          severity: 'medium',
+          code: 'TOO_LONG',
+          evidence: '4200 字符，上限 3920',
+          message: '章节明显偏离目标长度',
+          fix: '删去重复解释并收紧场景'
+        }],
+        stats: {
+          characters: 4200,
+          paragraphs: 100,
+          shortParagraphRatio: 0.8,
+          duplicateParagraphs: 0
+        }
+      },
       { decision: priorDecision, verification: priorVerification }
     )
     const independentReview = buildReviewRequest(
@@ -230,6 +393,30 @@ describe('spike prompt isolation', () => {
       text,
       [],
       primary
+    )
+    const readerReview = buildReviewRequest(
+      chapter.index,
+      'reader',
+      brief,
+      text,
+      [],
+      primary,
+      [{
+        chapterIndex: chapter.index,
+        roleId: 'lin-yan',
+        immediateGoal: '先核对物证，不逼他人承认失忆',
+        emotion: '警惕',
+        knowledgeRefsUsed: ['belief:lin-yan:1'],
+        unknownsPreserved: ['异常原因'],
+        actions: [{
+          action: '检查碗底',
+          motive: '寻找可复查证据',
+          trigger: '看见第二只碗',
+          expectedConsequence: '确认长期使用痕迹'
+        }],
+        unacceptableActions: ['逼乔姨承认失忆'],
+        dialogueIntent: '只问可验证细节'
+      }]
     )
     const decisionVerification = buildDecisionVerificationRequest(
       chapter.index,
@@ -253,8 +440,7 @@ describe('spike prompt isolation', () => {
           target: '原裁决',
           evidence: '原裁决要求删除锁定伏笔',
           instruction: '恢复章级信号'
-        }],
-        retainedStrengths: ['其余裁决可执行']
+        }]
       },
       [...reviews],
       primary
@@ -263,15 +449,23 @@ describe('spike prompt isolation', () => {
     expect(request.messages[0].content).toContain('【全局权威事实】')
     expect(request.messages[0].content).toContain('连续时间片')
     expect(request.messages[0].content).toContain('【上一轮有效裁决（含程序机械门禁）与返修合规核验】')
+    expect(request.messages[0].content).toContain('TOO_LONG 必须逐案裁决')
+    expect(request.messages[0].content).toContain('不得静默忽略')
     expect(request.messages[0].content).toContain('PRIOR_DECISION_CONFLICT_')
     expect(request.messages[0].content).toContain('mustHappen、foreshadowActions、endingState 与 hook')
     expect(request.messages[0].content).toContain('审查只是待核证意见，不是权威事实')
     expect(request.messages[0].content).toContain('否定性身份认定')
     expect(request.messages[0].content).toContain('EXAMPLE_ISSUE_DO_NOT_COPY')
     expect(independentReview.messages[0].content).toContain('foreshadowActions、endingState 与 hook 是否在正文真实落地')
+    expect(readerReview.system).toContain('听雪庐试读官')
+    expect(readerReview.messages[0].content).toContain('【本章角色推演】')
+    expect(readerReview.messages[0].content).toContain('证据对象无法支持的台词')
+    expect(readerReview.messages[0].content).toContain('同一段前后感知是否自相矛盾')
+    expect(readerReview.messages[0].content).toContain('默认第三人称限知跟随')
     expect(decisionVerification.system).toContain('独立裁决核验侍从')
     expect(decisionVerification.messages[0].content).toContain('“暂不解释”只禁止解释因果')
     expect(decisionVerification.messages[0].content).toContain('DECISION_OMISSION_')
+    expect(decisionVerification.messages[0].content.split('【输出结构】')[1].split('\n\n')[0]).not.toContain('retainedStrengths')
     expect(decisionReconciliation.system).toContain('只重议裁决，不改正文')
     expect(decisionReconciliation.messages[0].content).toContain('不得为了消除冲突而弱化 ChapterBrief')
   })
@@ -314,8 +508,48 @@ describe('spike prompt isolation', () => {
 
     expect(prompt).toContain('mustHappen、foreshadowActions、endingState 与 hook 必须全部保留或落实')
     expect(prompt).toContain('revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应')
+    expect(prompt).toContain('若裁决未要求扩写，修订后不得无故长于当前')
+    expect(prompt).toContain('不得照抄 evidence 或 instruction 中作为反例引用的禁用句式')
+    expect(request.system).toContain('全局文风规则')
     expect(prompt).toContain('RESTORE_RUST_EVIDENCE')
     expect(prompt).toContain('返修后正文中落实该指令的具体句子或事件')
+  })
+
+  it('砚秋要求压缩时把章节上限写入返修契约', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[3]
+    const request = buildRevisionRequest(chapter.index, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      globalPosition: '关键行动章',
+      objective: chapter.objective,
+      openingState: chapter.openingState,
+      endingState: chapter.endingState,
+      mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds,
+      characterBoundaries: [],
+      foreshadowActions: [],
+      hook: chapter.hook
+    }, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '动作推进。'.repeat(1_000),
+      summary: '关键行动',
+      changes: ['逃出站台']
+    }, {
+      chapterIndex: chapter.index,
+      approved: false,
+      summary: '正文超长',
+      requiredRevisions: [{
+        code: 'CHAPTER_LENGTH_OVER_BUDGET',
+        target: '完整正文',
+        evidence: '正文超出目标',
+        instruction: '压缩重复解释'
+      }],
+      retainedStrengths: ['事件链完整']
+    }, primary)
+
+    expect(request.messages[0].content).toContain('本次不得超过 3920 字符')
+    expect(request.messages[0].content).toContain('超出即视为返修未执行')
   })
 
   it('返修合规核验只允许核对原始裁决并可驱动同轮补修', () => {
