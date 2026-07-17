@@ -2,6 +2,7 @@ import { minimumPublishableChapterCharacters, type ChapterTextArtifact } from '.
 import { SPIKE_SAMPLE_BOOK, detectKnowledgeLeaks, readerKnownFacts, requireChapter } from './spikeSample'
 import type { SpikeMechanicalArtifact, SpikePriorChapter } from './spikePrompts'
 import { unsupportedPrecisionClaims } from './spikePrecision'
+import { STYLE_EXEMPLAR_FORBIDDEN_NAMES } from './styleExemplar'
 
 export interface SpikeMechanicalReviewInput {
   chapterIndex: number
@@ -117,6 +118,18 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
           '只描述可观察表象，不断言与锁定真相冲突的材质、来历或机制'
         ))
       }
+    }
+  }
+
+  for (const name of STYLE_EXEMPLAR_FORBIDDEN_NAMES) {
+    if (chapter.includes(name)) {
+      findings.push(finding(
+        'blocker',
+        'EXEMPLAR_NAME_LEAK',
+        name,
+        '正文照抄了文风范本中的专名；范本只供学习句法与腔调',
+        '删除该专名，改用本书自己的人物、地点与设定'
+      ))
     }
   }
 

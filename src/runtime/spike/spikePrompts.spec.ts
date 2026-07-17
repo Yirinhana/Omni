@@ -217,6 +217,19 @@ describe('spike prompt isolation', () => {
     }
   })
 
+  it('史官与校书请求注入作者文风范本并禁止照抄专名', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const brief: ChapterBriefArtifact = {
+      chapterIndex: 1, title: chapter.title, globalPosition: '开篇', objective: chapter.objective,
+      openingState: chapter.openingState, endingState: chapter.endingState, mustHappen: chapter.mustHappen,
+      forbiddenFacts: chapter.forbiddenFactIds, characterBoundaries: [], foreshadowActions: [], hook: chapter.hook
+    }
+    const draft = buildDraftRequest(1, brief, [], [], authorityOne, primary).messages[0].content
+    expect(draft).toContain('文风范本')
+    expect(draft).toContain('只学写法不学内容')
+    expect(draft).toContain('一个都不得出现在正文里')
+  })
+
   it('史官与校书请求包含封闭来源集合与申报指令', () => {
     const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
     const brief: ChapterBriefArtifact = {

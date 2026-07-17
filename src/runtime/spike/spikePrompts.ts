@@ -1,6 +1,7 @@
 import type { TaskRequestContext } from '@/runtime/subagents/types'
 import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
 import type { AuthorityIndex, PendingInvention } from './spikeClaimLedger'
+import { buildStyleExemplarBlock } from './styleExemplar'
 import type {
   ChapterBriefArtifact,
   ChapterBriefPatchArtifact,
@@ -227,6 +228,7 @@ export function buildDraftRequest(
       `【本章章纲】\n${json(safeBrief)}`,
       `【角色推演（引用已由程序还原为本角色知识原文）】\n${json(groundedRoles)}`,
       `【可引用事实来源（封闭集合）】\n${json(index.sources)}`,
+      buildStyleExemplarBlock(),
       `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；去除空白后不得少于 ${minimumPublishableChapterCharacters(chapter.targetCharacters)} 字符，低于即拒收重写。写之前先在心里把本章拆成 6-8 个场景节拍（每个 mustHappen 至少一个节拍，节拍之间用动作或对话过渡），每个节拍完整展开：人物做了什么、看到什么、说了什么，一步不略。短段落为默认节奏，禁止用摘要式略写压缩篇幅。`,
       CLAIM_INSTRUCTION,
       'mustHappen、foreshadowActions、endingState 与 hook 必须逐项落实；foreshadowActions 是正文交付要求，不是可选建议。',
@@ -259,6 +261,7 @@ export function buildEditRequest(
       `【章级约束】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【可引用事实来源（封闭集合）】\n${json(index.sources)}`,
       `【本章角色推演（actions 只是候选行为，不是已发生事实）】\n${json(roles)}`,
+      buildStyleExemplarBlock(),
       `【机械检查】\n${json(mechanical)}`,
       `【待修正文】\n${json(draft)}`,
       `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,

@@ -336,6 +336,13 @@ describe('claim ledger mechanical gates', () => {
     expect(specific.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
   })
 
+  it('文风范本中的专名照抄进正文即拦（范本泄露闸）', () => {
+    const leaked = inspectSpikeChapter(wrap('他想起了风语者号的传说。'))
+    expect(leaked.findings.some(item => item.code === 'EXEMPLAR_NAME_LEAK' && item.severity === 'blocker')).toBe(true)
+    const clean = inspectSpikeChapter(wrap('他想起了那艘旧渡轮的传说。'))
+    expect(clean.findings.some(item => item.code === 'EXEMPLAR_NAME_LEAK')).toBe(false)
+  })
+
   it('第二天等日常时间词不触发精确值闸，十三天仍拦（真机第八轮误伤回归）', () => {
     const ordinary = inspectSpikeChapter(wrap('第二天清晨锈又长了出来，前几天也是一样，他试过晾了一天两天都没用。'))
     expect(ordinary.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
