@@ -101,6 +101,11 @@
 
 ## Task 4：3 至 5 章真实风险验证
 
+> 2026-07-17 前置补强：首次真实运行暴露事实接地假阳性（编辑稿凭空新增事实、凭证官误批），
+> 已按 `docs/superpowers/specs/2026-07-16-spike-claim-ledger-design.md` 与
+> `docs/superpowers/plans/2026-07-16-spike-claim-ledger.md` 落地 claim-source ledger 硬门禁；
+> 本任务的真实重跑必须在该门禁生效后进行，第一章需先通过人工阅读。
+
 样本覆盖：
 
 1. 普通推进章。
