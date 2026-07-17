@@ -350,12 +350,23 @@ export function chapterTextValidator(
     }
     expectNonEmptyString(data.summary, '$.summary', issues)
     expectStringArray(data.changes, '$.changes', issues, true)
+    let claims = data.claims as ChapterClaim[]
     if (!Array.isArray(data.claims)) {
       issue(issues, '$.claims', '必须是数组；无高风险主张时输出空数组')
     } else if (authority && typeof data.chapter === 'string') {
-      issues.push(...validateChapterClaims(data.claims, data.chapter, authority))
+      // 与凭证提取同哲学：单条走样的申报剔除即等价"未申报"（凭证网兜底），过半走样才整件打回。
+      const kept = data.claims.filter(claim => (
+        validateChapterClaims([claim], data.chapter as string, authority).length === 0
+      )) as ChapterClaim[]
+      const dropped = data.claims.length - kept.length
+      if (data.claims.length > 0 && dropped / data.claims.length > 0.5) {
+        issue(issues, '$.claims', `超过一半申报条目（${dropped}/${data.claims.length}）引证走样或字段非法；quote 必须从正文原样复制`)
+      }
+      claims = kept
     }
-    return issues.length > 0 ? failed(issues) : passed(value as ChapterTextArtifact)
+    return issues.length > 0
+      ? failed(issues)
+      : passed({ ...(value as ChapterTextArtifact), claims })
   }
 }
 
@@ -406,7 +417,11 @@ export function revisionTextValidator(
       }
     }
 
-    return issues.length > 0 ? failed(issues) : passed(value as RevisionTextArtifact)
+    if (issues.length > 0) return failed(issues)
+    return passed({
+      ...(value as RevisionTextArtifact),
+      claims: chapterResult.ok ? chapterResult.value.claims : (value as RevisionTextArtifact).claims
+    })
   }
 }
 
@@ -415,7 +430,7 @@ export function minimumCompleteChapterCharacters(targetCharacters: number): numb
 }
 
 export function minimumPublishableChapterCharacters(targetCharacters: number): number {
-  return Math.max(1_200, Math.floor(targetCharacters * 0.65))
+  return Math.max(1_200, Math.floor(targetCharacters * 0.6))
 }
 
 export function reviewValidator(

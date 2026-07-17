@@ -447,6 +447,16 @@ describe('claims on chapter text artifacts', () => {
     expect(chapterTextValidator(1, '每天生锈的钥匙', 100)(base).ok).toBe(false)
     expect(chapterTextValidator(1, '每天生锈的钥匙', 100)({ ...base, claims: [] }).ok).toBe(true)
   })
+
+  it('写作侧个别申报走样只剔除该条，过半走样才整件打回', () => {
+    const good = { quote: '钥匙重新生锈', category: 'object-origin', sourceRefs: ['fact:rusting-key'] }
+    const bad = { quote: '他用WD-40擦过凹槽', category: 'past-event', sourceRefs: ['fact:rusting-key'] }
+    const mixed = chapterTextValidator(1, '每天生锈的钥匙', 100, authority)({ ...base, claims: [good, good, bad] })
+    expect(mixed.ok).toBe(true)
+    if (mixed.ok) expect(mixed.value.claims).toHaveLength(2)
+    const mostlyBad = chapterTextValidator(1, '每天生锈的钥匙', 100, authority)({ ...base, claims: [good, bad, bad] })
+    expect(mostlyBad.ok).toBe(false)
+  })
 })
 
 describe('groundingAuditValidator', () => {
