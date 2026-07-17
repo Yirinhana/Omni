@@ -60,17 +60,27 @@ export function inspectSpikeChapter(input: SpikeMechanicalReviewInput): SpikeMec
     findings.push(finding('medium', 'REPEATED_PREVIOUS_ENDING', excerpt(priorTail), '开头机械复述上一章结尾', '用新动作或一句时空锚点承接'))
   }
 
-  if (paragraphs.length >= 4 && shortParagraphRatio < 0.65) {
-    findings.push(finding('medium', 'PARAGRAPH_RHYTHM', `${Math.round(shortParagraphRatio * 100)}% 短段落`, '短段落比例偏低，不符合默认番茄节奏', '拆开连续解释与动作，保留必要的情绪或动作长段'))
+  if (paragraphs.length >= 4 && shortParagraphRatio < 0.8) {
+    findings.push(finding('medium', 'PARAGRAPH_RHYTHM', `${Math.round(shortParagraphRatio * 100)}% 短段落`, '短段落比例不足八成，违背一句一段的默认节奏', '默认一段只写一句话；只有关键动作或必要描写才允许两到三句成段'))
   }
 
-  for (const paragraph of paragraphs.filter(item => sentenceCount(item) > 6 && item.replace(/\s/g, '').length > 240)) {
+  for (const paragraph of paragraphs.filter(item => sentenceCount(item) > 4 && item.replace(/\s/g, '').length > 180)) {
     findings.push(finding(
       'high',
       'OVERLONG_EXPOSITION_PARAGRAPH',
       excerpt(paragraph),
-      '普通说明段超过六句且信息过密，不符合默认短段落节奏',
-      '按观察、动作或判断切成一至两句的短段；不删减事实内容'
+      '普通说明段超过四句且信息过密，违背一句一段的默认节奏',
+      '按观察、动作或判断切成一句一段；不删减事实内容'
+    ))
+  }
+
+  for (const match of chapter.match(/[^。！？\n]{0,20}[吗呢]。/g) ?? []) {
+    findings.push(finding(
+      'medium',
+      'QUESTION_AS_STATEMENT',
+      excerpt(match),
+      '疑问语气词后使用句号，句读与语气错配',
+      '直接疑问句改用问号收尾'
     ))
   }
 

@@ -296,6 +296,39 @@ describe('claim ledger mechanical gates', () => {
     expect(result.findings.some(item => item.code === 'LOCKED_FACT_CONTRADICTION')).toBe(false)
   })
 
+  it('一句一段默认：短段落比例低于八成即拦（用户人工阅读判决回归）', () => {
+    const longish = '林砚看着钥匙没有说话。他想起昨晚拍下的那张照片。他把照片调出来和实物逐处对比。锈迹的位置和形状完全一样。'
+    const chapter = [
+      ...Array.from({ length: 6 }, (_, index) => `第${index + 1}段只有一句话。`),
+      longish, longish, longish
+    ].join('\n\n')
+    const result = inspectSpikeChapter({
+      chapterIndex: 1,
+      text: { chapterIndex: 1, title: '每天生锈的钥匙', chapter, summary: '摘要', changes: ['变化'], claims: [] },
+      prior: []
+    })
+    expect(result.findings.some(item => item.code === 'PARAGRAPH_RHYTHM')).toBe(true)
+  })
+
+  it('普通说明段超过四句即拦（原上限六句过松）', () => {
+    const fiveSentences = [
+      '他先蹲下身借着台灯的光检查了锁孔边缘每一道磨损痕迹的走向和新旧程度并逐一做了标记',
+      '然后把钥匙齿逐个对着灯光仔细核对角度和深度是否和昨天晚上记录下来的数据完全一致',
+      '接着在随身的牛皮本子上记录了锈层从齿根到柄部的颜色分布和结晶形态的细微变化',
+      '再把这些观察结果按照时间顺序一条一条誊写进抽屉深处那本用了多年的对照表格里',
+      '最后合上工具盒把整个台面仔细恢复成开工之前的原样才站起身来'
+    ].join('。') + '。'
+    const result = inspectSpikeChapter(wrap(fiveSentences))
+    expect(result.findings.some(item => item.code === 'OVERLONG_EXPOSITION_PARAGRAPH')).toBe(true)
+  })
+
+  it('疑问语气词接句号判为句读错配，正常问号不拦', () => {
+    const wrong = inspectSpikeChapter(wrap('她到底在藏什么吗。'))
+    expect(wrong.findings.some(item => item.code === 'QUESTION_AS_STATEMENT')).toBe(true)
+    const right = inspectSpikeChapter(wrap('你不是独生子吗？'))
+    expect(right.findings.some(item => item.code === 'QUESTION_AS_STATEMENT')).toBe(false)
+  })
+
   it('日常小量词不触发精确值闸，具体计数仍拦（真机第三轮误伤回归）', () => {
     const ordinary = inspectSpikeChapter(wrap('他又看了一次锈层，第二次确认后放下钥匙，几次都一样。'))
     expect(ordinary.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
