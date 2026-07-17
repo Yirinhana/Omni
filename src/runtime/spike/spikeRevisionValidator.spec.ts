@@ -42,8 +42,8 @@ function artifact(code?: string, extra = ''): RevisionTextArtifact {
 }
 
 describe('createSpikeRevisionValidator', () => {
-  it('校书稿过短时仍一次汇总其余确定性高危问题', () => {
-    const result = createSpikeEditedChapterValidator(1, [])({
+  it('校书校验只硬拒造假/泄露类；文风类交汇合裁决处理（收敛性契约）', () => {
+    const short = createSpikeEditedChapterValidator(1, [])({
       chapterIndex: 1,
       title: '每天生锈的钥匙',
       chapter: '这不是自然锈蚀，而是人为痕迹。他的动作程序般准确。清晨六点十二分，他看了三秒。',
@@ -51,14 +51,25 @@ describe('createSpikeRevisionValidator', () => {
       changes: ['无'],
       claims: []
     })
-
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      const messages = result.issues.map(item => item.message).join('\n')
+    expect(short.ok).toBe(false)
+    if (!short.ok) {
+      const messages = short.issues.map(item => item.message).join('\n')
       expect(messages).toContain('正文不得少于')
-      expect(messages).toContain('AI_CONTRAST_FRAME')
-      expect(messages).toContain('COMPUTER_METAPHOR')
-      expect(messages).toContain('UNSUPPORTED_PRECISION')
+      expect(messages).not.toContain('AI_CONTRAST_FRAME')
+      expect(messages).not.toContain('UNSUPPORTED_PRECISION')
+    }
+
+    const leak = createSpikeEditedChapterValidator(1, [])({
+      chapterIndex: 1,
+      title: '每天生锈的钥匙',
+      chapter: `${actionProse(60)}\n\n他忽然明白了回声井底藏着活体锚。`,
+      summary: '泄密稿。',
+      changes: ['错误'],
+      claims: []
+    })
+    expect(leak.ok).toBe(false)
+    if (!leak.ok) {
+      expect(leak.issues.map(item => item.message).join('\n')).toContain('KNOWLEDGE_LEAK')
     }
   })
 
@@ -92,7 +103,7 @@ describe('createSpikeRevisionValidator', () => {
     }
   })
 
-  it('校书稿也必须在任务内部清除跨段禁句', () => {
+  it('校书稿的跨段禁句不再整件否决（改由汇合裁决驱动定向返修）', () => {
     const chapter = requireChapter(4)
     const result = createSpikeEditedChapterValidator(4, [])({
       chapterIndex: chapter.index,
@@ -103,11 +114,6 @@ describe('createSpikeRevisionValidator', () => {
       claims: []
     })
 
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.issues).toContainEqual(expect.objectContaining({
-        message: expect.stringContaining('AI_CONTRAST_FRAME')
-      }))
-    }
+    expect(result.ok).toBe(true)
   })
 })

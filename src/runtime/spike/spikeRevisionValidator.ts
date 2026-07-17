@@ -43,10 +43,20 @@ export function createSpikeEditedChapterValidator(
     const base = baseValidator(value)
     const issues = base.ok ? [] : [...base.issues]
     const text = base.ok ? base.value : chapterTextCandidate(value)
-    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes))
+    // 校书是整章重写：文风类高危（对比句式、精确值等）每次重写都会随机换位出现，
+    // 整件否决不收敛；改由首轮汇合强制并入裁决、定向返修点杀。这里只硬拒造假/泄露类。
+    if (text) {
+      issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes)
+        .filter(item => FABRICATION_CODES.some(code => item.message.startsWith(code))))
+    }
     return issues.length > 0 ? { ok: false, issues } : base
   }
 }
+
+const FABRICATION_CODES = [
+  'EMPTY_CHAPTER', 'CHAPTER_IDENTITY', 'KNOWLEDGE_LEAK', 'LOCKED_FACT_CONTRADICTION',
+  'UNSOURCED_FOREIGN_TOKEN', 'EXEMPLAR_NAME_LEAK', 'DUPLICATE_TITLE'
+]
 
 export function createSpikeRevisionValidator(
   chapterIndex: number,

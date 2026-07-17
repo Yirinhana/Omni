@@ -337,6 +337,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     }
   ) => async (context: SpikeStageContext) => {
     const reconciliation = context.get<ClaimReconciliation>(reconcileStageId)
+    const sourceText = context.get<ChapterTextArtifact>(sourceStage)
+    // 校书校验只硬拒造假/泄露类；文风类机械高危在汇合处确定性并入裁决，交定向返修点杀。
+    const mechanical = mechanicalStage
+      ? context.get<SpikeMechanicalArtifact>(mechanicalStage)
+      : inspectSpikeChapter({ chapterIndex: chapter.index, text: sourceText, prior: options.prior, approvedInventionQuotes })
     const result = await runStructured({
       stageId,
       objective: finalPass ? '砚秋执行章节最终门禁' : '砚秋汇合独立审查',
@@ -345,17 +350,18 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       buildRequest: attempt => buildMergeRequest(
         chapter.index,
         effectiveBrief(context),
-        context.get<ChapterTextArtifact>(sourceStage),
+        sourceText,
         [...reviewStages.map(id => context.get<SpikeReviewArtifact>(id)), reconciliation.review],
         attempt,
         finalPass,
-        mechanicalStage ? context.get<SpikeMechanicalArtifact>(mechanicalStage) : undefined,
+        mechanical,
         priorCycle?.(context),
         reconciliation.pendingInventions
       )
     })
     const withRemovals = withInventionRemovals(result.artifact, reconciliation.pendingInventions).decision
-    return { ...result, artifact: decisionWithFindings(withRemovals, reconciliation.review.findings, '凭证对账') }
+    const withLedger = decisionWithFindings(withRemovals, reconciliation.review.findings, '凭证对账')
+    return { ...result, artifact: decisionWithMechanical(withLedger, mechanical) }
   }
 
   const initialRevisionDecision = (context: SpikeStageContext) => (
@@ -678,7 +684,14 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
       const withRemovals = withInventionRemovals(result.artifact, reconciliation.pendingInventions).decision
-      return { ...result, artifact: decisionWithFindings(withRemovals, reconciliation.review.findings, '凭证对账') }
+      const withLedger = decisionWithFindings(withRemovals, reconciliation.review.findings, '凭证对账')
+      const editMechanical = inspectSpikeChapter({
+        chapterIndex: chapter.index,
+        text: context.get<ChapterTextArtifact>('edit'),
+        prior: options.prior,
+        approvedInventionQuotes
+      })
+      return { ...result, artifact: decisionWithMechanical(withLedger, editMechanical) }
     },
     revision: async (context: SpikeStageContext) => {
       const decision = initialRevisionDecision(context)
