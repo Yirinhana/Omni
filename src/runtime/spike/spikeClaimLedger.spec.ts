@@ -86,13 +86,13 @@ describe('validateChapterClaims', () => {
     expect(validateChapterClaims(claims, text, index).length).toBeGreaterThan(0)
   })
 
-  it('非发明申报必须至少一个来源；发明申报不得带来源', () => {
+  it('非发明申报必须至少一个来源；发明申报带有效来源时按 sourced 归一化不报错', () => {
     expect(validateChapterClaims(
       [{ quote: '旧钥匙每天清晨重新长出薄锈', category: 'object-origin', sourceRefs: [] }], text, index
     ).length).toBeGreaterThan(0)
     expect(validateChapterClaims(
       [{ quote: '旧钥匙每天清晨重新长出薄锈', category: 'object-origin', sourceRefs: ['fact:rusting-key'], newInvention: true }], text, index
-    ).length).toBeGreaterThan(0)
+    )).toEqual([])
   })
 
   it('claims 非数组或类别非法被拒', () => {
@@ -140,6 +140,16 @@ describe('reconcileChapterClaims', () => {
     const writerClaims: ChapterClaim[] = [{ quote: '门口的旧风铃', category: 'object-origin', sourceRefs: [], newInvention: true }]
     const result = reconcileChapterClaims({ chapterIndex: 1, writerClaims, extracted: [], index })
     expect(result.pendingInventions).toHaveLength(1)
+  })
+
+  it('带有效来源的 new-invention 申报按 sourced 处理，不进待裁清单', () => {
+    const writerClaims: ChapterClaim[] = [{
+      quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin',
+      sourceRefs: ['fact:rusting-key'], newInvention: true
+    }]
+    const result = reconcileChapterClaims({ chapterIndex: 1, writerClaims, extracted: [], index })
+    expect(result.pendingInventions).toEqual([])
+    expect(result.review.approved).toBe(true)
   })
 
   it('凭证官自称 sourced 但引用无效 id → 防御性降级为 finding', () => {

@@ -1173,9 +1173,9 @@ export function spikeAttemptsFor(modelRole: string): TaskAttemptPlan[] {
       { modelRole, kind: 'primary' },
       { modelRole, kind: 'retry' },
       { modelRole, kind: 'repair' },
-      { modelRole: 'concierge', kind: 'fallback' },
-      { modelRole: 'concierge', kind: 'retry' },
-      { modelRole: 'concierge', kind: 'repair' }
+      { modelRole: 'analyst', kind: 'fallback' },
+      { modelRole: 'analyst', kind: 'retry' },
+      { modelRole: 'analyst', kind: 'repair' }
     ]
   }
   const attempts: TaskAttemptPlan[] = [

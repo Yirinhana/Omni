@@ -1,9 +1,12 @@
 const PRECISION_PATTERN = /(?:\d+(?:\.\d+)?|[零〇一二三四五六七八九十百千万两]+)(?:点(?:\d+|[零〇一二三四五六七八九十百千万两]+)分?|分钟|小时|秒|天|日|周|月|年|次|倍|公里|米|号|度)/g
 
+const COMMON_QUANTIFIERS = /^(?:一|两|二|几|多)次$/
+
 export function extractPrecisionClaims(text: string): string[] {
   return [...text.matchAll(PRECISION_PATTERN)]
     .filter(match => !isLexicalSurroundings(text, match))
     .map(match => match[0])
+    .filter(claim => !COMMON_QUANTIFIERS.test(claim))
 }
 
 export function unsupportedPrecisionClaims(text: string, authorityText: string): string[] {

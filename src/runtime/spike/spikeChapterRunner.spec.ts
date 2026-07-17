@@ -325,14 +325,14 @@ async function setup(
 }
 
 describe('runSpikeChapter', () => {
-  it('校书在一次定向修复后切换 DeepSeek 史官模型兜底', () => {
+  it('校书链兜底走 analyst（M2.7），全文任务不再交给 M3 打头阵', () => {
     expect(spikeAttemptsFor('editor')).toEqual([
       { modelRole: 'editor', kind: 'primary' },
       { modelRole: 'editor', kind: 'retry' },
       { modelRole: 'editor', kind: 'repair' },
-      { modelRole: 'concierge', kind: 'fallback' },
-      { modelRole: 'concierge', kind: 'retry' },
-      { modelRole: 'concierge', kind: 'repair' }
+      { modelRole: 'analyst', kind: 'fallback' },
+      { modelRole: 'analyst', kind: 'retry' },
+      { modelRole: 'analyst', kind: 'repair' }
     ])
   })
 

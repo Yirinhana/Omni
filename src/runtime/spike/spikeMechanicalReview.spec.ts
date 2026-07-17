@@ -295,4 +295,11 @@ describe('claim ledger mechanical gates', () => {
     const result = inspectSpikeChapter(wrap('钥匙泛着均匀的铜色光泽。'))
     expect(result.findings.some(item => item.code === 'LOCKED_FACT_CONTRADICTION')).toBe(false)
   })
+
+  it('日常小量词不触发精确值闸，具体计数仍拦（真机第三轮误伤回归）', () => {
+    const ordinary = inspectSpikeChapter(wrap('他又看了一次锈层，第二次确认后放下钥匙，几次都一样。'))
+    expect(ordinary.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
+    const specific = inspectSpikeChapter(wrap('他数过，一共敲了十三次门。'))
+    expect(specific.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+  })
 })

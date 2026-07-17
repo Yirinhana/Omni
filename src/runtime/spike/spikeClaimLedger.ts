@@ -149,9 +149,6 @@ export function validateChapterClaims(
     if (invalid.length > 0) {
       issues.push({ path: `${path}.sourceRefs`, message: `引用了权威索引中不存在的来源：${invalid.join('、')}` })
     }
-    if (item.newInvention === true && refs.length > 0) {
-      issues.push({ path: `${path}.sourceRefs`, message: 'new-invention 申报不得携带来源；有来源就不是新发明' })
-    }
     if (item.newInvention !== true && refs.length === 0) {
       issues.push({ path: `${path}.sourceRefs`, message: '非新发明申报必须至少给出一个权威来源 id' })
     }
@@ -167,7 +164,9 @@ export function reconcileChapterClaims(input: {
 }): ClaimReconciliation {
   const findings: SpikeFinding[] = []
   const pendingInventions: PendingInvention[] = []
-  const declaredInventions = input.writerClaims.filter(claim => claim.newInvention === true)
+  // 带有效来源的申报按 sourced 处理（更严格的解释）；来源为空才是真正待裁的新发明。
+  const declaredInventions = input.writerClaims
+    .filter(claim => claim.newInvention === true && claim.sourceRefs.length === 0)
   const matchesInvention = (quote: string) => declaredInventions
     .some(claim => quotesOverlap(claim.quote, quote))
 
