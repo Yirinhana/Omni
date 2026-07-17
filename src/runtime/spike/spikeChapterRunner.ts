@@ -273,7 +273,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const groundingStage = (
     stageId: string,
-    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair'
+    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair' | 'terminal-revision'
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
     objective: '凭证官在章内权威范围内逐句提取具体主张',
@@ -1025,15 +1025,112 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         })
       )(context)
     },
+    // 终末执行回路：末轮裁决被拒时不熔断，而是执行砚秋的返修单并用确定性手段验证落实。
+    // 终末不再开新的意见征集（模型意见不收敛），只有合规核验+机械闸+账本对账把关。
+    terminalRevision: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('last-merge')
+      if (decision.approved) return { artifact: context.get<ChapterTextArtifact>('second-revision-compliance-repair') }
+      return runStructured({
+        stageId: 'terminal-revision',
+        objective: '终末执行砚秋末轮裁决的定向返修',
+        modelRole: 'chronicler',
+        validate: createSpikeRevisionValidator(
+          chapter.index,
+          decision,
+          options.prior,
+          authority,
+          removedQuotesFor(decision),
+          approvedInventionQuotes
+        ),
+        buildRequest: attempt => buildRevisionRequest(
+          chapter.index,
+          effectiveBrief(context),
+          context.get<ChapterTextArtifact>('second-revision-compliance-repair'),
+          decision,
+          authority,
+          attempt
+        )
+      })
+    },
+    terminalMechanical: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('last-merge').approved) {
+        return { artifact: context.get<SpikeMechanicalArtifact>('last-mechanical') }
+      }
+      return {
+        artifact: inspectSpikeChapter({
+          chapterIndex: chapter.index,
+          text: context.get<ChapterTextArtifact>('terminal-revision'),
+          prior: options.prior,
+          approvedInventionQuotes
+        })
+      }
+    },
+    terminalVerification: async (context: SpikeStageContext) => {
+      const decision = context.get<ReviewMergeArtifact>('last-merge')
+      if (decision.approved) {
+        return {
+          artifact: {
+            chapterIndex: chapter.index,
+            approved: true,
+            summary: '末轮裁决已直接通过，无需终末返修。',
+            requiredRevisions: [],
+            retainedStrengths: ['末轮门禁一次通过']
+          } satisfies ReviewMergeArtifact
+        }
+      }
+      return runStructured({
+        stageId: 'terminal-verification',
+        objective: '逐项核验终末返修是否真实落实砚秋末轮裁决',
+        modelRole: 'auditor',
+        validate: revisionComplianceValidator(
+          chapter.index,
+          decision.requiredRevisions.map(item => item.code)
+        ),
+        buildRequest: attempt => buildRevisionVerificationRequest(
+          chapter.index,
+          decision,
+          context.get<ChapterTextArtifact>('terminal-revision'),
+          attempt
+        )
+      })
+    },
+    terminalGrounding: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('last-merge').approved) {
+        return { artifact: context.get<GroundingAuditArtifact>('last-grounding') }
+      }
+      return groundingStage('terminal-grounding', 'terminal-revision')(context)
+    },
+    terminalGroundingReconcile: async (context: SpikeStageContext) => {
+      if (context.get<ReviewMergeArtifact>('last-merge').approved) {
+        return { artifact: context.get<ClaimReconciliation>('last-grounding-reconcile') }
+      }
+      const source = context.get<ChapterTextArtifact>('terminal-revision')
+      return {
+        artifact: reconcileChapterClaims({
+          chapterIndex: chapter.index,
+          writerClaims: source.claims ?? [],
+          extracted: context.get<GroundingAuditArtifact>('terminal-grounding').extractedClaims,
+          index: authority,
+          previousText: [
+            context.get<ChapterTextArtifact>('second-revision-compliance-repair').chapter,
+            ...(source.revisionReceipts ?? []).map(receipt => receipt.evidence)
+          ].join('\n')
+        })
+      }
+    },
     qualityGate: async (context: SpikeStageContext) => {
-      const mechanical = context.get<SpikeMechanicalArtifact>('last-mechanical')
+      const mechanical = context.get<SpikeMechanicalArtifact>('terminal-mechanical')
       if (!mechanical.approved) {
         const blocking = mechanical.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
         throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
       }
-      const decision = context.get<ReviewMergeArtifact>('last-merge')
-      if (!decision.approved) {
-        throw new Error(`final gate rejected chapter ${chapter.index}: ${decision.summary}`)
+      const verification = context.get<ReviewMergeArtifact>('terminal-verification')
+      if (!verification.approved) {
+        throw new Error(`terminal compliance rejected chapter ${chapter.index}: ${verification.summary}`)
+      }
+      const reconciliation = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
+      if (!reconciliation.review.approved) {
+        throw new Error(`terminal claim ledger rejected chapter ${chapter.index}: ${reconciliation.review.summary}`)
       }
       return { artifact: { approved: true } }
     },
@@ -1059,7 +1156,7 @@ async function commitChapter(
   const state = await options.store.readBookState(options.identity.bookId)
   if (!state) throw new Error('spike book is not initialized')
   const currentAssets = normalizeSpikeAssets(state.assets) ?? emptyAssets()
-  const lastAudit = context.get<ClaimReconciliation>('last-grounding-reconcile')
+  const lastAudit = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
   const finalDecision = context.get<ReviewMergeArtifact>('last-merge')
   const committedChapter: SpikeCommittedChapter = {
     chapterIndex: chapter.index,
@@ -1079,8 +1176,8 @@ async function commitChapter(
     initialDecision: context.get('review-decision-reconciliation'),
     firstRevision: context.get('revision-compliance-repair'),
     secondDecision: context.get('final-decision-reconciliation'),
-    finalText: context.get('second-revision-compliance-repair'),
-    finalMechanical: context.get('last-mechanical'),
+    finalText: context.get('terminal-revision'),
+    finalMechanical: context.get('terminal-mechanical'),
     finalReviews: [
       context.get('last-continuity'),
       context.get('last-supervision'),

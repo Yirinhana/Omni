@@ -402,16 +402,18 @@ describe('runSpikeChapter', () => {
     expect(result.report.totals.inputTokens).toBeGreaterThan(0)
   })
 
-  it('砚秋最终门禁拒绝时跳过提交且实验状态保持未写入', async () => {
+  it('砚秋末轮拒绝时进入终末执行回路：返修单被执行并经确定性验证后提交', async () => {
     const { result, state } = await setup(true)
 
-    expect(result.report.status).toBe('failed')
-    expect(result.report.stages.find(item => item.id === 'final-merge')?.status).toBe('completed')
+    expect(result.report.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'last-merge')?.status).toBe('completed')
-    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('failed')
-    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
-    expect(state?.snapshot.version).toBe(0)
-    expect(state?.assets).toBeNull()
+    expect(result.report.stages.find(item => item.id === 'terminal-revision')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'terminal-verification')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
+    expect(state?.assets?.chapters[0].finalDecision.approved).toBe(false)
+    expect(state?.assets?.chapters[0].finalText.revisionReceipts?.map(item => item.code))
+      .toContain('KNOWLEDGE_BOUNDARY')
   })
 
   it('首次写前预检拒绝时只纠偏 Brief 并在复检通过后继续', async () => {
@@ -488,16 +490,17 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('末轮返修新引入机械高危项时先在任务 repair 槽清除再硬验收', async () => {
+  it('末轮返修新引入机械高危项时先在任务 repair 槽清除，终末回路兜底后提交', async () => {
     const { result, state } = await setup(true, false, false, false, true)
 
-    expect(result.report.status).toBe('failed')
+    expect(result.report.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBe(2)
     expect(result.report.artifacts['second-revision-mechanical']).toMatchObject({ approved: true })
     expect(result.report.stages.find(item => item.id === 'second-revision-compliance-repair')?.attemptCount).toBeUndefined()
     expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
-    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('failed')
-    expect(state?.snapshot.version).toBe(0)
+    expect(result.report.artifacts['terminal-mechanical']).toMatchObject({ approved: true })
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
   })
 
   it('返修漏掉裁决回执时在同一轮触发语义修复后再进入复审', async () => {
