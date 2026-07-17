@@ -335,4 +335,11 @@ describe('claim ledger mechanical gates', () => {
     const specific = inspectSpikeChapter(wrap('他数过，一共敲了十三次门。'))
     expect(specific.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
   })
+
+  it('第二天等日常时间词不触发精确值闸，十三天仍拦（真机第八轮误伤回归）', () => {
+    const ordinary = inspectSpikeChapter(wrap('第二天清晨锈又长了出来，前几天也是一样，他试过晾了一天两天都没用。'))
+    expect(ordinary.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
+    const mystery = inspectSpikeChapter(wrap('他隐约觉得那消失的是第十三天。'))
+    expect(mystery.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+  })
 })
