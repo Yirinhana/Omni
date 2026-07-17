@@ -238,6 +238,12 @@ async function startRun() {
     }
   })
 
+  const chapterIndices = typeof route.query.chapters === 'string'
+    ? route.query.chapters.split(',')
+      .map(value => Number.parseInt(value, 10))
+      .filter(value => Number.isInteger(value) && value > 0)
+    : []
+
   try {
     const result = await runSpikeExperiment({
       identity: {
@@ -247,6 +253,7 @@ async function startRun() {
       runtime,
       store,
       files,
+      chapterIndices: chapterIndices.length > 0 ? chapterIndices : undefined,
       signal: controller.signal,
       maxConcurrency: 6,
       onReport(snapshot) {
