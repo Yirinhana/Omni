@@ -336,6 +336,13 @@ describe('claim ledger mechanical gates', () => {
     expect(specific.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
   })
 
+  it('小一号/大一号是尺寸惯用语不拦，独立编号仍拦（真机误伤回归）', () => {
+    const idiom = inspectSpikeChapter(wrap('钥匙比锁孔小一号，插不进去；那件外套又大一号。'))
+    expect(idiom.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
+    const numbered = inspectSpikeChapter(wrap('他走向一号仓库。'))
+    expect(numbered.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+  })
+
   it('汉字数字与阿拉伯数字等价：授权 314 号柜时"三一四号"不拦（真机误伤回归）', () => {
     const result = inspectSpikeChapter(wrap('他记下了三一四号柜的位置。'))
     expect(result.findings.some(item => item.code === 'UNSUPPORTED_PRECISION' && item.evidence.includes('三一四号'))).toBe(false)

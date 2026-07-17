@@ -28,8 +28,12 @@ function arabicizeDigits(claim: string): string {
 }
 
 function isLexicalSurroundings(text: string, match: RegExpMatchArray): boolean {
-  if (match[0] !== '四周') return false
   const start = match.index ?? 0
+  // “大一号/小一号”是尺寸惯用语，不是编号。
+  if (/^[一两二]号$/.test(match[0]) && /[大小]$/.test(text.slice(Math.max(0, start - 1), start))) {
+    return true
+  }
+  if (match[0] !== '四周') return false
   const before = text.slice(Math.max(0, start - 5), start)
   const after = text.slice(start + match[0].length, start + match[0].length + 2)
   const durationCue = /(?:历经|经过|持续|整整|足足|约|近|满)$/.test(before) || /^(?:后|前|内|来|左右)/.test(after)
