@@ -574,43 +574,55 @@ export function groundingAuditValidator(
     expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
     expectNonEmptyString(data.summary, '$.summary', issues)
     const normalizedText = normalizeForMatch(chapterText)
+    // 单条提取的缺陷只剔除该条（引证走样等价于"没抽到"，属已声明残余风险）；
+    // 整件否决会让 40+ 条提取因 1-2 条噪声永远凑不齐 100%，不收敛。
+    const kept: GroundingExtractedClaim[] = []
+    let dropped = 0
     if (!Array.isArray(data.extractedClaims)) {
       issue(issues, '$.extractedClaims', '必须是数组；未发现高风险主张时输出空数组')
     } else {
-      data.extractedClaims.forEach((claim, position) => {
-        const path = `$.extractedClaims[${position}]`
-        const item = expectObject(claim, path, issues)
-        if (!item) return
-        if (typeof item.quote !== 'string' || !normalizeForMatch(item.quote)) {
-          issue(issues, `${path}.quote`, '必须是非空字符串')
-        } else if (!normalizedText.includes(normalizeForMatch(item.quote))) {
-          issue(issues, `${path}.quote`, '引证必须逐字出现在待审正文中')
+      for (const claim of data.extractedClaims) {
+        if (!claimLocallyValid(claim, normalizedText, index)) {
+          dropped += 1
+          continue
         }
-        if (!CLAIM_CATEGORIES.includes(item.category as ClaimCategory)) {
-          issue(issues, `${path}.category`, `类别必须是：${CLAIM_CATEGORIES.join('、')}`)
-        }
-        if (!['sourced', 'unsourced', 'proposal-as-fact'].includes(String(item.verdict))) {
-          issue(issues, `${path}.verdict`, 'verdict 只能是 sourced、unsourced 或 proposal-as-fact')
-        }
-        if (!Array.isArray(item.sourceRefs) || item.sourceRefs.some(ref => typeof ref !== 'string')) {
-          issue(issues, `${path}.sourceRefs`, '必须是字符串数组')
-        } else if (item.verdict === 'sourced') {
-          const refs = item.sourceRefs as string[]
-          if (refs.length === 0) {
-            issue(issues, `${path}.sourceRefs`, 'sourced 判定必须给出至少一个来源 id')
-          }
-          const invalid = refs.filter(ref => !index.ids.has(ref))
-          if (invalid.length > 0) {
-            issue(issues, `${path}.sourceRefs`, `引用了权威索引不存在的来源：${invalid.join('、')}`)
-          }
-        } else if ((item.sourceRefs as string[]).length > 0) {
-          issue(issues, `${path}.sourceRefs`, '非 sourced 判定不得携带来源 id')
-        }
-        expectNonEmptyString(item.note, `${path}.note`, issues)
-      })
+        kept.push(claim as GroundingExtractedClaim)
+      }
+      const total = data.extractedClaims.length
+      if (total > 0 && dropped / total > 0.5) {
+        issue(issues, '$.extractedClaims', `超过一半提取条目（${dropped}/${total}）引证走样或字段非法；必须重新从待审正文原样复制引证`)
+      }
     }
-    return issues.length > 0 ? failed(issues) : passed(value as GroundingAuditArtifact)
+    if (issues.length > 0) return failed(issues)
+    return passed({
+      chapterIndex: data.chapterIndex as number,
+      extractedClaims: kept,
+      summary: data.summary as string
+    })
   }, forbiddenMarkers)
+}
+
+function claimLocallyValid(
+  claim: unknown,
+  normalizedText: string,
+  index: AuthorityIndex
+): boolean {
+  if (!claim || typeof claim !== 'object' || Array.isArray(claim)) return false
+  const item = claim as Record<string, unknown>
+  if (typeof item.quote !== 'string' || !normalizeForMatch(item.quote)) return false
+  if (!normalizedText.includes(normalizeForMatch(item.quote))) return false
+  if (!CLAIM_CATEGORIES.includes(item.category as ClaimCategory)) return false
+  if (!['sourced', 'unsourced', 'proposal-as-fact'].includes(String(item.verdict))) return false
+  if (!Array.isArray(item.sourceRefs) || item.sourceRefs.some(ref => typeof ref !== 'string')) return false
+  const refs = item.sourceRefs as string[]
+  if (item.verdict === 'sourced') {
+    if (refs.length === 0) return false
+    if (refs.some(ref => !index.ids.has(ref))) return false
+  } else if (refs.length > 0) {
+    return false
+  }
+  if (typeof item.note !== 'string' || !item.note.trim()) return false
+  return true
 }
 
 export function mergeWithInventionsValidator(

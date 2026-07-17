@@ -462,6 +462,20 @@ describe('groundingAuditValidator', () => {
     }).ok).toBe(true)
   })
 
+  it('个别引证走样只剔除该条，其余逐字条目保留（整件否决的收敛性修复）', () => {
+    const result = validate({
+      chapterIndex: 1,
+      extractedClaims: [
+        { quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'sourced', sourceRefs: ['fact:rusting-key'], note: '权威事实' },
+        { quote: '林砚确认钥匙', category: 'object-origin', verdict: 'sourced', sourceRefs: ['fact:rusting-key'], note: '正文原句' },
+        { quote: '他用WD-40擦过凹槽', category: 'past-event', verdict: 'unsourced', sourceRefs: [], note: '引证走样' }
+      ],
+      summary: '共提取三条'
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.value.extractedClaims).toHaveLength(2)
+  })
+
   it('引证不在正文被拒；sourced 无有效来源被拒；unsourced 携带来源被拒', () => {
     expect(validate({
       chapterIndex: 1,
