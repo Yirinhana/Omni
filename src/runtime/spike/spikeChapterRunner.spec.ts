@@ -350,6 +350,20 @@ describe('runSpikeChapter', () => {
     ])
   })
 
+  it('史官全文任务的兜底链只走 M2.7 岗位，不进 M3', () => {
+    expect(spikeAttemptsFor('chronicler')).toEqual([
+      { modelRole: 'chronicler', kind: 'primary' },
+      { modelRole: 'chronicler', kind: 'retry' },
+      { modelRole: 'chronicler', kind: 'repair' },
+      { modelRole: 'editor', kind: 'fallback' },
+      { modelRole: 'editor', kind: 'retry' },
+      { modelRole: 'editor', kind: 'repair' },
+      { modelRole: 'analyst', kind: 'fallback' },
+      { modelRole: 'analyst', kind: 'retry' },
+      { modelRole: 'analyst', kind: 'repair' }
+    ])
+  })
+
   it('执行完整侍从链路并只在最终门禁通过后原子提交', async () => {
     const { result, state, invocations } = await setup()
 
