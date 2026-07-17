@@ -308,7 +308,7 @@ describe('spike prompt isolation', () => {
 
     expect(request.messages[0].content).toContain('不得缩写、概述或删减既有事件')
     expect(request.messages[0].content).toContain('foreshadowActions、endingState 与 hook 必须逐项保留或落实')
-    expect(request.messages[0].content).toContain('去除空白后不得少于')
+    expect(request.messages[0].content).toContain('删减总量不得超过一成')
     expect(request.messages[0].content).toContain('可引用事实来源（封闭集合）')
     expect(request.messages[0].content).toContain('不得为保留原稿句子而反向补设定')
   })

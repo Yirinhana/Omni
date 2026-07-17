@@ -264,7 +264,7 @@ export function buildEditRequest(
       buildStyleExemplarBlock(),
       `【机械检查】\n${json(mechanical)}`,
       `【待修正文】\n${json(draft)}`,
-      `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订稿目标约 ${chapter.targetCharacters} 字符，去除空白后不得少于 ${minimumCharacters} 字符。`,
+      `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订是修文不是缩写，删减总量不得超过一成（修订稿不得少于 ${Math.floor(currentCharacters * 0.9)} 字符），也不得少于 ${minimumCharacters} 字符的可发布底线。`,
       '逐句清理无来源事实：凡是“可引用事实来源”和章级约束未提供的人物往事、固定习惯、物件来历、精确值或因果结论，都必须删除或改为当场可见的普通动作。普通环境点染可以保留，但不能承担线索、身份、因果或人物历史功能。不得为保留原稿句子而反向补设定。',
       CLAIM_INSTRUCTION,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,

@@ -597,7 +597,13 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'edit',
       objective: '修订语言、节奏、重复和 AI 痕迹',
       modelRole: 'editor',
-      validate: createSpikeEditedChapterValidator(chapter.index, options.prior, authority, approvedInventionQuotes),
+      validate: createSpikeEditedChapterValidator(
+        chapter.index,
+        options.prior,
+        authority,
+        approvedInventionQuotes,
+        context.get<ChapterTextArtifact>('draft').chapter.replace(/\s/g, '').length
+      ),
       buildRequest: attempt => buildEditRequest(
         chapter.index,
         effectiveBrief(context),

@@ -12,7 +12,19 @@ export function extractPrecisionClaims(text: string): string[] {
 export function unsupportedPrecisionClaims(text: string, authorityText: string): string[] {
   const normalizedAuthority = authorityText.replace(/\s/g, '')
   return extractPrecisionClaims(text)
-    .filter(claim => !normalizedAuthority.includes(claim))
+    .filter(claim => !normalizedAuthority.includes(claim)
+      && !normalizedAuthority.includes(arabicizeDigits(claim)))
+}
+
+const DIGIT_MAP: Record<string, string> = {
+  零: '0', 〇: '0', 一: '1', 二: '2', 三: '3', 四: '4',
+  五: '5', 六: '6', 七: '7', 八: '8', 九: '9'
+}
+
+/** 逐位式中文数字转阿拉伯（三一四→314）；含十百千万两的位值式保持原样。 */
+function arabicizeDigits(claim: string): string {
+  if (/[十百千万两]/.test(claim)) return claim
+  return claim.replace(/[零〇一二三四五六七八九]/g, ch => DIGIT_MAP[ch] ?? ch)
 }
 
 function isLexicalSurroundings(text: string, match: RegExpMatchArray): boolean {

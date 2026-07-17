@@ -336,6 +336,13 @@ describe('claim ledger mechanical gates', () => {
     expect(specific.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
   })
 
+  it('汉字数字与阿拉伯数字等价：授权 314 号柜时"三一四号"不拦（真机误伤回归）', () => {
+    const result = inspectSpikeChapter(wrap('他记下了三一四号柜的位置。'))
+    expect(result.findings.some(item => item.code === 'UNSUPPORTED_PRECISION' && item.evidence.includes('三一四号'))).toBe(false)
+    const unauthorized = inspectSpikeChapter(wrap('他记下了七二九号柜的位置。'))
+    expect(unauthorized.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+  })
+
   it('文风范本中的专名照抄进正文即拦（范本泄露闸）', () => {
     const leaked = inspectSpikeChapter(wrap('他想起了风语者号的传说。'))
     expect(leaked.findings.some(item => item.code === 'EXEMPLAR_NAME_LEAK' && item.severity === 'blocker')).toBe(true)

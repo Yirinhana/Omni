@@ -20,13 +20,22 @@ export function createSpikeEditedChapterValidator(
   chapterIndex: number,
   prior: SpikePriorChapter[],
   authority?: AuthorityIndex,
-  approvedInventionQuotes: string[] = []
+  approvedInventionQuotes: string[] = [],
+  draftCharacters?: number
 ): StructuredValidator<ChapterTextArtifact> {
   const chapter = requireChapter(chapterIndex)
+  // 校书是修文不是缩写：初稿已过线时，允许下探到初稿的 88%，但不得低于完整度底线。
+  const publishableFloor = minimumPublishableChapterCharacters(chapter.targetCharacters)
+  const editFloor = draftCharacters === undefined
+    ? publishableFloor
+    : Math.max(
+      minimumCompleteChapterCharacters(chapter.targetCharacters),
+      Math.min(publishableFloor, Math.floor(draftCharacters * 0.88))
+    )
   const baseValidator = chapterTextValidator(
     chapter.index,
     chapter.title,
-    minimumPublishableChapterCharacters(chapter.targetCharacters),
+    editFloor,
     authority
   )
 
