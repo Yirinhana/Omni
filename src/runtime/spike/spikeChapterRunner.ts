@@ -297,13 +297,17 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const reconcileStage = (
     groundingStageId: string,
-    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair'
+    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
+    previousTextStage?: 'edit' | 'revision-compliance-repair'
   ) => async (context: SpikeStageContext) => ({
     artifact: reconcileChapterClaims({
       chapterIndex: chapter.index,
       writerClaims: context.get<ChapterTextArtifact>(sourceStage).claims ?? [],
       extracted: context.get<GroundingAuditArtifact>(groundingStageId).extractedClaims,
-      index: authority
+      index: authority,
+      previousText: previousTextStage
+        ? context.get<ChapterTextArtifact>(previousTextStage).chapter
+        : undefined
     })
   })
 
@@ -769,7 +773,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     finalSupervision: reviewStage('final-supervision', 'supervision', 'revision-compliance-repair', 'auditor'),
     finalReader: readerStage('final-reader', 'revision-compliance-repair'),
     finalGrounding: groundingStage('final-grounding', 'revision-compliance-repair'),
-    finalGroundingReconcile: reconcileStage('final-grounding', 'revision-compliance-repair'),
+    finalGroundingReconcile: reconcileStage('final-grounding', 'revision-compliance-repair', 'edit'),
     finalMergeReviews: mergeStage(
       'final-merge',
       'revision-compliance-repair',
@@ -974,7 +978,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       if (!needsSecondRevision(context)) {
         return { artifact: context.get<ClaimReconciliation>('final-grounding-reconcile') }
       }
-      return reconcileStage('last-grounding', 'second-revision-compliance-repair')(context)
+      return reconcileStage('last-grounding', 'second-revision-compliance-repair', 'revision-compliance-repair')(context)
     },
     lastMergeReviews: async (context: SpikeStageContext) => {
       if (!needsSecondRevision(context)) {

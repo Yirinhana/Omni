@@ -152,6 +152,24 @@ describe('reconcileChapterClaims', () => {
     expect(result.review.approved).toBe(true)
   })
 
+  it('已在上一轮裁决文本中存在的无来源主张不再回溯翻案（终点闸随机死刑回归）', () => {
+    const previousText = '柜门打开。里面是空的。是那种本来就空无一物的空。'
+    const lateExtract: GroundingExtractedClaim = {
+      quote: '是那种本来就空无一物的空', category: 'causal-conclusion',
+      verdict: 'unsourced', sourceRefs: [], note: '历史空置判断无来源'
+    }
+    const result = reconcileChapterClaims({
+      chapterIndex: 1, writerClaims: [], extracted: [lateExtract], index, previousText
+    })
+    expect(result.review.approved).toBe(true)
+    expect(result.review.findings.some(item => item.severity === 'high')).toBe(false)
+    const fresh = reconcileChapterClaims({
+      chapterIndex: 1, writerClaims: [], extracted: [lateExtract], index,
+      previousText: '柜门打开，里面堆着杂物。'
+    })
+    expect(fresh.review.approved).toBe(false)
+  })
+
   it('凭证官自称 sourced 但引用无效 id → 防御性降级为 finding', () => {
     const fake: GroundingExtractedClaim = { ...sourced, sourceRefs: ['fact:key-truth'] }
     const result = reconcileChapterClaims({ chapterIndex: 1, writerClaims: [], extracted: [fake], index })

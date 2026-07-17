@@ -161,6 +161,8 @@ export function reconcileChapterClaims(input: {
   writerClaims: ChapterClaim[]
   extracted: GroundingExtractedClaim[]
   index: AuthorityIndex
+  /** 上一轮已通过对账的文本；其中已存在的主张不再回溯追责，只追新增内容。 */
+  previousText?: string
 }): ClaimReconciliation {
   const findings: SpikeFinding[] = []
   const pendingInventions: PendingInvention[] = []
@@ -169,6 +171,9 @@ export function reconcileChapterClaims(input: {
     .filter(claim => claim.newInvention === true && claim.sourceRefs.length === 0)
   const matchesInvention = (quote: string) => declaredInventions
     .some(claim => quotesOverlap(claim.quote, quote))
+  const normalizedPrevious = input.previousText === undefined
+    ? null
+    : normalizeForMatch(input.previousText)
 
   for (const claim of input.extracted) {
     if (claim.verdict === 'sourced') {
@@ -184,6 +189,16 @@ export function reconcileChapterClaims(input: {
       continue
     }
     if (matchesInvention(claim.quote)) continue
+    if (normalizedPrevious !== null && normalizedPrevious.includes(normalizeForMatch(claim.quote))) {
+      findings.push({
+        severity: 'info',
+        code: 'PRIOR_ROUND_CLAIM',
+        evidence: claim.quote,
+        message: '该表述在上一轮已裁决的文本中已存在，本轮不回溯追责，仅记录供诊断',
+        fix: '无需处理'
+      })
+      continue
+    }
     findings.push({
       severity: 'high',
       code: 'UNDECLARED_UNSOURCED_CLAIM',
@@ -196,7 +211,8 @@ export function reconcileChapterClaims(input: {
     pendingInventions.push({ quote: claim.quote, category: claim.category, note: '写作方申报的新发明' })
   }
 
-  const approved = findings.length === 0
+  const blocking = findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
+  const approved = blocking.length === 0
   return {
     review: {
       chapterIndex: input.chapterIndex,
@@ -206,9 +222,9 @@ export function reconcileChapterClaims(input: {
         ? (pendingInventions.length > 0
           ? `凭证对账通过：无来源主张已清零；有 ${pendingInventions.length} 处新发明等待砚秋裁决。`
           : '凭证对账通过：正文具体主张均有权威来源。')
-        : `凭证对账发现 ${findings.length} 处无来源主张，必须删除、改写或显式申报为新发明。`,
+        : `凭证对账发现 ${blocking.length} 处无来源主张，必须删除、改写或显式申报为新发明。`,
       findings,
-      requiredRevisions: findings.map(item => `${item.fix}：${item.evidence}`),
+      requiredRevisions: blocking.map(item => `${item.fix}：${item.evidence}`),
       globalImpact: '无（本工件由程序对账生成，不含全局视角判断）'
     },
     pendingInventions
