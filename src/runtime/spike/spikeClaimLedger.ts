@@ -54,6 +54,11 @@ export function normalizeQuote(text: string): string {
   return text.replace(/\s/g, '')
 }
 
+/** 引证匹配归一化：剥离空白与标点。改写是换词不是换标点，故不放宽反伪造语义。 */
+export function normalizeForMatch(text: string): string {
+  return text.replace(/[\s，。！？、“”‘’：；…—－·【】《》〈〉（）()\[\],.!?;:'"\-～~]/g, '')
+}
+
 export function buildChapterAuthorityIndex(
   chapterIndex: number,
   prior: SpikePriorChapter[],
@@ -119,7 +124,7 @@ export function validateChapterClaims(
   if (!Array.isArray(claims)) {
     return [{ path: '$.claims', message: '必须是数组；无申报时输出空数组' }]
   }
-  const normalizedText = normalizeQuote(chapterText)
+  const normalizedText = normalizeForMatch(chapterText)
   claims.forEach((claim, position) => {
     const path = `$.claims[${position}]`
     if (!claim || typeof claim !== 'object' || Array.isArray(claim)) {
@@ -127,9 +132,9 @@ export function validateChapterClaims(
       return
     }
     const item = claim as Record<string, unknown>
-    if (typeof item.quote !== 'string' || !item.quote.trim()) {
+    if (typeof item.quote !== 'string' || !normalizeForMatch(item.quote)) {
       issues.push({ path: `${path}.quote`, message: '必须是非空字符串' })
-    } else if (!normalizedText.includes(normalizeQuote(item.quote))) {
+    } else if (!normalizedText.includes(normalizeForMatch(item.quote))) {
       issues.push({ path: `${path}.quote`, message: '引证必须逐字出现在正文中，不得改写或概述' })
     }
     if (!CLAIM_CATEGORIES.includes(item.category as ClaimCategory)) {
@@ -242,8 +247,8 @@ export function withInventionRemovals(
 }
 
 function quotesOverlap(a: string, b: string): boolean {
-  const left = normalizeQuote(a)
-  const right = normalizeQuote(b)
+  const left = normalizeForMatch(a)
+  const right = normalizeForMatch(b)
   if (!left || !right) return false
   return left.includes(right) || right.includes(left)
 }

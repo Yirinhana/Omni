@@ -52,6 +52,21 @@ describe('validateChapterClaims', () => {
   const index = buildChapterAuthorityIndex(1, [], noInventions)
   const text = '林砚记得姐姐留下的旧钥匙每天清晨重新长出薄锈。'
 
+  it('标点与省略号差异不阻断逐字匹配（真机暴露的引证摩擦），换词改写仍拒绝', () => {
+    const claims: ChapterClaim[] = [{
+      quote: '……旧钥匙每天清晨，重新长出薄锈',
+      category: 'object-origin',
+      sourceRefs: ['fact:rusting-key']
+    }]
+    expect(validateChapterClaims(claims, text, index)).toEqual([])
+    const paraphrased: ChapterClaim[] = [{
+      quote: '旧钥匙每天早晨重新长出薄锈',
+      category: 'object-origin',
+      sourceRefs: ['fact:rusting-key']
+    }]
+    expect(validateChapterClaims(paraphrased, text, index).length).toBeGreaterThan(0)
+  })
+
   it('引证逐字在正文且来源有效时通过', () => {
     const claims: ChapterClaim[] = [{
       quote: '旧钥匙每天清晨重新长出薄锈',

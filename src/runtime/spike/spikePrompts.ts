@@ -292,7 +292,9 @@ export function buildGroundingRequest(
       `【待审正文】\n${json({ chapter: text.chapter, summary: text.summary })}`,
       `【输出结构】\n${json(groundingAuditShape(chapterIndex))}`,
       'verdict 规则：能在来源集合中找到支持即 sourced 并给出 id；找不到即 unsourced；把角色候选行为当成已发生事实写的即 proposal-as-fact。非 sourced 判定不得携带来源 id。',
-      '普通且不承担线索、身份、因果或人物历史功能的环境点染不必提取。宁可多提取待程序核对，不可漏掉有功能的主张。',
+      'quote 必须从【待审正文】原样复制单句或句内片段：不改字、不合并两句、不补省略号。category 只能取 past-event、habit-relation、object-origin、identity、precision、causal-conclusion 六个值。',
+      '只提取真正承担人物旧事、习惯关系、物件来历、身份暗示、精确值或因果结论功能的表述；普通叙事动作与环境点染不要提取，也不要为凑数复述全文。',
+      attempt.attemptIndex > 0 ? '修复时必须重新对照【待审正文】逐条核对每个 quote 是否原样存在；不得沿用上次输出中的引证文本。' : '',
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
     attempt,

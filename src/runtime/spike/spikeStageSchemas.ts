@@ -5,6 +5,7 @@ import type {
 } from '@/utils/structuredResultAdapter'
 import {
   CLAIM_CATEGORIES,
+  normalizeForMatch,
   normalizeQuote,
   validateChapterClaims,
   type AuthorityIndex,
@@ -374,9 +375,9 @@ export function revisionTextValidator(
     if (!data) return failed(issues)
 
     if (typeof data.chapter === 'string') {
-      const normalized = normalizeQuote(data.chapter)
+      const normalized = normalizeForMatch(data.chapter)
       for (const quote of removedQuotes) {
-        if (quote && normalized.includes(normalizeQuote(quote))) {
+        if (quote && normalized.includes(normalizeForMatch(quote))) {
           issue(issues, '$.chapter', `砚秋已裁定移除的新发明仍在正文中：${quote}`)
         }
       }
@@ -572,7 +573,7 @@ export function groundingAuditValidator(
     if (!data) return failed(issues)
     expectExactNumber(data.chapterIndex, expectedChapter, '$.chapterIndex', issues)
     expectNonEmptyString(data.summary, '$.summary', issues)
-    const normalizedText = normalizeQuote(chapterText)
+    const normalizedText = normalizeForMatch(chapterText)
     if (!Array.isArray(data.extractedClaims)) {
       issue(issues, '$.extractedClaims', '必须是数组；未发现高风险主张时输出空数组')
     } else {
@@ -580,9 +581,9 @@ export function groundingAuditValidator(
         const path = `$.extractedClaims[${position}]`
         const item = expectObject(claim, path, issues)
         if (!item) return
-        if (typeof item.quote !== 'string' || !item.quote.trim()) {
+        if (typeof item.quote !== 'string' || !normalizeForMatch(item.quote)) {
           issue(issues, `${path}.quote`, '必须是非空字符串')
-        } else if (!normalizedText.includes(normalizeQuote(item.quote))) {
+        } else if (!normalizedText.includes(normalizeForMatch(item.quote))) {
           issue(issues, `${path}.quote`, '引证必须逐字出现在待审正文中')
         }
         if (!CLAIM_CATEGORIES.includes(item.category as ClaimCategory)) {
@@ -657,8 +658,8 @@ export function mergeWithInventionsValidator(
 }
 
 function normalizedOverlap(a: string, b: string): boolean {
-  const left = normalizeQuote(a)
-  const right = normalizeQuote(b)
+  const left = normalizeForMatch(a)
+  const right = normalizeForMatch(b)
   if (!left || !right) return false
   return left.includes(right) || right.includes(left)
 }

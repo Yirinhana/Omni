@@ -277,7 +277,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
     objective: '凭证官在章内权威范围内逐句提取具体主张',
-    modelRole: 'concierge',
+    modelRole: 'analyst',
     validate: groundingAuditValidator(
       chapter.index,
       authority,
