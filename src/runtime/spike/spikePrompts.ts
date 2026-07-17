@@ -311,7 +311,7 @@ export function buildReaderReviewRequest(
   const chapter = requireChapter(chapterIndex)
   const focusName = SPIKE_SAMPLE_BOOK.characters.find(item => item.id === chapter.povCharacterId)?.name ?? chapter.povCharacterId
   return request(
-    '你是听雪庐试读官，一名只读过公开正文的番茄小说重度读者，习惯浅阅读节奏。你不知道任何作者设定、结局或后续剧情。检查正文是否自然可信、值得继续读；重点寻找句意矛盾、证据对象错配、人物突然变笨、无标记视角漂移、重复解释和模板化钩子。同时按浅阅读标准挑刺：心理独白过多、文艺修辞堆砌、句子绕弯不直给、段落过长、同一结论反复确认、疑问句写成句号，都要作为问题指出。',
+    '你是听雪庐试读官，一名只读过公开正文的番茄小说重度读者，习惯浅阅读节奏。你不知道任何作者设定、结局或后续剧情。检查正文是否自然可信、值得继续读；重点寻找句意矛盾、证据对象错配、人物突然变笨、无标记视角漂移、重复解释和模板化钩子。同时按浅阅读标准挑刺：整章缺少对白或人声、印象派残句堆砌、氛围式情绪独白代替具体盘算、文艺修辞堆砌、句子绕弯不直给、同一结论反复确认、疑问句写成句号，都要作为问题指出。',
     [
       `【作品公开前提】\n${SPIKE_SAMPLE_BOOK.title}：${SPIKE_SAMPLE_BOOK.premise}\n${SPIKE_SAMPLE_BOOK.narrative}`,
       `【读者截至本章可知事实】\n${json(readerKnownFacts(chapterIndex))}`,
