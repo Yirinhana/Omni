@@ -227,7 +227,7 @@ export function buildDraftRequest(
       `【本章章纲】\n${json(safeBrief)}`,
       `【角色推演（引用已由程序还原为本角色知识原文）】\n${json(groundedRoles)}`,
       `【可引用事实来源（封闭集合）】\n${json(index.sources)}`,
-      `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；去除空白后不得少于 ${minimumPublishableChapterCharacters(chapter.targetCharacters)} 字符，低于即拒收重写。短段落为默认节奏，动作或高密度情绪允许必要长段。把 mustHappen 的每个事件展开成完整场景，不要用摘要式略写压缩篇幅。`,
+      `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；去除空白后不得少于 ${minimumPublishableChapterCharacters(chapter.targetCharacters)} 字符，低于即拒收重写。写之前先在心里把本章拆成 6-8 个场景节拍（每个 mustHappen 至少一个节拍，节拍之间用动作或对话过渡），每个节拍完整展开：人物做了什么、看到什么、说了什么，一步不略。短段落为默认节奏，禁止用摘要式略写压缩篇幅。`,
       CLAIM_INSTRUCTION,
       'mustHappen、foreshadowActions、endingState 与 hook 必须逐项落实；foreshadowActions 是正文交付要求，不是可选建议。',
       '角色推演中的 actions 只是候选行为：按固定契约选择必要动作，不得把全部候选动作机械写入正文，也不得把 expectedConsequence 当作已经发生的事实。',

@@ -429,8 +429,10 @@ export function minimumCompleteChapterCharacters(targetCharacters: number): numb
   return Math.max(900, Math.floor(targetCharacters * 0.4))
 }
 
+// 0.52 是全 MiniMax 过渡期按 M2.7 天然长度（一句一段文风下 1200-1500）的实测校准；
+// DeepSeek 复岗后按其天然写长可回调。
 export function minimumPublishableChapterCharacters(targetCharacters: number): number {
-  return Math.max(1_200, Math.floor(targetCharacters * 0.6))
+  return Math.max(1_150, Math.floor(targetCharacters * 0.52))
 }
 
 export function reviewValidator(
