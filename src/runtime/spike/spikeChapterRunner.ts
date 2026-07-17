@@ -299,17 +299,26 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     groundingStageId: string,
     sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
     previousTextStage?: 'edit' | 'revision-compliance-repair'
-  ) => async (context: SpikeStageContext) => ({
-    artifact: reconcileChapterClaims({
-      chapterIndex: chapter.index,
-      writerClaims: context.get<ChapterTextArtifact>(sourceStage).claims ?? [],
-      extracted: context.get<GroundingAuditArtifact>(groundingStageId).extractedClaims,
-      index: authority,
-      previousText: previousTextStage
-        ? context.get<ChapterTextArtifact>(previousTextStage).chapter
-        : undefined
-    })
-  })
+  ) => async (context: SpikeStageContext) => {
+    const source = context.get<ChapterTextArtifact>(sourceStage)
+    // 已裁决语料 = 上一轮正文 + 本轮返修回执引用的落实句：按砚秋指令写出并经合规核验的
+    // 句子不再回溯追责，否则管线会在终点处死自己下令写出的修复句。
+    const adjudicated = previousTextStage
+      ? [
+        context.get<ChapterTextArtifact>(previousTextStage).chapter,
+        ...(source.revisionReceipts ?? []).map(receipt => receipt.evidence)
+      ].join('\n')
+      : undefined
+    return {
+      artifact: reconcileChapterClaims({
+        chapterIndex: chapter.index,
+        writerClaims: source.claims ?? [],
+        extracted: context.get<GroundingAuditArtifact>(groundingStageId).extractedClaims,
+        index: authority,
+        previousText: adjudicated
+      })
+    }
+  }
 
   const removedQuotesFor = (decision: ReviewMergeArtifact): string[] => decision.requiredRevisions
     .filter(item => /^REMOVE_INVENTION_\d+$/.test(item.code))
