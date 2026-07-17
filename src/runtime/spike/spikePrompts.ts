@@ -66,7 +66,9 @@ const JSON_ONLY = [
 
 const CLAIM_INSTRUCTION = [
   'claims 申报义务：正文中凡承担人物旧事、长期习惯与关系、物件来历与材质、身份暗示、精确值、因果结论功能的表述，',
-  '必须逐条申报：quote 逐字摘自正文，sourceRefs 只能填【可引用事实来源】中的 id。',
+  '必须逐条申报：quote 必须是正文中原样出现的连续片段（照抄，不改一字），只申报正文里真实写出的表述；',
+  '来自设定或前提但正文没有写出的词语（例如人物职业称谓）不要申报。',
+  'sourceRefs 只能照抄【可引用事实来源】中列出的 id；category 只能取 past-event、habit-relation、object-origin、identity、precision、causal-conclusion 六个值。',
   '无来源但确需保留的表述必须设 newInvention: true 且 sourceRefs 为空，交砚秋裁决；不得默默混入。',
   '无因果日常布景（一次性动作、寻常天气、无线索功能的环境）免申报。无申报时输出空数组。'
 ].join('')

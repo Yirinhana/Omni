@@ -23,6 +23,13 @@ describe('buildChapterAuthorityIndex', () => {
     expect(index.normalizedCorpus).not.toContain('索引合金')
   })
 
+  it('角色知识包的原生 ref 形态可直接作为来源引用（真机暴露的别名摩擦）', () => {
+    const index = buildChapterAuthorityIndex(1, [], noInventions)
+    expect(index.ids.has('belief:lin-yan:1')).toBe(true)
+    expect(index.ids.has('private-cue:1:lin-yan:1')).toBe(true)
+    expect(index.ids.has('role:lin-yan:belief:lin-yan:1')).toBe(true)
+  })
+
   it('earliestReaderChapter 晚于本章的事实不入索引', () => {
     expect(buildChapterAuthorityIndex(1, [], noInventions).ids.has('fact:archive-anomaly')).toBe(false)
     expect(buildChapterAuthorityIndex(2, [], noInventions).ids.has('fact:archive-anomaly')).toBe(true)

@@ -81,10 +81,15 @@ export function buildChapterAuthorityIndex(
   for (const [roleId, cues] of Object.entries(chapter.rolePrivateCues)) {
     cues.forEach((text, index) => sources.push({ id: `cue:${roleId}:${index + 1}`, text }))
   }
+  const seenIds = new Set(sources.map(item => item.id))
   for (const roleId of chapter.participantIds) {
     const packet = buildRoleKnowledgePacket(roleId, chapterIndex)
     for (const item of packet.knowledgeItems) {
       sources.push({ id: `role:${roleId}:${item.ref}`, text: item.text })
+      if (!seenIds.has(item.ref)) {
+        seenIds.add(item.ref)
+        sources.push({ id: item.ref, text: item.text })
+      }
     }
   }
   for (const item of prior.filter(entry => entry.index < chapterIndex)) {
