@@ -1,6 +1,7 @@
 import { useAgentStream } from '@/composables/useAgentStream'
 import type { InvokeAgentStreamRequest } from '@/api/llm'
 import type { TaskStreamClient } from './types'
+import { withEstimatedUsage } from './usageEstimate'
 
 export interface SubagentStreamRequest extends InvokeAgentStreamRequest {
   timeoutMs?: number
@@ -13,7 +14,8 @@ export function createVueSubagentStreamClient(): TaskStreamClient<SubagentStream
   const stream = useAgentStream()
   return {
     async invoke(modelRole, request) {
-      return stream.invokeStream(modelRole, request, request.timeoutMs, request.workspace, request.transportRetries ?? 1)
+      const outcome = await stream.invokeStream(modelRole, request, request.timeoutMs, request.workspace, request.transportRetries ?? 1)
+      return withEstimatedUsage(request, outcome)
     },
     async cancel() {
       await stream.cancel()

@@ -592,22 +592,15 @@ export function groundingAuditValidator(
     expectNonEmptyString(data.summary, '$.summary', issues)
     const normalizedText = normalizeForMatch(chapterText)
     // 单条提取的缺陷只剔除该条（引证走样等价于"没抽到"，属已声明残余风险）；
-    // 整件否决会让 40+ 条提取因 1-2 条噪声永远凑不齐 100%，不收敛。
+    // 不设废弃率上限：逐字锚定已保证废弃条目无害，真机证明整件否决换不来提取纪律，
+    // 只会把同批的有效提取一起陪葬（chapter-2 末轮 4 次尝试 70-100% 废弃全灭案例）。
     const kept: GroundingExtractedClaim[] = []
-    let dropped = 0
     if (!Array.isArray(data.extractedClaims)) {
       issue(issues, '$.extractedClaims', '必须是数组；未发现高风险主张时输出空数组')
     } else {
       for (const claim of data.extractedClaims) {
-        if (!claimLocallyValid(claim, normalizedText, index)) {
-          dropped += 1
-          continue
-        }
+        if (!claimLocallyValid(claim, normalizedText, index)) continue
         kept.push(claim as GroundingExtractedClaim)
-      }
-      const total = data.extractedClaims.length
-      if (total > 0 && dropped / total > 0.5) {
-        issue(issues, '$.extractedClaims', `超过一半提取条目（${dropped}/${total}）引证走样或字段非法；必须重新从待审正文原样复制引证`)
       }
     }
     if (issues.length > 0) return failed(issues)

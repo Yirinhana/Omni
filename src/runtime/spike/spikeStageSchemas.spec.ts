@@ -486,22 +486,16 @@ describe('groundingAuditValidator', () => {
     if (result.ok) expect(result.value.extractedClaims).toHaveLength(2)
   })
 
-  it('引证不在正文被拒；sourced 无有效来源被拒；unsourced 携带来源被拒', () => {
-    expect(validate({
-      chapterIndex: 1,
-      extractedClaims: [{ quote: '他用WD-40擦过凹槽', category: 'past-event', verdict: 'unsourced', sourceRefs: [], note: '无来源' }],
-      summary: 'x'
-    }).ok).toBe(false)
-    expect(validate({
-      chapterIndex: 1,
-      extractedClaims: [{ quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'sourced', sourceRefs: [], note: 'x' }],
-      summary: 'x'
-    }).ok).toBe(false)
-    expect(validate({
-      chapterIndex: 1,
-      extractedClaims: [{ quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'unsourced', sourceRefs: ['fact:rusting-key'], note: 'x' }],
-      summary: 'x'
-    }).ok).toBe(false)
+  it('引证不在正文、sourced 无来源、unsourced 携带来源的单条一律剔除不阻断', () => {
+    for (const claim of [
+      { quote: '他用WD-40擦过凹槽', category: 'past-event', verdict: 'unsourced', sourceRefs: [], note: '无来源' },
+      { quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'sourced', sourceRefs: [], note: 'x' },
+      { quote: '钥匙每天清晨重新长出薄锈', category: 'object-origin', verdict: 'unsourced', sourceRefs: ['fact:rusting-key'], note: 'x' }
+    ]) {
+      const result = validate({ chapterIndex: 1, extractedClaims: [claim], summary: 'x' })
+      expect(result.ok).toBe(true)
+      if (result.ok) expect(result.value.extractedClaims).toHaveLength(0)
+    }
   })
 
   it('输出命中泄露标记被拒（杀 globalImpact 泄露路径）', () => {

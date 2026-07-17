@@ -111,7 +111,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
     },
     costAccounting: options.costAccounting ?? {
       kind: 'provider-usage-unavailable',
-      note: '供应商流式 usage 未返回账单金额；token 已完整记录，费用不以 0 元冒充实付值。'
+      note: '供应商流式响应未返回账单金额；token 为字符估算值（约 1.5 字符/token），费用不以 0 元冒充实付值。'
     },
     chapters: [],
     summary: emptySummary(chapterIndices.length),
@@ -254,6 +254,7 @@ export function renderMarkdownReport(report: SpikeExperimentReport): string {
     `- 费用记录：${summary.costCny === null ? '供应商未返回账单金额' : `¥${summary.costCny.toFixed(6)}`}（${report.costAccounting.note}）`,
     `- 平均首 token：${duration(summary.averageFirstTokenMs)}；P95：${duration(summary.p95FirstTokenMs)}`,
     `- 总耗时：${duration(summary.totalDurationMs)}；章节关键路径合计：${duration(summary.criticalPathMs)}`,
+    ...extrapolationLines(summary),
     '',
     '## 章节',
     ''
@@ -401,6 +402,19 @@ function percentile(values: number[], point: number): number | null {
 
 function percent(value: number): string {
   return `${(value * 100).toFixed(1)}%`
+}
+
+const SAMPLE_TARGET_CHAPTERS = 420
+
+function extrapolationLines(summary: SpikeExperimentSummary): string[] {
+  if (summary.completedChapters === 0) return []
+  const perChapterMs = summary.totalDurationMs / summary.completedChapters
+  const perChapterTokens = (summary.inputTokens + summary.outputTokens) / summary.completedChapters
+  const hours = (perChapterMs * SAMPLE_TARGET_CHAPTERS / 3_600_000).toFixed(1)
+  const totalTokens = Math.round(perChapterTokens * SAMPLE_TARGET_CHAPTERS / 10_000)
+  return [
+    `- 全书外推（${SAMPLE_TARGET_CHAPTERS} 章，仅供预算参考）：约 ${hours} 小时不间断运行；token 约 ${totalTokens} 万（估算值）`
+  ]
 }
 
 function duration(value: number | null): string {
