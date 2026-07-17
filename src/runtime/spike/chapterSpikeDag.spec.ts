@@ -36,6 +36,7 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     supervision: immediate,
     reader: immediate,
     grounding: immediate,
+    groundingReconcile: immediate,
     mergeReviews: immediate,
     reviewDecisionVerification: immediate,
     reviewDecisionReconciliation: immediate,
@@ -48,6 +49,7 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     finalSupervision: immediate,
     finalReader: immediate,
     finalGrounding: immediate,
+    finalGroundingReconcile: immediate,
     finalMergeReviews: immediate,
     finalDecisionVerification: immediate,
     finalDecisionReconciliation: immediate,
@@ -60,6 +62,7 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     lastSupervision: immediate,
     lastReader: immediate,
     lastGrounding: immediate,
+    lastGroundingReconcile: immediate,
     lastMergeReviews: immediate,
     qualityGate: immediate,
     commit: immediate,
@@ -138,7 +141,10 @@ describe('chapter spike DAG', () => {
 
     const report = await running
     expect(report.status).toBe('completed')
-    expect(report.stages.find(stage => stage.id === 'review-merge')?.status).toBe('completed')
+    const merge = report.stages.find(stage => stage.id === 'review-merge')
+    expect(merge?.status).toBe('completed')
+    expect(merge?.dependencies).toEqual(['continuity', 'supervision', 'reader', 'grounding-reconcile'])
+    expect(report.stages.find(stage => stage.id === 'grounding-reconcile')?.dependencies).toEqual(['grounding'])
   })
 
   it('上游失败时跳过所有依赖阶段并保留独立失败记录', async () => {
@@ -179,14 +185,14 @@ describe('chapter spike DAG', () => {
 
     const report = await executeChapterDag(dag)
 
-    expect(report.totals.stages).toBe(43)
-    expect(report.totals.attemptCount).toBe(44)
+    expect(report.totals.stages).toBe(46)
+    expect(report.totals.attemptCount).toBe(47)
     expect(report.totals.structuredTaskCount).toBe(1)
     expect(report.totals.firstPassSuccessCount).toBe(0)
     expect(report.totals.semanticRetryCount).toBe(1)
     expect(report.totals.fallbackCount).toBe(1)
-    expect(report.totals.inputTokens).toBe(62)
-    expect(report.totals.outputTokens).toBe(94)
+    expect(report.totals.inputTokens).toBe(65)
+    expect(report.totals.outputTokens).toBe(100)
     expect(report.totals.costCny).toBeCloseTo(0.03)
   })
 

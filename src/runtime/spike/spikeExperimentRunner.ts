@@ -2,6 +2,7 @@ import { BookCommitQueue } from '@/runtime/books/bookCommitQueue'
 import type { TaskExecutionResult } from '@/runtime/subagents/types'
 import type { ChapterDagReport, SpikeStageRecord } from './chapterSpikeDag'
 import {
+  normalizeSpikeAssets,
   runSpikeChapter,
   type RunSpikeChapterOptions,
   type SpikeBookAssets,
@@ -119,7 +120,8 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
       '角色侍从只接收角色私有知识包，不接收终局簿、未来章或他人私念。',
       '每个 task attempt 使用独立 streamId；取消与迟到结果按任务隔离。',
       '同书提交串行，正文、审查资产、版本与回执通过单一可见状态原子切换。',
-      '最多两次定向返修；每轮后重新经过机械、序监、监制与砚秋门禁，末轮仍不通过则熔断。'
+      '最多两次定向返修；每轮后重新经过机械、序监、监制与砚秋门禁，末轮仍不通过则熔断。',
+      '正文具体主张经写作方申报与凭证官双侧记账，程序逐条核对来源；新发明须经砚秋显式采纳。'
     ]
   }
 
@@ -159,7 +161,8 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
       continue
     }
 
-    const prior = toPriorChapters(state?.assets ?? null)
+    const normalizedAssets = normalizeSpikeAssets(state?.assets ?? null)
+    const prior = toPriorChapters(normalizedAssets)
     options.onProgress?.({ chapterIndex, message: `开始第 ${chapterIndex} 章：${contract.title}` })
     try {
       const result = await executeChapter({
@@ -169,6 +172,7 @@ export async function runSpikeExperiment(options: RunSpikeExperimentOptions): Pr
         runtime: options.runtime,
         store: options.store,
         commitQueue: queue,
+        approvedInventions: normalizedAssets?.approvedInventions ?? [],
         signal: options.signal,
         estimateCostCny: options.estimateCostCny,
         dag: {

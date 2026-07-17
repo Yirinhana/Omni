@@ -38,6 +38,9 @@ function originalRevisionCodes(prompt: string): string[] {
     .map(match => match[1])
 }
 
+const INVENTION_QUOTE = '窗外的早点摊刚掀开蒸笼'
+const UNSOURCED_QUOTE = '钥匙齿间还留着潮气'
+
 function responseFor(
   request: SubagentStreamRequest,
   finalRejected: boolean,
@@ -55,11 +58,30 @@ function responseFor(
   revisionComplianceRejectOnce: boolean,
   revisionComplianceCalls: { value: number },
   decisionVerificationRejectOnce: boolean,
-  decisionVerificationCalls: { value: number }
+  decisionVerificationCalls: { value: number },
+  groundingUnsourcedOnce: boolean,
+  groundingCalls: { value: number },
+  writerDeclaresInvention: boolean,
+  inventionRulingRemove: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
   const chapter = requireChapter(1)
+  if (system.includes('听雪庐凭证官')) {
+    groundingCalls.value += 1
+    const unsourced = groundingUnsourcedOnce && groundingCalls.value === 1
+    return {
+      chapterIndex: 1,
+      extractedClaims: unsourced ? [{
+        quote: UNSOURCED_QUOTE,
+        category: 'object-origin',
+        verdict: 'unsourced',
+        sourceRefs: [],
+        note: '权威来源中没有该细节'
+      }] : [],
+      summary: unsourced ? '发现一处无来源主张' : '正文具体主张均有权威来源'
+    }
+  }
   if (system.includes('谋篇师')) {
     return {
       chapterIndex: 1,
@@ -126,6 +148,12 @@ function responseFor(
       chapter: chapterText,
       summary: '林砚确认钥匙在一夜之间重新生锈，并留下可复查的锈样。',
       changes: ['保存锈样', '决定核对旧照片'],
+      claims: (writerDeclaresInvention && system.includes('听雪庐校书')) ? [{
+        quote: INVENTION_QUOTE,
+        category: 'object-origin',
+        sourceRefs: [],
+        newInvention: true
+      }] : [],
       ...(isRevision ? {
         revisionReceipts: (
           firstRevisionReceiptIncomplete && revisionCalls.value === 1
@@ -170,7 +198,14 @@ function responseFor(
         evidence: '解释超出本章证据',
         instruction: '只保留锈迹表象'
       }],
-      retainedStrengths: ['物证链清楚']
+      retainedStrengths: ['物证链清楚'],
+      ...(prompt.includes('【待裁新发明】') ? {
+        inventionRulings: [{
+          quote: INVENTION_QUOTE,
+          ruling: inventionRulingRemove ? 'remove' : 'adopt',
+          reason: inventionRulingRemove ? '反向固化布景细节' : '无害且有生活质感'
+        }]
+      } : {})
     }
   }
   const dimension = prompt.includes('"dimension": "preflight"')
@@ -211,7 +246,10 @@ async function setup(
   firstRevisionReceiptIncomplete = false,
   preflightArbitrationRejectOnce = false,
   revisionComplianceRejectOnce = false,
-  decisionVerificationRejectOnce = false
+  decisionVerificationRejectOnce = false,
+  groundingUnsourcedOnce = false,
+  writerDeclaresInvention = false,
+  inventionRulingRemove = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -237,6 +275,7 @@ async function setup(
   const preflightArbitrationCalls = { value: 0 }
   const revisionComplianceCalls = { value: 0 }
   const decisionVerificationCalls = { value: 0 }
+  const groundingCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -260,7 +299,11 @@ async function setup(
             revisionComplianceRejectOnce,
             revisionComplianceCalls,
             decisionVerificationRejectOnce,
-            decisionVerificationCalls
+            decisionVerificationCalls,
+            groundingUnsourcedOnce,
+            groundingCalls,
+            writerDeclaresInvention,
+            inventionRulingRemove
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -508,6 +551,53 @@ describe('runSpikeChapter', () => {
     expect(state?.assets?.chapters[0].initialDecision.approved).toBe(true)
     expect(invocations.some(request => request.system.includes('只重议裁决，不改正文'))).toBe(true)
     expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('凭证官提取到未申报的无来源主张时，程序强制并入砚秋裁决驱动返修', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(state?.assets?.chapters[0].initialDecision.approved).toBe(false)
+    expect(state?.assets?.chapters[0].initialDecision.requiredRevisions.map(item => item.code))
+      .toContain('UNDECLARED_UNSOURCED_CLAIM')
+    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(1)
+    expect(state?.assets?.chapters[0].firstRevision.revisionReceipts?.map(item => item.code))
+      .toContain('UNDECLARED_UNSOURCED_CLAIM')
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('写作方申报 new-invention 且砚秋 adopt 后，提交资产登记可复用来源', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      false, true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(state?.assets?.schemaVersion).toBe(2)
+    expect(state?.assets?.approvedInventions).toEqual([{
+      id: 'invention:1:1',
+      chapterIndex: 1,
+      quote: INVENTION_QUOTE,
+      reason: '无害且有生活质感'
+    }])
+    expect(state?.assets?.chapters[0].claimAudit?.pendingInventions).toHaveLength(1)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('砚秋裁定 remove 而返修稿仍保留该引证时，返修任务确定性熔断且不提交', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      false, true, true
+    )
+
+    expect(result.report.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'revision')?.status).toBe('failed')
+    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
+    expect(state?.snapshot.version).toBe(0)
+    expect(state?.assets).toBeNull()
   })
 
   it('固定样本的五章覆盖类型保持完整', () => {

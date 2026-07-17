@@ -32,6 +32,7 @@ function artifact(code?: string, extra = ''): RevisionTextArtifact {
     chapter: `${actionProse()}${extra}`,
     summary: '众人从旧客运站撤离。',
     changes: ['完成关键行动'],
+    claims: [],
     revisionReceipts: code ? [{
       code,
       applied: true,
@@ -47,7 +48,8 @@ describe('createSpikeRevisionValidator', () => {
       title: '每天生锈的钥匙',
       chapter: '这不是自然锈蚀，而是人为痕迹。他的动作程序般准确。清晨六点十二分，他看了三秒。',
       summary: '错误短稿。',
-      changes: ['无']
+      changes: ['无'],
+      claims: []
     })
 
     expect(result.ok).toBe(false)
@@ -97,7 +99,8 @@ describe('createSpikeRevisionValidator', () => {
       title: chapter.title,
       chapter: `${actionProse()}\n\n不是因为他需要提醒自己什么。而是照片能够成为物证。`,
       summary: '众人从旧客运站撤离。',
-      changes: ['修订语言']
+      changes: ['修订语言'],
+      claims: []
     })
 
     expect(result.ok).toBe(false)

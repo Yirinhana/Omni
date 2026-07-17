@@ -201,6 +201,7 @@ export interface ChapterSpikeWorkers {
   supervision: ChapterDagNode['run']
   reader: ChapterDagNode['run']
   grounding: ChapterDagNode['run']
+  groundingReconcile: ChapterDagNode['run']
   mergeReviews: ChapterDagNode['run']
   reviewDecisionVerification: ChapterDagNode['run']
   reviewDecisionReconciliation: ChapterDagNode['run']
@@ -213,6 +214,7 @@ export interface ChapterSpikeWorkers {
   finalSupervision: ChapterDagNode['run']
   finalReader: ChapterDagNode['run']
   finalGrounding: ChapterDagNode['run']
+  finalGroundingReconcile: ChapterDagNode['run']
   finalMergeReviews: ChapterDagNode['run']
   finalDecisionVerification: ChapterDagNode['run']
   finalDecisionReconciliation: ChapterDagNode['run']
@@ -225,6 +227,7 @@ export interface ChapterSpikeWorkers {
   lastSupervision: ChapterDagNode['run']
   lastReader: ChapterDagNode['run']
   lastGrounding: ChapterDagNode['run']
+  lastGroundingReconcile: ChapterDagNode['run']
   lastMergeReviews: ChapterDagNode['run']
   qualityGate: ChapterDagNode['run']
   commit: ChapterDagNode['run']
@@ -259,7 +262,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('supervision', '监制全局验收', ['edit'], workers.supervision),
     node('reader', '试读官读者体验审查', ['edit'], workers.reader),
     node('grounding', '凭证官事实来源审查', ['edit'], workers.grounding),
-    node('review-merge', '砚秋汇合审查', ['continuity', 'supervision', 'reader', 'grounding'], workers.mergeReviews),
+    node('grounding-reconcile', '程序对账：凭证结果', ['grounding'], workers.groundingReconcile),
+    node('review-merge', '砚秋汇合审查', ['continuity', 'supervision', 'reader', 'grounding-reconcile'], workers.mergeReviews),
     node('review-decision-verification', '独立核验首轮裁决', ['review-merge'], workers.reviewDecisionVerification),
     node('review-decision-reconciliation', '砚秋重议首轮裁决', ['review-decision-verification'], workers.reviewDecisionReconciliation),
     node('revision', '定向返修', ['review-decision-reconciliation'], workers.revision),
@@ -271,7 +275,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('final-supervision', '返修后监制复核', ['final-mechanical'], workers.finalSupervision),
     node('final-reader', '返修后试读复核', ['final-mechanical'], workers.finalReader),
     node('final-grounding', '返修后凭证复核', ['final-mechanical'], workers.finalGrounding),
-    node('final-merge', '砚秋第二轮裁决', ['final-continuity', 'final-supervision', 'final-reader', 'final-grounding'], workers.finalMergeReviews),
+    node('final-grounding-reconcile', '返修后程序对账', ['final-grounding'], workers.finalGroundingReconcile),
+    node('final-merge', '砚秋第二轮裁决', ['final-continuity', 'final-supervision', 'final-reader', 'final-grounding-reconcile'], workers.finalMergeReviews),
     node('final-decision-verification', '独立核验第二轮裁决', ['final-merge'], workers.finalDecisionVerification),
     node('final-decision-reconciliation', '砚秋重议第二轮裁决', ['final-decision-verification'], workers.finalDecisionReconciliation),
     node('second-revision', '第二次有限返修', ['final-decision-reconciliation'], workers.secondRevision),
@@ -283,7 +288,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('last-supervision', '末轮监制复核', ['last-mechanical'], workers.lastSupervision),
     node('last-reader', '末轮试读复核', ['last-mechanical'], workers.lastReader),
     node('last-grounding', '末轮凭证复核', ['last-mechanical'], workers.lastGrounding),
-    node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision', 'last-reader', 'last-grounding'], workers.lastMergeReviews),
+    node('last-grounding-reconcile', '末轮程序对账', ['last-grounding'], workers.lastGroundingReconcile),
+    node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision', 'last-reader', 'last-grounding-reconcile'], workers.lastMergeReviews),
     node('quality-gate', '末轮确定性质量门禁', ['last-merge'], workers.qualityGate),
     node('commit', '实验章节提交', ['quality-gate'], workers.commit)
   ]

@@ -2,6 +2,7 @@ import type {
   StructuredValidationIssue,
   StructuredValidator
 } from '@/utils/structuredResultAdapter'
+import type { AuthorityIndex } from './spikeClaimLedger'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
 import type { SpikePriorChapter } from './spikePrompts'
 import { requireChapter } from './spikeSample'
@@ -17,20 +18,23 @@ import {
 
 export function createSpikeEditedChapterValidator(
   chapterIndex: number,
-  prior: SpikePriorChapter[]
+  prior: SpikePriorChapter[],
+  authority?: AuthorityIndex,
+  approvedInventionQuotes: string[] = []
 ): StructuredValidator<ChapterTextArtifact> {
   const chapter = requireChapter(chapterIndex)
   const baseValidator = chapterTextValidator(
     chapter.index,
     chapter.title,
-    minimumPublishableChapterCharacters(chapter.targetCharacters)
+    minimumPublishableChapterCharacters(chapter.targetCharacters),
+    authority
   )
 
   return value => {
     const base = baseValidator(value)
     const issues = base.ok ? [] : [...base.issues]
     const text = base.ok ? base.value : chapterTextCandidate(value)
-    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior))
+    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes))
     return issues.length > 0 ? { ok: false, issues } : base
   }
 }
@@ -38,14 +42,19 @@ export function createSpikeEditedChapterValidator(
 export function createSpikeRevisionValidator(
   chapterIndex: number,
   decision: ReviewMergeArtifact,
-  prior: SpikePriorChapter[]
+  prior: SpikePriorChapter[],
+  authority?: AuthorityIndex,
+  removedQuotes: string[] = [],
+  approvedInventionQuotes: string[] = []
 ): StructuredValidator<RevisionTextArtifact> {
   const chapter = requireChapter(chapterIndex)
   const baseValidator = revisionTextValidator(
     chapter.index,
     chapter.title,
     minimumCompleteChapterCharacters(chapter.targetCharacters),
-    decision.requiredRevisions.map(item => item.code)
+    decision.requiredRevisions.map(item => item.code),
+    authority,
+    removedQuotes
   )
   const enforceLengthBudget = decision.requiredRevisions.some(item => (
     item.code === 'TOO_LONG' || item.code.includes('LENGTH_OVER_BUDGET')
@@ -56,8 +65,10 @@ export function createSpikeRevisionValidator(
     const base = baseValidator(value)
     const issues = base.ok ? [] : [...base.issues]
     const text = base.ok ? base.value : chapterTextCandidate(value)
-    const mechanical = text ? inspectSpikeChapter({ chapterIndex, text, prior }) : undefined
-    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior))
+    const mechanical = text
+      ? inspectSpikeChapter({ chapterIndex, text, prior, approvedInventionQuotes })
+      : undefined
+    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes))
     if (enforceLengthBudget && mechanical && mechanical.stats.characters > maximumCharacters) {
       issues.push({
         path: '$.chapter',
@@ -85,9 +96,10 @@ function chapterTextCandidate(value: unknown): ChapterTextArtifact | null {
 function blockingMechanicalIssues(
   chapterIndex: number,
   text: ChapterTextArtifact,
-  prior: SpikePriorChapter[]
+  prior: SpikePriorChapter[],
+  approvedInventionQuotes: string[]
 ): StructuredValidationIssue[] {
-  return inspectSpikeChapter({ chapterIndex, text, prior }).findings
+  return inspectSpikeChapter({ chapterIndex, text, prior, approvedInventionQuotes }).findings
     .filter(item => item.severity === 'blocker' || item.severity === 'high')
     .map(item => ({
       path: '$.chapter',
