@@ -53,10 +53,14 @@ export function createSpikeEditedChapterValidator(
   }
 }
 
-const FABRICATION_CODES = [
+export const FABRICATION_CODES = [
   'EMPTY_CHAPTER', 'CHAPTER_IDENTITY', 'KNOWLEDGE_LEAK', 'LOCKED_FACT_CONTRADICTION',
   'UNSOURCED_FOREIGN_TOKEN', 'EXEMPLAR_NAME_LEAK', 'DUPLICATE_TITLE'
 ]
+
+export function isFabricationFinding(code: string): boolean {
+  return FABRICATION_CODES.includes(code)
+}
 
 export function createSpikeRevisionValidator(
   chapterIndex: number,
@@ -87,7 +91,12 @@ export function createSpikeRevisionValidator(
     const mechanical = text
       ? inspectSpikeChapter({ chapterIndex, text, prior, approvedInventionQuotes })
       : undefined
-    if (text) issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes))
+    // 与 edit 统一：整章重写时文风类高危随机换位、整件否决不收敛；只硬拒造假/泄露类，
+    // 文风瑕疵交下游机械闸记录、汇合并入裁决、下一轮定向返修。
+    if (text) {
+      issues.push(...blockingMechanicalIssues(chapterIndex, text, prior, approvedInventionQuotes)
+        .filter(item => FABRICATION_CODES.some(code => item.message.startsWith(code))))
+    }
     if (enforceLengthBudget && mechanical && mechanical.stats.characters > maximumCharacters) {
       issues.push({
         path: '$.chapter',

@@ -90,16 +90,20 @@ describe('createSpikeRevisionValidator', () => {
     }
   })
 
-  it('在返修任务内部拒绝新引入的机械高危句式', () => {
+  it('返修稿的文风类高危不再整件否决（改由汇合裁决驱动定向返修）', () => {
     const result = createSpikeRevisionValidator(4, decision(), [])(
       artifact(undefined, '\n\n前面出现了光。不是灯光，是月光。')
     )
+    expect(result.ok).toBe(true)
+  })
 
+  it('返修稿仍硬拒造假/泄露类高危', () => {
+    const result = createSpikeRevisionValidator(4, decision(), [])(
+      artifact(undefined, '\n\n他忽然明白，回声井底藏着活体锚。')
+    )
     expect(result.ok).toBe(false)
     if (!result.ok) {
-      expect(result.issues).toContainEqual(expect.objectContaining({
-        message: expect.stringContaining('AI_CONTRAST_FRAME')
-      }))
+      expect(result.issues.map(item => item.message).join('\n')).toContain('KNOWLEDGE_LEAK')
     }
   })
 

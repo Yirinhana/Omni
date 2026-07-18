@@ -65,6 +65,13 @@ const JSON_ONLY = [
   '字符串中的换行必须使用 JSON 转义。'
 ].join('\n')
 
+const CONTRAST_FRAME_BAN = [
+  '硬禁令：全文不得出现"不是……而是……""不是……是……"及其拆句变体（含跨句拆分，如"不是X。是Y。"）。',
+  '这是本作最容易犯的 AI 句式，涉及"记得/忘记""存在/消失"等对照时尤其要警惕。',
+  '改写范例：把"不是忘记了她这个人，是记录被清空了"改为"她这个人还记得，只是记录被清空了"；',
+  '把"不是消失了，而是被抹去了"改为"她被抹去了"。直接陈述结论，不用否定铺垫再转折。'
+].join('')
+
 const CLAIM_INSTRUCTION = [
   'claims 申报义务：正文中凡承担人物旧事、长期习惯与关系、物件来历与材质、身份暗示、精确值、因果结论功能的表述，',
   '必须逐条申报：quote 必须是正文中原样出现的连续片段（照抄，不改一字），只申报正文里真实写出的表述；',
@@ -231,6 +238,7 @@ export function buildDraftRequest(
       buildStyleExemplarBlock(),
       `【正文目标】\n约 ${chapter.targetCharacters} 个中文字符；去除空白后不得少于 ${minimumPublishableChapterCharacters(chapter.targetCharacters)} 字符，低于即拒收重写。写之前先在心里把本章拆成 6-8 个场景节拍（每个 mustHappen 至少一个节拍，节拍之间用动作或对话过渡），每个节拍完整展开：人物做了什么、看到什么、说了什么，一步不略。短段落为默认节奏，禁止用摘要式略写压缩篇幅。`,
       CLAIM_INSTRUCTION,
+      CONTRAST_FRAME_BAN,
       'mustHappen、foreshadowActions、endingState 与 hook 必须逐项落实；foreshadowActions 是正文交付要求，不是可选建议。',
       '角色推演中的 actions 只是候选行为：按固定契约选择必要动作，不得把全部候选动作机械写入正文，也不得把 expectedConsequence 当作已经发生的事实。',
       '不得新增权威输入未给出的精确时长、日期、颜色、人物习惯、物件来历或既往事件来填充正文。普通环境点染可以新增，但不得承担线索、身份、因果或人物历史功能。角色连续面对异常时，必须按其职业、动机和角色推演及时处理，不得为了延后谜题而突然忘记最明显的问题。能力画面只能提供授权的感官与模糊轮廓；身份、意图和地点必须由正文内可见证据推导，不能由旁白直接替角色确认。',
@@ -267,6 +275,7 @@ export function buildEditRequest(
       `【完整交付要求】\n必须返回全文，不得缩写、概述或删减既有事件。mustHappen、foreshadowActions、endingState 与 hook 必须逐项保留或落实。当前正文去除空白后 ${currentCharacters} 字符；修订是修文不是缩写，删减总量不得超过一成（修订稿不得少于 ${Math.floor(currentCharacters * 0.9)} 字符），也不得少于 ${minimumCharacters} 字符的可发布底线。`,
       '逐句清理无来源事实：凡是“可引用事实来源”和章级约束未提供的人物往事、固定习惯、物件来历、精确值或因果结论，都必须删除或改为当场可见的普通动作。普通环境点染可以保留，但不能承担线索、身份、因果或人物历史功能。不得为保留原稿句子而反向补设定。',
       CLAIM_INSTRUCTION,
+      CONTRAST_FRAME_BAN,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),
@@ -495,6 +504,7 @@ export function buildRevisionRequest(
       '执行顺序：先按 requiredRevisions 定位最小修改点，再通读最终全文做机械自检。不得照抄 evidence 或 instruction 中作为反例引用的禁用句式；最终正文不得含“不是 X，而是 Y”“不是 X，是 Y”及拆句变体，也不得含无关计算机比喻、重复段落或越权真相。',
       'revisionReceipts 必须与砚秋裁决 requiredRevisions 的 code 逐项一一对应，不得漏项、合并或新增。每项 applied 必须为 true，evidence 必须引用返修后正文中实际落实该指令的句子或事件；若尚未落实，先修改正文再填写回执。回执不是审查结论，后续侍从仍会独立复核。',
       CLAIM_INSTRUCTION,
+      CONTRAST_FRAME_BAN,
       `【输出结构】\n${json(revisionTextShape(chapter, decision))}`,
       repairBlock(attempt)
     ].filter(Boolean).join('\n\n'),

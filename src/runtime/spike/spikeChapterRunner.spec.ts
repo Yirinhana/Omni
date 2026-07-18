@@ -471,32 +471,23 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('首轮返修新引入机械高危项时在任务 repair 槽立即重做', async () => {
+  it('首轮返修新引入文风类高危时走定向补修而非任务级重做，并最终提交', async () => {
     const { result, state, invocations } = await setup(false, false, false, true, true)
 
     expect(result.report.status).toBe('completed')
-    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(2)
-    expect(result.report.artifacts['revision-mechanical']).toMatchObject({ approved: true })
-    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBeUndefined()
+    // 文风类不再整件否决单次尝试：revision 一次产出，机械闸抓到后走 compliance-repair。
+    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(1)
+    expect(result.report.artifacts['revision-mechanical']).toMatchObject({ approved: false })
+    expect(result.report.stages.find(item => item.id === 'revision-compliance-repair')?.attemptCount).toBe(1)
     expect(result.report.artifacts['final-mechanical']).toMatchObject({ approved: true })
-    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBeUndefined()
-    expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
-    expect(invocations.filter(request => (
-      request.system.includes('听雪庐史官') && request.messages[0].content.includes('【砚秋裁决】')
-    ))).toHaveLength(2)
     expect(invocations.some(request => request.messages[0].content.includes('COMPUTER_METAPHOR'))).toBe(true)
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('末轮返修新引入机械高危项时先在任务 repair 槽清除，终末回路兜底后提交', async () => {
+  it('末轮返修新引入文风类高危时经补修与终末回路兜底后提交', async () => {
     const { result, state } = await setup(true, false, false, false, true)
 
     expect(result.report.status).toBe('completed')
-    expect(result.report.stages.find(item => item.id === 'second-revision')?.attemptCount).toBe(2)
-    expect(result.report.artifacts['second-revision-mechanical']).toMatchObject({ approved: true })
-    expect(result.report.stages.find(item => item.id === 'second-revision-compliance-repair')?.attemptCount).toBeUndefined()
-    expect(result.report.artifacts['last-mechanical']).toMatchObject({ approved: true })
-    expect(result.report.artifacts['terminal-mechanical']).toMatchObject({ approved: true })
     expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
     expect(state?.snapshot.version).toBe(1)
   })

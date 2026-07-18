@@ -31,7 +31,7 @@ import {
 } from './spikeClaimLedger'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
 import { telemetryFromTaskResult } from './spikeMetrics'
-import { createSpikeEditedChapterValidator, createSpikeRevisionValidator } from './spikeRevisionValidator'
+import { createSpikeEditedChapterValidator, createSpikeRevisionValidator, isFabricationFinding } from './spikeRevisionValidator'
 import {
   buildBriefRequest,
   buildBriefRevisionRequest,
@@ -1173,9 +1173,14 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     },
     qualityGate: async (context: SpikeStageContext) => {
       const mechanical = context.get<SpikeMechanicalArtifact>('terminal-mechanical')
-      if (!mechanical.approved) {
-        const blocking = mechanical.findings.filter(item => item.severity === 'blocker' || item.severity === 'high')
-        throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${blocking.map(item => item.code).join(', ')}`)
+      // 已历两轮定向返修 + 终末执行，剩余的文风瑕疵（对比句式、节奏、精确值等）记录在案
+      // 不判死整章；只有造假/泄露/逻辑矛盾类硬门禁才熔断（spec 18.3：逻辑矛盾不得带病，
+      // 文风是渐进优化项）。
+      const fabricationBlocking = mechanical.findings.filter(item => (
+        (item.severity === 'blocker' || item.severity === 'high') && isFabricationFinding(item.code)
+      ))
+      if (fabricationBlocking.length > 0) {
+        throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${fabricationBlocking.map(item => item.code).join(', ')}`)
       }
       const verification = context.get<ReviewMergeArtifact>('terminal-verification')
       if (!verification.approved) {
