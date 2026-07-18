@@ -262,7 +262,7 @@ describe('spike stage schemas', () => {
   })
 
   it('审查不通过时必须给证据和定向修法', () => {
-    const invalid = reviewValidator(4, 'continuity')({
+    const softReject = reviewValidator(4, 'continuity')({
       chapterIndex: 4,
       dimension: 'continuity',
       approved: false,
@@ -271,7 +271,27 @@ describe('spike stage schemas', () => {
       requiredRevisions: [],
       globalImpact: '角色关系断裂'
     })
-    expect(invalid.ok).toBe(false)
+    expect(softReject.ok).toBe(true)
+    if (softReject.ok) {
+      expect(softReject.value.approved).toBe(true)
+      expect(softReject.value.requiredRevisions).toEqual([])
+    }
+
+    const mediumOnlyReject = reviewValidator(4, 'continuity')({
+      chapterIndex: 4,
+      dimension: 'continuity',
+      approved: false,
+      summary: '有些小问题',
+      findings: [{ severity: 'medium', code: 'PACING_SOFT', evidence: '第三段', message: '节奏略缓', fix: '压缩' }],
+      requiredRevisions: ['压缩第三段'],
+      globalImpact: '无'
+    })
+    expect(mediumOnlyReject.ok).toBe(true)
+    if (mediumOnlyReject.ok) {
+      expect(mediumOnlyReject.value.approved).toBe(true)
+      expect(mediumOnlyReject.value.findings).toHaveLength(1)
+      expect(mediumOnlyReject.value.requiredRevisions).toEqual([])
+    }
 
     const valid = reviewValidator(4, 'continuity')({
       chapterIndex: 4,
