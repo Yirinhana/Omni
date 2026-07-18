@@ -430,16 +430,14 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
-  it('纠偏后写前复检仍拒绝时由确定性门禁硬停且不提交', async () => {
+  it('写前仲裁始终拒绝时进入终末执行：替换指令被落实并经确定性验证后放行', async () => {
     const { result, state } = await setup(false, true, true, false, false, true)
 
-    expect(result.report.status).toBe('failed')
+    expect(result.report.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'preflight-recheck')?.status).toBe('completed')
-    expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('failed')
-    expect(result.report.stages.find(item => item.id === 'role-lin-yan')?.status).toBe('skipped')
-    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
-    expect(state?.snapshot.version).toBe(0)
-    expect(state?.assets).toBeNull()
+    expect(result.report.stages.find(item => item.id === 'preflight-terminal-revision')?.attemptCount).toBe(1)
+    expect(result.report.stages.find(item => item.id === 'preflight-gate')?.status).toBe('completed')
+    expect(state?.snapshot.version).toBe(1)
   })
 
   it('序监只提出假设性泄密时由砚秋仲裁放行', async () => {

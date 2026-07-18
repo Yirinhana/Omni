@@ -22,6 +22,7 @@ import {
 } from './chapterSpikeDag'
 import {
   buildChapterAuthorityIndex,
+  normalizeForMatch,
   reconcileChapterClaims,
   withInventionRemovals,
   type ApprovedInvention,
@@ -175,7 +176,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     hook: chapter.hook
   })
   const correctedBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-revision')
-  const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('brief-final-revision')
+  const effectiveBrief = (context: SpikeStageContext) => context.get<ChapterBriefArtifact>('preflight-terminal-revision')
   const applyBriefPatch = (
     base: ChapterBriefArtifact,
     patch: ChapterBriefPatchArtifact
@@ -511,7 +512,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         validate: preflightReviewValidator(chapter.index),
         buildRequest: attempt => buildPreflightRequest(
           chapter.index,
-          effectiveBrief(context),
+          context.get<ChapterBriefArtifact>('brief-final-revision'),
           options.prior,
           attempt
         )
@@ -537,7 +538,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         validate: reviewMergeValidator(chapter.index),
         buildRequest: attempt => buildPreflightArbitrationRequest(
           chapter.index,
-          effectiveBrief(context),
+          context.get<ChapterBriefArtifact>('brief-final-revision'),
           [
             context.get<SpikeReviewArtifact>('preflight'),
             context.get<SpikeReviewArtifact>('preflight-recheck'),
@@ -549,11 +550,51 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         )
       })
     },
-    preflightGate: async (context: SpikeStageContext) => {
+    // 写前终末执行：最终仲裁被拒时执行砚秋的字面级替换指令，并确定性验证她引用的
+    // 越界措辞已从可变字段消失——精确的修复指令不再因无执行槽而变成死刑。
+    preflightTerminalRevision: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('preflight-final-arbitration')
-      if (!decision.approved) {
-        throw new Error(`preflight rejected chapter ${chapter.index} after bounded final correction: ${decision.summary}`)
+      const base = context.get<ChapterBriefArtifact>('brief-final-revision')
+      if (decision.approved) return { artifact: base }
+      const evidencePhrases = decision.requiredRevisions
+        .map(item => item.evidence)
+        .filter(evidence => evidence.trim().length >= 4)
+      const validateWithExecution: StructuredValidator<ChapterBriefPatchArtifact> = value => {
+        const patched = chapterBriefPatchValidator(chapter.index, { forbiddenMarkers: forbiddenBriefMarkers })(value)
+        if (!patched.ok) return patched
+        const mutableText = normalizeForMatch(
+          [patched.value.globalPosition, ...patched.value.foreshadowActions].join('\n')
+        )
+        const lingering = evidencePhrases
+          .filter(evidence => mutableText.includes(normalizeForMatch(evidence)))
+        if (lingering.length > 0) {
+          return {
+            ok: false,
+            issues: lingering.map(evidence => ({
+              path: '$',
+              message: `砚秋仲裁点名的越界措辞仍未替换：${evidence.slice(0, 60)}`
+            }))
+          }
+        }
+        return patched
       }
+      const result = await runStructured({
+        stageId: 'preflight-terminal-revision',
+        objective: '终末执行砚秋写前仲裁的替换指令',
+        modelRole: 'planner',
+        validate: validateWithExecution,
+        buildRequest: attempt => buildBriefRevisionRequest(
+          chapter.index,
+          base,
+          decision,
+          options.prior,
+          attempt
+        )
+      })
+      return { ...result, artifact: applyBriefPatch(base, result.artifact) }
+    },
+    preflightGate: async (context: SpikeStageContext) => {
+      context.get<ChapterBriefArtifact>('preflight-terminal-revision')
       return { artifact: { approved: true } }
     },
     role: async (roleId: string) => {
