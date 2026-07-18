@@ -152,6 +152,29 @@ describe('reconcileChapterClaims', () => {
     expect(result.review.approved).toBe(true)
   })
 
+  it('由裁决片段与旧句拼接的主张按分片覆盖豁免，真正的新造句仍拦（终末拼接回归）', () => {
+    const previousText = [
+      '有两个人坐这个位置，两个人用同一只碗，坐在同一个地方，吃了很多年早饭。',
+      '回执：已把"两个人用同一只碗"修改为"两个人各自用自己的碗"。'
+    ].join('\n')
+    const spliced: GroundingExtractedClaim = {
+      quote: '两个人各自用自己的碗，坐在同一个地方，吃了很多年早饭',
+      category: 'habit-relation', verdict: 'unsourced', sourceRefs: [], note: '习惯主张'
+    }
+    const splicedResult = reconcileChapterClaims({
+      chapterIndex: 1, writerClaims: [], extracted: [spliced], index, previousText
+    })
+    expect(splicedResult.review.approved).toBe(true)
+    const novel: GroundingExtractedClaim = {
+      quote: '他昨天刚从省城的旧货市场淘回来一批黄铜锁芯', category: 'past-event',
+      verdict: 'unsourced', sourceRefs: [], note: '全新往事'
+    }
+    const novelResult = reconcileChapterClaims({
+      chapterIndex: 1, writerClaims: [], extracted: [novel], index, previousText
+    })
+    expect(novelResult.review.approved).toBe(false)
+  })
+
   it('已在上一轮裁决文本中存在的无来源主张不再回溯翻案（终点闸随机死刑回归）', () => {
     const previousText = '柜门打开。里面是空的。是那种本来就空无一物的空。'
     const lateExtract: GroundingExtractedClaim = {

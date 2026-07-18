@@ -189,12 +189,12 @@ export function reconcileChapterClaims(input: {
       continue
     }
     if (matchesInvention(claim.quote)) continue
-    if (normalizedPrevious !== null && normalizedPrevious.includes(normalizeForMatch(claim.quote))) {
+    if (normalizedPrevious !== null && adjudicatedCoverage(claim.quote, normalizedPrevious) >= 0.8) {
       findings.push({
         severity: 'info',
         code: 'PRIOR_ROUND_CLAIM',
         evidence: claim.quote,
-        message: '该表述在上一轮已裁决的文本中已存在，本轮不回溯追责，仅记录供诊断',
+        message: '该表述由上一轮已裁决的文本与裁决修复句构成，本轮不回溯追责，仅记录供诊断',
         fix: '无需处理'
       })
       continue
@@ -266,4 +266,24 @@ function quotesOverlap(a: string, b: string): boolean {
   const right = normalizeForMatch(b)
   if (!left || !right) return false
   return left.includes(right) || right.includes(left)
+}
+
+/**
+ * 已裁决语料对引证的分片覆盖率：整句连续命中记 1；否则按 6 字滑窗统计命中占比。
+ * 裁决修复句与旧句拼接的引证只在接缝处缺少数片（覆盖率高），真正的新造句大部分
+ * 词组为新（覆盖率低）——以 0.8 为界确定性区分，不做语义判断。
+ */
+function adjudicatedCoverage(quote: string, normalizedCorpus: string): number {
+  const normalized = normalizeForMatch(quote)
+  if (!normalized) return 0
+  if (normalizedCorpus.includes(normalized)) return 1
+  const size = 5
+  if (normalized.length <= size) return normalizedCorpus.includes(normalized) ? 1 : 0
+  let hits = 0
+  let total = 0
+  for (let start = 0; start + size <= normalized.length; start += 1) {
+    total += 1
+    if (normalizedCorpus.includes(normalized.slice(start, start + size))) hits += 1
+  }
+  return total === 0 ? 0 : hits / total
 }
