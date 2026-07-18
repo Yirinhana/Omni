@@ -279,7 +279,6 @@ export function buildGroundingRequest(
   chapterIndex: number,
   brief: ChapterBriefArtifact,
   text: ChapterTextArtifact,
-  prior: SpikePriorChapter[],
   roles: RoleSimulationArtifact[],
   index: AuthorityIndex,
   attempt: TaskRequestContext
@@ -288,10 +287,9 @@ export function buildGroundingRequest(
   return request(
     '你是听雪庐凭证官。你只知道下方列出的权威来源，此外的设定、结局与未来剧情一概不存在于你的世界。逐句扫描正文中的具体主张（过去事件、习惯关系、物件来历、身份暗示、精确值、因果结论），为每条主张给出 verdict 与来源 id。你不评价文风，不推测全局影响，不替正文补设定。',
     [
-      `【可引用事实来源（你的全部世界）】\n${json(index.sources)}`,
+      `【可引用事实来源（你的全部世界，已含往章接口）】\n${json(index.sources)}`,
       `【本章章纲】\n${json({ ...brief, forbiddenFacts: opaqueFactGuards(chapter.forbiddenFactIds) })}`,
       `【本章角色推演（actions 只是候选行为，不是已发生事实）】\n${json(roles)}`,
-      `【已通过章节】\n${json(prior)}`,
       `【待审正文】\n${json({ chapter: text.chapter, summary: text.summary })}`,
       `【输出结构】\n${json(groundingAuditShape(chapterIndex))}`,
       'verdict 规则：能在来源集合中找到支持即 sourced 并给出 id；找不到即 unsourced；把角色候选行为当成已发生事实写的即 proposal-as-fact。非 sourced 判定不得携带来源 id。',

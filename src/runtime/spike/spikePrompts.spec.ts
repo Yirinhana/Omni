@@ -202,12 +202,12 @@ describe('spike prompt isolation', () => {
       summary: '出现无来源往事。',
       changes: ['无'],
       claims: []
-    }, [], [], authorityOne, primary)
+    }, [], authorityOne, primary)
     const prompt = request.messages[0].content
 
     expect(request.system).toContain('听雪庐凭证官')
     expect(request.system).toContain('此外的设定、结局与未来剧情一概不存在')
-    expect(prompt).toContain('可引用事实来源（你的全部世界）')
+    expect(prompt).toContain('可引用事实来源（你的全部世界')
     expect(prompt).toContain('fact:rusting-key')
     expect(prompt).toContain('actions 只是候选行为')
     expect(prompt).toContain('proposal-as-fact')

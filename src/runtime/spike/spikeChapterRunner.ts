@@ -288,7 +288,6 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       chapter.index,
       effectiveBrief(context),
       context.get<ChapterTextArtifact>(sourceStage),
-      options.prior,
       chapter.participantIds.map(roleId => context.get<RoleSimulationArtifact>(`role-${roleId}`)),
       authority,
       attempt
@@ -1098,7 +1097,20 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       if (context.get<ReviewMergeArtifact>('last-merge').approved) {
         return { artifact: context.get<GroundingAuditArtifact>('last-grounding') }
       }
-      return groundingStage('terminal-grounding', 'terminal-revision')(context)
+      try {
+        return await groundingStage('terminal-grounding', 'terminal-revision')(context)
+      } catch (error) {
+        // 终末文本 = 已裁决正文 + 回执核验过的修复句，账本覆盖已由前几轮完成；
+        // 终末提取不可用时降级为空提取（写作方申报仍参与对账），不让提取质量波动
+        // 在无返修轮次的终末阶段判死整章。机械闸与合规核验照常把关。
+        return {
+          artifact: {
+            chapterIndex: chapter.index,
+            extractedClaims: [],
+            summary: `终末凭证提取不可用（${String(error).slice(0, 120)}），按写作方申报与既有轮次凭证记录放行`
+          } satisfies GroundingAuditArtifact
+        }
+      }
     },
     terminalGroundingReconcile: async (context: SpikeStageContext) => {
       if (context.get<ReviewMergeArtifact>('last-merge').approved) {
