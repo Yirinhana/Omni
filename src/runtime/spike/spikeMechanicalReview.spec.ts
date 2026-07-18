@@ -350,6 +350,15 @@ describe('claim ledger mechanical gates', () => {
     expect(unauthorized.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
   })
 
+  it('位值式汉字数字同样等价：三百一十四号不拦、五百二十号仍拦（真机第八轮回归）', () => {
+    const authorized = inspectSpikeChapter(wrap('他念着三百一十四号，走向那排柜子。前后不过三天，姐姐失踪已两年。'))
+    expect(authorized.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(false)
+    const unauthorized = inspectSpikeChapter(wrap('他念着五百二十号，走向那排柜子。'))
+    expect(unauthorized.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+    const bigYears = inspectSpikeChapter(wrap('那是十年前的事了。'))
+    expect(bigYears.findings.some(item => item.code === 'UNSUPPORTED_PRECISION')).toBe(true)
+  })
+
   it('文风范本中的专名照抄进正文即拦（范本泄露闸）', () => {
     const leaked = inspectSpikeChapter(wrap('他想起了风语者号的传说。'))
     expect(leaked.findings.some(item => item.code === 'EXEMPLAR_NAME_LEAK' && item.severity === 'blocker')).toBe(true)
