@@ -1,3 +1,4 @@
+import { synthesizeSeedFromText } from '@/utils/seedSynthesis'
 // src/composables/useAgentChat.ts
 // 主理人对话大脑：对话历史 + JSON action tool-loop。
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
@@ -325,6 +326,25 @@ async function runAgentTurn(
     push({ role: 'assistant', text: turn.reply, options: turn.options })
     // 打包类明确指令她却没调 package_book（实测：M3 常自己把简介写进对话、不落资产）——
     // 直接代调落盘。只在链首、明确祈使、有书、非否定/提问时触发，避免误伤。
+    // 开书兜底：M3 常把种子句写进对话却不调 set_seed（空口应承重灾区），书还没开时
+    // 从她的落种子文本提取种子代调，弹确认卡——开书是最关键动作，必须兜底。
+    if (depth === 0 && !auto().state.value.seed) {
+      const seedSource = [turn.reply, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
+      const seedDraft = synthesizeSeedFromText(seedSource)
+      if (seedDraft) {
+        push({ role: 'note', text: '（砚秋没接上落种子，系统代为落种子，弹出确认卡）' })
+        const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
+        if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
+        if (outcome.seedDraft) {
+          messages.value = messages.value.map(m => {
+            const last = [...messages.value].reverse().find(x => x.role === 'assistant')
+            return m.id === last?.id ? { ...m, seedDraft: outcome.seedDraft } : m
+          })
+          void persistChat()
+        }
+        return
+      }
+    }
     const lastUserForPkg = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
     if (depth === 0 && shouldAutoPackageBook(lastUserForPkg) && !!auto().state.value.seed) {
       push({ role: 'note', text: '（系统代为把简介/书名/标签落进资产栏「简介」）' })

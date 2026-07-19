@@ -53,6 +53,7 @@ export function createSpikeEditedChapterValidator(
   }
 }
 
+// 造假/泄露类：写作类校验器整件否决单次尝试（防止提交），终末也硬拦。
 export const FABRICATION_CODES = [
   'EMPTY_CHAPTER', 'CHAPTER_IDENTITY', 'KNOWLEDGE_LEAK', 'LOCKED_FACT_CONTRADICTION',
   'UNSOURCED_FOREIGN_TOKEN', 'EXEMPLAR_NAME_LEAK', 'DUPLICATE_TITLE'
@@ -60,6 +61,15 @@ export const FABRICATION_CODES = [
 
 export function isFabricationFinding(code: string): boolean {
   return FABRICATION_CODES.includes(code)
+}
+
+// 用户明令必须消除、绝不放行的句式（如"不是……而是……"AI 句）。
+// 与造假类不同：这些**不**在写作类校验器整件否决单次尝试（否则整章重写随机换位不收敛），
+// 而是靠多轮定向返修磨掉，并在终末 quality-gate 硬拦——磨不掉宁可章节失败也不放行。
+export const MUST_ELIMINATE_CODES = ['AI_CONTRAST_FRAME']
+
+export function isTerminalHardGate(code: string): boolean {
+  return FABRICATION_CODES.includes(code) || MUST_ELIMINATE_CODES.includes(code)
 }
 
 export function createSpikeRevisionValidator(

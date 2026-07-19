@@ -115,6 +115,8 @@ export interface ReviewMergeArtifact {
   requiredRevisions: ReviewRevision[]
   retainedStrengths: string[]
   inventionRulings?: Array<{ quote: string; ruling: 'adopt' | 'remove'; reason: string }>
+  /** 砚秋以听雪庐主人第一人称写下的读稿思考与创作取舍（表达层，体现人格，不参与确定性门禁）。 */
+  deliberation?: string
 }
 
 export interface GroundingAuditArtifact {
@@ -519,6 +521,10 @@ export function reviewMergeValidator(expectedChapter: number): StructuredValidat
     expectNonEmptyString(data.summary, '$.summary', issues)
     expectStringArray(data.retainedStrengths, '$.retainedStrengths', issues, true)
     validateReviewRevisions(data.requiredRevisions, data.approved, issues)
+    // deliberation 是表达层：存在时须是非空字符串，缺失不阻断（收敛安全）。
+    if (data.deliberation !== undefined && (typeof data.deliberation !== 'string' || !data.deliberation.trim())) {
+      issue(issues, '$.deliberation', '砚秋思考若给出必须是非空字符串')
+    }
     return issues.length > 0 ? failed(issues) : passed(value as ReviewMergeArtifact)
   }
 }

@@ -588,3 +588,22 @@ describe('revision removedQuotes', () => {
     expect(validate(artifact).ok).toBe(true)
   })
 })
+
+describe('砚秋思考 deliberation 拟人化字段', () => {
+  const base = { chapterIndex: 3, approved: true, summary: '可提交', requiredRevisions: [], retainedStrengths: ['物证链清楚'] }
+
+  it('缺省 deliberation 不阻断（收敛安全）', () => {
+    expect(reviewMergeValidator(3)(base).ok).toBe(true)
+  })
+
+  it('给出非空 deliberation 时通过并保留', () => {
+    const result = reviewMergeValidator(3)({ ...base, deliberation: '小女子读到这处影像，心里咯噔一下，写得好。' })
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.value.deliberation).toContain('小女子')
+  })
+
+  it('deliberation 为空串或非字符串时拒绝', () => {
+    expect(reviewMergeValidator(3)({ ...base, deliberation: '   ' }).ok).toBe(false)
+    expect(reviewMergeValidator(3)({ ...base, deliberation: 123 }).ok).toBe(false)
+  })
+})
