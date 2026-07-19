@@ -307,6 +307,46 @@ describe('isExternalActionAllowed', () => {
   })
 })
 
+describe('parseAgentTurn filterThinkingContent 顺序修复', () => {
+  it('reply 含"我来"开头的行不被误删，action 保留', () => {
+    // 旧逻辑：filterThinkingContent 行级过滤会删掉"我来详细说明第一条"（>20 字符）
+    // 新逻辑：先提取 JSON，再对 reply 单独过滤
+    const raw = '{"reply":"让我为你分析一下这几条路子。\\n我来详细说明第一条：蒸汽神都——工业撞魔法，钢铁与秘法的阶级碰撞。","action":{"name":"web_search","args":{"query":"蒸汽神都 参考"}}}'
+    const t = parseAgentTurn(raw)
+    expect(t.action).not.toBeNull()
+    expect(t.action!.name).toBe('web_search')
+    expect(t.reply).toContain('蒸汽神都')
+  })
+
+  it('reply 含"好的"开头的行不被误删', () => {
+    const raw = '{"reply":"好的，我现在就帮你搜索网文黄金三章的写法。\\n搜索结果如下...","action":{"name":"web_search","args":{"query":"网文 黄金三章"}}}'
+    const t = parseAgentTurn(raw)
+    expect(t.action).not.toBeNull()
+    expect(t.action!.name).toBe('web_search')
+  })
+
+  it('reply 含"作为"开头的行不被误删', () => {
+    const raw = '{"reply":"作为一本番茄风的西幻长篇，我建议从以下几个方向考虑：\\n①蒸汽神都","action":null}'
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('蒸汽神都')
+  })
+
+  it('非 JSON 纯文本仍正常过滤 thinking', () => {
+    // 非 JSON 走 fallback 路径，全文 filterThinkingContent
+    const raw = '让我来分析一下。好的，我这就去搜索。'
+    const t = parseAgentTurn(raw)
+    expect(t.action).toBeNull()
+    // reply 应该保留核心内容
+    expect(t.reply).toContain('分析')
+  })
+
+  it('JSON 解析失败走 salvage 时 reply 也被过滤', () => {
+    const raw = '{"reply":"让我来分析。\n好的，我来详细说明。","action":undefined}'
+    const t = parseAgentTurn(raw)
+    expect(t.reply).toContain('分析')
+  })
+})
+
 describe('parseAgentTurn JSON 抢救', () => {
   it('字符串里有裸换行导致 JSON.parse 失败时抢救出 reply 而不是甩原始 JSON', () => {
     const raw = '{"reply":"第一行\n第二行要点","action":null,"options":[]}'

@@ -269,14 +269,33 @@ export function synthesizeChoiceOptions(reply: string): AgentQuickOption[] {
   return opts.length >= 2 ? opts : []
 }
 
+/**
+ * 轻量 thinking 过滤：仅剥离 <think>/reasoning 标签和 markdown 代码块。
+ * 不做行级正则过滤（会误删 JSON reply 里的有效行）。
+ * useAgentStream 已在流式阶段做过一次，此处是安全网。
+ */
+function stripThinkingTags(text: string): string {
+  if (!text) return text
+  return text
+    .replace(/<think[\s\S]*?<\/think>/gi, '')
+    .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+    .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+    .replace(/```(?:thinking|reasoning)[\s\S]*?```/gi, '')
+    .trim()
+}
+
 export function parseAgentTurn(raw: string): ParsedAgentTurn {
-  const cleaned = filterThinkingContent(raw || '').trim()
-  // 模型常直接吐 markdown 纯文本（不套 JSON 外壳），fallback 也要兜底合成选项
-  const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: synthesizeChoiceOptions(cleaned), problems: [] }
+  const input = (raw || '').trim()
+  // ★ 关键修复：先提取 JSON，再对 reply 字段做轻量 thinking 过滤。
+  // 旧逻辑在提取 JSON 前调用 productionParsers.ts 的 filterThinkingContent，
+  // 该函数有行级正则（ /^(我来|好的|让我)/ + 长度>20 → 删除整行），
+  // 会误删 JSON reply 里的裸换行行，导致 JSON 断裂、action 丢失（"空口应承"的主要根因）。
+  // useAgentStream 已在流式阶段过滤过 thinking 标签，此处只需轻量安全网。
+
   // 先直解；失败则修复裸控制字符再解一次（救回 action/options，见 escapeControlCharsInJsonStrings）
-  let data = extractJsonFromText(cleaned) as Record<string, unknown> | null
+  let data = extractJsonFromText(input) as Record<string, unknown> | null
   if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
-    const repaired = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as Record<string, unknown> | null
+    const repaired = extractJsonFromText(escapeControlCharsInJsonStrings(input)) as Record<string, unknown> | null
     if (repaired && typeof repaired === 'object' && typeof repaired.reply === 'string' && repaired.reply.trim()) {
       data = repaired
     }
@@ -284,17 +303,22 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
   if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
     // JSON 整体解析失败但明显是 JSON 形态（模型爱在字符串里塞裸换行）：
     // 用流式抽取器把 reply 抢救出来，别把原始 JSON 甩到气泡里吓公子
-    if (cleaned.startsWith('{') && cleaned.includes('"reply"')) {
-      const salvaged = extractReplySoFar(cleaned)
+    if (input.startsWith('{') && input.includes('"reply"')) {
+      const salvaged = extractReplySoFar(input)
       if (salvaged.trim()) {
-        // 抢救路径也要兜底合成选项——长方向列表的 JSON 常解析失败，正是最该给选择卡的场景
-        return { reply: salvaged.trim(), action: null, options: synthesizeChoiceOptions(salvaged.trim()), problems: ['JSON 解析失败，已抢救 reply（action 丢失）'] }
+        const cleaned = stripThinkingTags(salvaged.trim())
+        return { reply: cleaned, action: null, options: synthesizeChoiceOptions(cleaned), problems: ['JSON 解析失败，已抢救 reply（action 丢失）'] }
       }
     }
+    // 非 JSON 输出（纯文本/Markdown）：用 productionParsers 的 filterThinkingContent
+    // （行级过滤对纯文本无害，因为不存在 JSON 结构会被破坏）
+    const cleaned = filterThinkingContent(input).trim()
+    const fallback: ParsedAgentTurn = { reply: cleaned, action: null, options: synthesizeChoiceOptions(cleaned), problems: [] }
     if (data && typeof data === 'object') fallback.problems.push('JSON 缺少 reply 字段，按纯文本处理')
     return fallback
   }
-  const turn: ParsedAgentTurn = { reply: (data.reply as string).trim(), action: null, options: [], problems: [] }
+  // JSON 提取成功：仅对 reply 字段做轻量 thinking 标签剥离（不动 action/options，不做行级过滤）
+  const turn: ParsedAgentTurn = { reply: stripThinkingTags((data.reply as string).trim()), action: null, options: [], problems: [] }
   const rawAction = data.action as { name?: unknown; args?: unknown } | null | undefined
   if (rawAction && typeof rawAction === 'object') {
     const name = String(rawAction.name || '')
