@@ -8,6 +8,23 @@
 
 ## 0. 使命简报（新会话第一屏读这个）
 
+### ⚡ 2026-07-19 方向定论（接手先读，覆盖此前"精修工具"的方向）
+
+用户明确拍板：**砚秋要的是一个真正的自主 agent（像 Claude Code / opencode，专精写网文）——
+自己规划、在连续循环里自己调工具链、自己产出全部文件、指挥子代理、自己审核，全程自主，
+只在真正需要用户拍板处才停下来问。她不是"一问一答、单步调工具"的聊天机器人。**
+
+- 当前架构（对话 → 单步 action → 停）是**错方向，别再精修它的工具 bug**。
+- 差的两样：真正的 **agent 主循环** + 撑得起自主决策的**思考模型**（M3 连开书都空口应承、扛不起，
+  需换 GLM-4.6 / K2；用户已给 opencode=zhipu GLM-4.6、mimo=mida.ai 免费池 K2/GLM/M2/DeepSeek）。
+- **完整交接见 `docs/superpowers/specs/2026-07-19-novgen-agent-vision-handoff.md`（接手必读）**；
+  架构设计见 `docs/superpowers/specs/2026-07-19-yanqiu-agent-architecture.md`。
+- **严重教训**：本轮工具输出有渲染故障，Read/Grep/Bash/node-stdout 大量假数据——**核实一律用
+  `vue-tsc`/`vitest`/`git`**，绝不信"成功"输出（见 memory feedback-chinese-and-verify-reality）。
+- 本轮已修（聊天机器人补丁，自主重构后可能被替换）：set_seed 开书空口应承兜底（commit 4fdf1e2）、
+  spike 凭证降级+决策拟人化+AI句硬拦（8f8f9a2/6d3d7f9）。
+
+
 ### 用户是谁 / 想干嘛
 
 一个人自用。核心诉求早已从"一键跑批"升级为**"这是一个 agent 产品，不是对话模拟"**：
