@@ -167,9 +167,13 @@ NovGen 是一个 **agent 应用，agent（砚秋）才是地基和圆心**，不
   角色模型路由（`update_role_config`，她能自己给自己或别的角色换模型）
 
 **权限模式是这轮改造最核心的产品判断**（v0.6.0）：默认 **`approvalMode: 'step'`**——
-设定圣经出稿停、大纲/卷纲出稿停、**每章写完都停**，等用户放行才继续；`'auto'`（完全访问）
+设定圣经出稿停、大纲/卷纲出稿停，等用户放行才继续；`'auto'`（完全访问）
 才是老的全自动。输入卡上有权限药丸随时切换（全自动态显赭黄警示）。**这是硬性产品要求，
 不是可选项**——新会话改动 gate 逻辑前先确认没有破坏这个默认。
+**（2026-07-20 修，交接文档 §5.5 用户拍板）章节默认不再逐章停靠**：砚秋连续自主写，
+用户随时插话喊返工（`rewrite_chapter` 跑批中也能用：系统先 cancel 收笔→重写→resume 续跑；
+`sendUserMessage` 在砚秋工具链忙时会打断当前链条接插话，不再静默吞消息）。想恢复每章都停
+用 `set_chapter_review` 工具（`chapterReview` state 开关，默认关，逐章闸在 useAutoNovel 章末条件里）。
 **（v0.7.0 修）完全访问=真·全自动**：所有闸（含 canon/卷间）一律跟随权限模式——
 `confirmSeed` 里 `reviewCanon`/`volumeReview` 曾硬编码 true，导致 auto 下仍停在"圣经待检阅"。
 现改为 `stepMode = mode === 'step'` 决定；运行中切到 auto 会清掉 canon/卷间检阅标记，并立即释放
@@ -543,8 +547,8 @@ E:\Omni-Factory-UI\
     - 长篇：如果当前卷章纲没展开 → 先展开
     - Chronicler 写这一章（prompt 带：当前卷 + 世界状态 + 观点注入 + 最近章摘要）
     - 长篇：Archivist 更新 world_state.json
-    - approvalMode==='step' 且非全书最后一章 → [awaiting-chapter-review] 停靠，
-      砚秋播报本章概要，用户放行才写下一章（这是最核心的产品硬要求，见 §0）
+    - chapterReview 开关（默认关，2026-07-20 起章节默认不停靠）且 step 模式且非全书最后一章
+      → [awaiting-chapter-review] 停靠，砚秋播报本章概要，用户放行才写下一章
   ↓
 [completed] mirror 到 publishing_state.json，砚秋播报完本，自动归档进藏本
 ```
@@ -702,6 +706,39 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 - **权限模式三新 gate**（v0.6.0+）：`awaiting-bible-review` / `awaiting-outline-review` /
   `awaiting-chapter-review`，与既有 `awaiting-canon-review` / `awaiting-volume-review`
   共用同一套 resume 重入语义。别再"重新设计审批流程"。
+  （2026-07-20：`awaiting-chapter-review` 改由 `chapterReview` 开关控制，默认关。）
+- **自主 agent 主循环结构件**（2026-07-20）：`utils/agentPlan.ts` 工作单——她 `update_plan`
+  立单、系统在工具真实成功后勾单、收口时单上有未办步骤确定性驳回（空口应承的结构化对照）；
+  同工具同参数连续 3 次自旋熔断；工具数 34 个（五处同步照旧）。
+- **工具调用成功率体系**（2026-07-20，真机多轮实证迭代）：①行动指令全轮次"躲指令"检测
+  （dodgedCommand：指令未落地前任何轮次收口都算空口，两次熔断如实告知）；②督促/事前提醒
+  带 `suggestToolsForCommand` 工具建议（她空口多半是不知该调哪个，M3/DeepSeek 同病）；
+  ③系统确定性播报（相位 watcher/里程碑）一律 `fromSystem`，不进她的上下文——真机实证她
+  会把系统播报当自己说过的话鹦鹉学舌；④set_seed 扁平参数自动归一嵌套；⑤concierge 加
+  四个正例 few-shot + 严禁"reply 里写完成体而 action 为 null"。
+- **操作日志现代化**（2026-07-20）：`components/agent/ToolLogCard.vue`——先挂"进行中"卡
+  （朱砂「作」印脉冲），完成后原位更新（妥/误/止印 + 耗时 + 每个文件字节变更 ±B/KB/新增）；
+  `PlanStateCard.vue` 工作单状态机卡（墨线 spine + 节点 已办/进行中/待办 + 推进中/办妥/搁下）。
+  全部走主题变量（朱砂/青瓷/赭黄/深绛/宣纸/墨）。
+- **砚秋驾驶模式**（2026-07-20，"她不是传话人"的架构答案）：`start(driver:'agent')` 后大方向
+  工件（设定圣经/故事圣经/大纲）出稿即停在新相位 `awaiting-agent-step`（不走用户审批闸），
+  由她 `advance_pipeline` 逐步推进——工具等待下一工件并把产物摘要带回给她审阅（canon 摘要/
+  卷纲列表/圣经提示），她审完向公子呈现、公子点头再进。大纲放行后史官接管连续写正文。
+  confirmSeed 发车即触发她的驾驶回合。管线 resume 天然按产物续跑，agent 闸与用户闸互不干扰。
+- **动作译官**（2026-07-20）：她第一轮没吐 action 且用户是指令时，专职小调用
+  `extractActionFromReply`（用户指令+她的回复 → 工具 JSON，validateAction 校验）替她接上，
+  从根上压"上一轮未附带工具调用"出现率；rewrite/remember 另有确定性句式兜底
+  （parseRewriteCommand/parseRememberCommand）。掐停词（停/停下/掐停/先停）已入指令识别。
+- **usage 统计修复**（2026-07-20）：llm.rs 流式请求补 `stream_options.include_usage`——此前
+  usage 恒 null，token 统计从未真正工作；apiUsage 也已加入 project store 自动保存 watch。
+- **汇报节奏**（2026-07-20）：章节成稿卡改为前 3 章每章一报、之后每 5 章一报（带累计字数）、
+  完本必报；系统播报（相位/里程碑）全部 `fromSystem`，不进她的上下文（防鹦鹉学舌）。
+- **管线里程碑播报**（2026-07-20）：auto 模式里程碑卡（设定圣经/故事圣经/大纲出稿、卷展开）+
+  每章成稿卡（章号/标题/字数/摘要）实时进对话流——写作不再是黑箱干等。
+- **分模型定价**（2026-07-20）：`utils/modelPricing.ts` 定价表（只收有公开来源的价：M3 促销
+  $0.30/$1.20、V4-Flash ¥1/¥2、V4-Pro ¥3/¥6、mida 免费池 ¥0），`addApiUsage` 按 usage.model
+  计费并累计 `apiUsage.byModel`；未收录模型回落设置页全局单价。useAgentStream 按角色配置
+  附上模型名。顶栏成本片 tooltip 显示分模型明细。
 
 **不要重新实现**这些，看现有代码找入口修改即可。
 

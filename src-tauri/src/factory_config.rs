@@ -226,6 +226,7 @@ pub fn provider_for_role(
     let cfg = get_factory_config();
     if let Ok(cfg_guard) = cfg.lock() {
         if let Some(role_cfg) = cfg_guard.roles.get(role_key) {
+            tracing::info!(target = "omni::config", role = role, provider = %role_cfg.provider, model = %role_cfg.model, "provider_for_role: using config");
             // ★ 优先使用角色配置中的自定义 api_key 和 base_url
             let (base_url, api_key) = match role_cfg.provider.as_str() {
                 "deepseek" => (

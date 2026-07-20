@@ -7,13 +7,14 @@ import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
-import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
+import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
+import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
-import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, type MemoryStore } from '@/utils/agentMemory'
+import { addMemory, removeMemory, formatMemoryForPrompt, switchProfile, addBookMemory, removeBookMemory, findBookMemory, formatBookMemoryForPrompt, type MemoryStore } from '@/utils/agentMemory'
 import { useFactoryConfigStore, type FactoryRoleKey, type ProviderType } from '@/stores/factoryConfig'
 import { useProjectStore } from '@/stores/project'
 import { extractReplySoFar } from '@/utils/streamingReply'
@@ -32,13 +33,31 @@ const COMPRESS_MAX_CHARS = 500
 const READ_CHAPTER_PREVIEW_CHARS = 1500
 const DEFAULT_CHAT_TITLE = '新对话'
 
+export interface ToolFileChange {
+  path: string
+  deltaBytes: number | null   // 变更前后字节差；通配符/读不到为 null
+  isNew?: boolean
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant' | 'note'
   text: string
   options?: AgentQuickOption[]
   seedDraft?: SeedDraft
-  tool?: { name: string; status: 'ok' | 'rejected' | 'error'; detail: string; files?: string[] }
+  tool?: {
+    name: string
+    status: 'running' | 'ok' | 'rejected' | 'error'
+    detail: string
+    files?: string[]
+    fileChanges?: ToolFileChange[]
+    durationMs?: number
+  }
+  /** 工作单状态机卡：立单时挂上，勾单/收单/作废时原位更新 */
+  plan?: { goal: string; steps: Array<{ text: string; status: 'pending' | 'done' }>; state: 'active' | 'done' | 'closed' | 'abandoned' }
+  /** 系统确定性播报（相位 watcher/管线里程碑）：给公子看的，不进砚秋的上下文——
+   *  真机实测她会把这些播报当成自己说过的话鹦鹉学舌（"全书完成"复述病） */
+  fromSystem?: boolean
   external?: boolean
   at: string
 }
@@ -52,7 +71,39 @@ export interface ChatIndexEntry {
 
 const messages = ref<ChatMessage[]>([])
 const busy = ref(false)
+// busy 的占用者：只有 'turn'（砚秋自主工具链）允许被用户插话打断；
+// 落种子/点按钮/导文风是秒级真实写操作，打断可能留下半成品，沿用原来的"忙时拒发"。
+const busyOwner = ref<'turn' | 'option' | 'seed' | 'import' | null>(null)
 const pendingSeed = ref<SeedDraft | null>(null)
+// 当前工作单：复杂任务的结构化计划。她立单、系统勾单（工具真办成才推进），
+// 收口时单上还有未办步骤就确定性驳回——治"空口应承"的结构件，不靠猜措辞。
+const activePlan = ref<AgentPlan | null>(null)
+// 工作单状态机卡的消息 id：立单时挂进对话流，勾单/收单原位更新（对话气泡内正确显示状态机）
+const activePlanNoteId = ref<string | null>(null)
+
+/** 立/更新工作单卡：state=active 推进中、done 全部办妥、closed 收单、abandoned 搁下。 */
+function upsertPlanCard(plan: AgentPlan, state: 'active' | 'done' | 'closed' | 'abandoned'): void {
+  const snapshot = { goal: plan.goal, steps: plan.steps.map(s => ({ ...s })), state }
+  if (activePlanNoteId.value && messages.value.some(m => m.id === activePlanNoteId.value)) {
+    messages.value = messages.value.map(m => (m.id === activePlanNoteId.value ? { ...m, plan: snapshot } : m))
+  } else {
+    activePlanNoteId.value = mkId()
+    messages.value = [...messages.value, { id: activePlanNoteId.value, role: 'note', text: `工作单：${plan.goal}`, plan: snapshot, at: new Date().toISOString() }]
+  }
+  void persistChat()
+}
+
+/** 工作单终结（勾完/收单/作废）：卡片定格，后续新单开新卡。 */
+function finalizePlanCard(state: 'done' | 'closed' | 'abandoned'): void {
+  if (activePlan.value) {
+    const p = state === 'done'
+      ? { ...activePlan.value, steps: activePlan.value.steps.map(s => ({ ...s, status: 'done' as const })) }
+      : activePlan.value
+    upsertPlanCard(p, state)
+  }
+  activePlan.value = null
+  activePlanNoteId.value = null
+}
 const historySummary = ref('')
 const skills = ref<AgentSkill[]>([])
 const memoryStore = ref<MemoryStore>({ activeProfile: 'default', profiles: { default: [] } })
@@ -194,8 +245,8 @@ function currentDigest(): string {
       costLine = `\n本次累计已耗用：约 ¥${usage.estimatedCost.toFixed(2)}，${usage.totalTokens} token（占预算 ${pct}%）。公子问花费/用量时据此人话作答。`
     }
   } catch { /* store 未就绪不影响 */ }
-  const tail = `权限模式：${s.approvalMode === 'auto' ? '完全访问（全自动）' : '逐步审批（圣经/大纲/每章停靠）'}
-庐中技能：${skillCount} 条生效${costLine}${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}`
+  const tail = `权限模式：${s.approvalMode === 'auto' ? '完全访问（全自动）' : '逐步审批（圣经/大纲停靠）'}
+庐中技能：${skillCount} 条生效${costLine}${libraryBlock}${skillsBlock ? `\n\n${skillsBlock}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}${activePlan.value ? `\n\n${formatPlanForPrompt(activePlan.value)}` : ''}`
   if (activeMeta?.bookId && !(s.seed && activeMeta.bookId === currentBookLibraryId())) {
     const archived = libraryCache.value.find(b => b.id === activeMeta.bookId)
     const archLines = [
@@ -212,7 +263,9 @@ function currentDigest(): string {
   } else {
     contextLine = `本会话属于当前书《${s.outline?.title || s.seed?.title || '未定名'}》项目（id=${currentBookLibraryId()}，正在创作，管线操作都作用于它；删这本书就用这个 id）。`
   }
-  return `【会话归属】${contextLine}\n${digest}\n${tail}`
+  // 本书档案：只对这本书生效的记忆层（走到这里若有 bookId 必是当前书，归档分支已在上面 return）
+  const bookMemoryBlock = formatBookMemoryForPrompt(memoryStore.value, activeMeta?.bookId || null)
+  return `【会话归属】${contextLine}\n${digest}\n${tail}${bookMemoryBlock ? `\n\n${bookMemoryBlock}` : ''}`
 }
 
 // 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
@@ -234,6 +287,32 @@ function looksLikeHasMoreWork(reply: string): boolean {
   return /再[来接着继续]|下一步|接下来|然后|还[要需要]|稍等|马上/.test(reply)
 }
 
+/** 把 API 原始错误信息转为用户可读的自然语言。 */
+function humanizeApiError(raw: string, kind: string): string {
+  if (!raw) return '未知错误'
+  // 尝试从 JSON 错误中提取 message 字段
+  let msg = raw
+  try {
+    // 格式: "429: {"type":"error","error":{"type":"...","message":"..."}}"
+    const jsonStart = raw.indexOf('{')
+    if (jsonStart !== -1) {
+      const obj = JSON.parse(raw.slice(jsonStart))
+      msg = obj?.error?.message || obj?.message || raw
+    }
+  } catch { /* 非 JSON，用原文 */ }
+
+  // 去掉括号里的 request_id 等技术细节
+  msg = msg.replace(/\s*\([^)]*\)\s*$/g, '').replace(/request_id[：:].*/g, '').trim()
+
+  // 按类型给自然语言
+  if (kind === 'insufficient-balance' || /用量上限|quota|429|Token Plan/.test(msg)) {
+    return '当前 API 额度已用完，请充值或升级套餐后再试'
+  }
+  if (kind === 'auth') return 'API 密钥无效，请检查设置'
+  // 截断过长的原始信息，只保留前 100 字
+  return msg.length > 100 ? msg.slice(0, 100) + '…' : msg
+}
+
 /** 从工具观察结果中提取 URL 列表，用于外部策略白名单。 */
 function extractUrlsFromObservation(obs: string): string[] {
   const urls: string[] = []
@@ -247,9 +326,9 @@ function extractUrlsFromObservation(obs: string): string[] {
 
 /** 用户消息里的行动动词：命中即视为行动指令（事前提醒 + 事后督促共用）。 */
 /** 祈使开头：指令通常这么起头（可带称呼/客套前缀）。命中即视为指令，哪怕话题里有问号。 */
-const IMPERATIVE_START_RE = /^(砚秋[，,、\s]*)?(请|麻烦)?(帮我|给我|替我|去|再)?(搜索?|查|读第?|删除?|删掉|导出|归档|改名|暂停|继续写|停止|停掉|换成|切换|记一条|记住|导入)/
+const IMPERATIVE_START_RE = /^(砚秋[，,、\s]*)?(请|麻烦)?(帮我|给我|替我|去|再|先|继续)?(搜索?|查|读第?|删除?|删掉|导出|归档|改名|暂停|继续写|停止|停掉|停下|掐停|停|换成|切换|记一条|记住|导入|驾驶|推进)/
 /** 句中动词（弱信号）：裸"搜索/记住"这类名词化用法已剔除（实测把"你有搜索的能力？"当指令，垃圾查询）。 */
-const COMMAND_VERB_RE = /搜一?[下次]|搜索[：:]|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|暂停|继续写|停止|停掉|换成|切换到|记一条|导入/
+const COMMAND_VERB_RE = /搜一?[下次]|搜索[：:]|再搜|查一?下|帮我查|读一?下|读第|删除|删掉|导出|归档|暂停|继续写|停止|停掉|停下|掐停|先停|换成|切换到|记一条|导入|开[一的本新]*书|落[下棵]?种|发车|重写|抽[卡稿]|驾驶|推进|advance/
 /** 疑问句豁免（只作用于弱信号）：以问收尾或含明确疑问结构的是提问不是指令。 */
 const QUESTION_RE = /[？?]\s*$|[吗么呢]\s*[？?！]?\s*$|有没有|是不是|能不能|会不会|是否/
 
@@ -258,6 +337,64 @@ function looksLikeCommand(text: string): boolean {
   const t = text.trim()
   if (IMPERATIVE_START_RE.test(t)) return true
   return COMMAND_VERB_RE.test(t) && !QUESTION_RE.test(t)
+}
+
+/**
+ * 复合指令判定：按连接词切段，含行动意味的段 ≥2 即多意图
+ * （"先读第 1 章…再写简介…另外把 X 记进档案"=3 件事）。单动作指令工具办完即收口，
+ * 不强行要总结轮；复合指令链条继续，她自会逐件办完再收口。
+ */
+function countCommandIntents(text: string): number {
+  const t = (text || '').trim()
+  if (!t) return 0
+  const segments = t.split(/另外|然后|接着|随后|并且|同时|还有|再[，,、]|；|;/).filter(s => s.trim())
+  let n = 0
+  for (const seg of segments) {
+    if (COMMAND_VERB_RE.test(seg) || /包装|简介|书名|标签|记|读|搜|查|重写|落种|开书|发车|导出|归档|删除|停/.test(seg)) n++
+  }
+  return n || (looksLikeCommand(t) ? 1 : 0)
+}
+
+/** 动作译官的紧凑工具表（给提取调用看的，比 concierge 全表短，聚焦"哪个工具+必填参数"）。 */
+const EXTRACTOR_TOOL_TABLE = `set_seed{seed:{seedSentence,genre,targetChapters,marketStyle?}} 开书落种子
+read_chapter{number} 读某章正文 | rewrite_chapter{number,instruction?} 重写某章 | undo_chapter{number} 恢复上一版 | draw_chapter{number,count?} 抽卡多稿
+package_book{} 生成简介/书名/标签 | remember{text,scope?global/book} 记档案 | forget{id} 忘一条
+pause_pipeline{} 暂停 | resume_pipeline{} 继续 | cancel_pipeline{} 停止本书 | approve_canon{} 放行圣经 | approve_volume{} 放行下一卷
+inject_viewpoint{text,scope:chapter/volume/global} 注入剧情观点 | remove_viewpoint{id} 撤销观点
+author_setting{setting?|fromUserMessage?} 定稿散文设定 | update_canon{instruction} 改故事圣经 | update_volume_outline{volumeNumber,instruction} 改卷纲
+web_search{query} 联网搜索 | web_fetch{url} 读网页 | export_book{id?} 导出txt | delete_book{id} 删书 | archive_book{} 归档当前书 | rename_book{title,id?} 改书名
+set_approval_mode{mode:step/auto} 权限 | set_volume_review{enabled} 卷间停靠 | set_chapter_review{enabled} 逐章停靠
+add_skill{name,content} 录技能 | remove_skill{id} | toggle_skill{id,enabled} | update_plan{goal,steps[]} 立工作单
+import_style{path} 导入文风 | import_skill{path,name?} 导入技能文件 | navigate_view{view:reader/refinery/health/config/settings} 引路
+update_role_config{role,provider?,model?,temperature?,maxTokens?} 换模型 | switch_profile{profile} 切记忆档案`
+
+/**
+ * 动作译官：她第一轮没吐出 action 时，用一次专职小调用从"用户指令+她的回复"里提取该调的工具。
+ * 任务窄、输出短，成功率远高于让她在长对话里一次套对 JSON——项目刀一译官模式的同款思路。
+ * 提取失败返回 null，调用方走原有的督促/熔断/兜底链。
+ */
+async function extractActionFromReply(userText: string, replyText: string, sysContext?: string): Promise<AgentAction | null> {
+  chatStream.reset()
+  const r = await chatStream.invokeStream('concierge', {
+    system: `你是动作提取官。给你一条用户指令和主理人（砚秋）的文字回复——她嘴上答应/推脱了，但没有真正调用工具。你的任务：判断她此刻最该调用哪个工具，只输出一个 JSON 对象 {"name":"工具名","args":{...}}；若确实无需调用任何工具（纯答疑/聊天），输出 null。不要输出任何其他文字。
+【可用工具与参数】
+${EXTRACTOR_TOOL_TABLE}`,
+    messages: [{ role: 'user', content: `${sysContext ? `【系统背景（她当前正在做的事）】${sysContext.slice(0, 400)}\n\n` : ''}【用户指令】${userText}\n\n【她的回复（嘴上说的，未执行）】\n${replyText.slice(0, 800)}` }],
+    temperature: 0.1,
+    maxTokens: 1024
+  }, 120_000, 'concierge')
+  if (!r.success) return null
+  const parsed = extractJsonFromText(filterThinkingContent(r.content)) as { name?: unknown; args?: unknown } | null
+  if (!parsed || typeof parsed.name !== 'string') return null
+  const args = (parsed.args && typeof parsed.args === 'object') ? parsed.args as Record<string, unknown> : {}
+  // set_seed 扁平归一（与 parseAgentTurn 同款宽容）
+  if (parsed.name === 'set_seed' && !args.seed && typeof args.seedSentence === 'string') {
+    const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } = args
+    return { name: 'set_seed', args: { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } } }
+  }
+  const problem = validateAction(parsed.name, args)
+  if (problem) return null
+  return { name: parsed.name as AgentAction['name'], args }
 }
 
 /** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
@@ -289,20 +426,36 @@ async function runAgentTurn(
   let emptyActionStreak = 0
   // 是否已做过指令忽略检测（只在第一轮做，避免链条深处反复触发）
   let commandCheckDone = false
+  // 躲指令追踪：公子给了行动指令，链条里只要有工具真调过就清零；
+  // 一个都没调就想收口，第几轮都算空口（场景 C：督促轮鹦鹉学舌的漏洞）
+  let commandPending = false
+  // 工作单收口驳回只提醒一次：提醒过她还执意收口，就尊重她的判断（可能单立错了）
+  let planNudged = false
+  // 半拉子收口推续计数：链条中途她光说"还要办"不带工具，最多推两次防死循环
+  let workNudgeStreak = 0
+  // 自旋检测：同一工具同一参数连续 3 次 = 打转，熔断（防 16 轮烧光还原地踏步）
+  const recentActionKeys: string[] = []
+  // 复合指令标记（第一轮算一次）：单动作指令工具办完即收口，不多要一轮总结
+  let multiIntentCommand = false
 
   while (round < MAX_AGENT_ROUNDS) {
     if (!isCurrentTurn(context)) return
     round++
+    if (round === 1) {
+      const firstUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+      multiIntentCommand = countCommandIntents(firstUser) >= 2
+    }
 
     // ── 构建历史 ──
     const history: Array<{ role: string; content: string }> = []
     if (historySummary.value) {
       history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
     }
-    // 双重隔离：督促 note 和"被督促的那条空承诺回复"都不进上下文
+    // 双重隔离：督促 note、"被督促的那条空承诺回复"、系统确定性播报都不进上下文
     const recent = messages.value.slice(-MAX_TURNS_IN_PROMPT)
     const cleaned = recent.filter((m, i) => {
       if (m.external) return false
+      if (m.fromSystem) return false
       if (isGuardNote(m)) return false
       if (m.role === 'assistant' && i + 1 < recent.length && isGuardNote(recent[i + 1])) return false
       return true
@@ -330,16 +483,17 @@ async function runAgentTurn(
       messages: history,
       temperature: 0.4,
       maxTokens: 16384
-    }, 300_000, 'agent-chat')
+    }, 300_000, 'concierge')
 
     if (!isCurrentTurn(context)) return
 
     if (!result.success) {
       if (result.error === 'cancelled by user') return
       const kind = classifyErrorKind(result.error || '')
+      const humanMsg = humanizeApiError(result.error || '', kind)
       push({
         role: 'note',
-        text: `砚秋掉线了：${result.error || '未知错误'}${kind === 'insufficient-balance' ? '（API 余额不足）' : ''}`,
+        text: `砚秋掉线了：${humanMsg}`,
         options: [{ label: '重试', send: '__retry__' }]
       })
       return
@@ -355,14 +509,18 @@ async function runAgentTurn(
     if (!turn.action) {
       push({ role: 'assistant', text: turn.reply, options: turn.options })
 
-      // ── seed 兜底（只在第一轮、还没开书时触发）──
-      if (round === 1 && !auto().state.value.seed) {
-        const seedSource = [turn.reply, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
+      // ── seed 兜底（只在第一轮触发）──
+      // 条件：手边没有待确认的种子、且当前可以开新书（空闲/完本/停止后的状态）。
+      // 旧条件"没有 seed"会在上一本完本后失灵——完本书 seed 还在，开新书的空口应承就漏网了。
+      if (round === 1 && !pendingSeed.value && auto().canStart.value) {
+        // 种子来源：她本轮回复 + 最近几条她的发言 + 最近一条公子原话
+        // （真机实测：她常只说"这便落种"，三要素全在公子那条原话里）
+        const lastUserText = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+        const seedSource = [turn.reply, lastUserText, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
         const seedDraft = synthesizeSeedFromText(seedSource)
         if (seedDraft) {
           push({ role: 'note', text: '（砚秋没接上落种子，系统代为落种子，弹出确认卡）' })
           const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
-          if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
           if (outcome.seedDraft) {
             messages.value = messages.value.map(m => {
               const last = [...messages.value].reverse().find(x => x.role === 'assistant')
@@ -379,12 +537,74 @@ async function runAgentTurn(
         const lastUserForPkg = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
         if (shouldAutoPackageBook(lastUserForPkg) && !!auto().state.value.seed) {
           push({ role: 'note', text: '（系统代为把简介/书名/标签落进资产栏「简介」）' })
-          const outcome = await runToolAndLog({ name: 'package_book', args: {} })
-          if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool })
+          await runToolAndLog({ name: 'package_book', args: {} })
           return
         }
       }
 
+      // ── rewrite 兜底（只在第一轮）：返工指令句式明确（第 N 章重写），系统代发起——
+      //    与 set_seed/package 同一道防线：她没接上也不能让公子的事落空
+      if (round === 1) {
+        const lastUserForRw = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+        const rw = parseRewriteCommand(lastUserForRw)
+        if (rw) {
+          push({ role: 'note', text: '（砚秋没接上重写，系统代为发起）' })
+          await runToolAndLog({ name: 'rewrite_chapter', args: rw })
+          return
+        }
+        const rm = parseRememberCommand(lastUserForRw)
+        if (rm) {
+          push({ role: 'note', text: `（砚秋没接上记档，系统代为记入${rm.scope === 'book' ? '本书档案' : '东家档案'}）` })
+          await runToolAndLog({ name: 'remember', args: rm })
+          return
+        }
+      }
+
+      // ── 闸口放行兜底（只在第一轮）：任何审批闸（她的驾驶闸/公子的审批闸）前，
+      // 公子说"可以/继续/放行"——意图无歧义，确定性放行，不交给 LLM 鹦鹉学舌（场景 F 实证）
+      if (round === 1) {
+        const approvalText = [...messages.value].reverse().find(m => m.role === 'user')?.text.trim() || ''
+        if (/^(可以|行|好|好的|继续|继续吧|点头|放行|推进|过|嗯|没问题|看了，?可以)/.test(approvalText)) {
+          const gatePhase = auto().state.value.phase
+          if (gatePhase === 'awaiting-agent-step') {
+            // 确定性推进 + 把产物摘要交回给她审阅呈现（执行不靠她，呈现还是她的）
+            const outcome = await runToolAndLog({ name: 'advance_pipeline', args: {} })
+            if (outcome.observation) { currentObservation = outcome.observation; continue }
+            return
+          }
+          if (gatePhase === 'awaiting-canon-review') {
+            await auto().approveCanon()
+            push({ role: 'note', text: '故事圣经已放行，管线继续' })
+            return
+          }
+          if (gatePhase === 'awaiting-volume-review') {
+            await auto().approveVolume()
+            push({ role: 'note', text: '已放行，开始写下一卷' })
+            return
+          }
+          if (['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(gatePhase)) {
+            await auto().resume()
+            push({ role: 'note', text: '已放行，管线继续' })
+            return
+          }
+        }
+      }
+
+      // ── 动作译官兜底（第一轮·行动指令·前面的确定性兜底都没接住）──
+      // 提取成功就当她吐出了 action，跳过下面所有"无 action"判定，直接落分支 B 执行
+      if (round === 1) {
+        const lastUserCmd = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+        if (looksLikeCommand(lastUserCmd)) {
+          const extracted = await extractActionFromReply(lastUserCmd, turn.reply, currentObservation)
+          // 书已发了还提取出 set_seed = 误提取（她回复里提了"种子已落"把译官带偏），弃用
+          if (extracted && !(extracted.name === 'set_seed' && !auto().canStart.value)) {
+            push({ role: 'note', text: '（砚秋嘴上没说清，译官替她接上了）' })
+            turn.action = extracted
+          }
+        }
+      }
+
+      if (!turn.action) {
       // ── 指令校验失败 → 督促自纠 ──
       if (turn.problems.length && round === 1) {
         push({ role: 'note', text: `指令未通过校验，未执行：${turn.problems.join('；')}` })
@@ -394,18 +614,26 @@ async function runAgentTurn(
       }
 
       // ── 空口应承检测 ──
-      const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
+      // ★ follow-up 轮次（有 observation = 刚执行完工具拿到结果）不算空口承诺：
+      //   LLM 基于工具结果做综合分析是合法收口，即使用了"这便去搜"等措辞。
+      // ★ 但"躲指令"不限轮次：公子给了行动指令、链条里至今一个工具都没真调，
+      //   第几轮收口都算躲——真机实测她在督促轮照样只会鹦鹉学舌（场景 C 教训）。
+      const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜重写放]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|已重写|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|小女子这便|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
       const lastUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
+      if (round === 1) commandPending = looksLikeCommand(lastUser)
 
-      const brokePromise = PROMISE_RE.test(turn.reply)
-      const ignoredCommand = !commandCheckDone && round === 1 && looksLikeCommand(lastUser)
-      if (brokePromise || ignoredCommand) {
+      const brokePromise = !currentObservation && PROMISE_RE.test(turn.reply)
+      // 带 options 的是向公子提问/给选择（参数不全先问清），合法停点，不算躲
+      const dodgedCommand = commandPending && !turn.options.length
+      if (brokePromise || dodgedCommand) {
         commandCheckDone = true
         emptyActionStreak++
         if (emptyActionStreak < 2) {
-          // 第一次空口：督促重试
+          // 第一次空口：督促重试——并把"该用哪个工具、怎么填参数"直接告诉她
           push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
-          currentObservation = `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。重新输出：这次必须在 action 里带上对应工具（参数见工具表与状态摘要）；确实不该动工具（比如只是答疑）就在 reply 里向公子说明缘由，不要含糊。`
+          const hints = suggestToolsForCommand(lastUser)
+          const hintBlock = hints.length ? `这条指令对应的工具应该是：${hints.join('；')}。` : ''
+          currentObservation = `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。${hintBlock}重新输出：这次必须在 action 里带上对应工具；确实不该动工具（比如只是答疑、或条件不具备）就在 reply 里向公子说明缘由，不要含糊，更不许在 reply 里虚构"已完成"。`
           continue
         } else {
           // 连续空口：如实告知用户，不再无限督促
@@ -414,14 +642,39 @@ async function runAgentTurn(
         }
       }
 
-      // 纯聊天（无空口、无校验问题）→ 结束循环
+      // ── 工作单收口核验（确定性）：链条中途（有 observation = 刚干完活）想收口，
+      // 单上还有未办步骤就驳回一次。带 options 的是向公子提问/给选择，属合法停点，不拦。
+      if (activePlan.value && currentObservation && !planNudged && !turn.options.length) {
+        const left = pendingSteps(activePlan.value)
+        if (left.length) {
+          planNudged = true
+          currentObservation = `你想收口了，但工作单上还有 ${left.length} 步没办：${left.map(s => s.text).join('；')}。继续调工具去办；若剩下的确实不用办了，先用 update_plan 调单（或传空 steps 收单），再向公子总结。`
+          continue
+        }
+      }
+
+      // ── 半拉子收口核验：链条中途她说"这便办 X/还要办 X"却没带 action，
+      // 推她继续（真机实测：读完章说"这便一并办妥三件事"就直接停了）。最多推两次。
+      if (currentObservation && !turn.options.length && workNudgeStreak < 2
+        && (PROMISE_RE.test(turn.reply) || looksLikeHasMoreWork(turn.reply))) {
+        workNudgeStreak++
+        const moreHints = suggestToolsForCommand(turn.reply)
+        currentObservation = `你上面说了还有事要办，但这一轮没有带工具——要办就现在在 action 里带上对应工具${moreHints.length ? `（可能是：${moreHints.join('；')}）` : ''}；没有要办的了就直接给公子总结收口，别留半拉子话。`
+        continue
+      }
+
+      // 纯聊天（无空口、无校验问题）→ 结束循环。
+      // 她被驳回过一次仍执意空手收口：视为任务到此为止，工作单定格"搁下"，别带进下一段对话碍事
+      if (activePlan.value && planNudged) finalizePlanCard('abandoned')
       return
+      }
     }
 
     // ══════════════════════════════════════════════════
     // 分支 B：有 action → 执行工具
     // ══════════════════════════════════════════════════
     emptyActionStreak = 0  // 有 action，重置空口计数
+    commandPending = false // 有工具真调，公子的指令就算接住了（成败在工具卡里可见）
 
     if (externalPolicy && !isExternalActionAllowed(turn.action, externalPolicy.allowedFetchUrls)) {
       push({
@@ -432,10 +685,32 @@ async function runAgentTurn(
       return
     }
 
-    push({ role: 'assistant', text: turn.reply, options: turn.options })
+    // 自旋熔断：同一工具同一参数连续第 3 次 = 在打转（M3 卡壳的典型形态），先停下
+    const actionKey = `${turn.action.name}:${JSON.stringify(turn.action.args)}`
+    if (recentActionKeys.length >= 2 && recentActionKeys.slice(-2).every(k => k === actionKey)) {
+      push({ role: 'note', text: '（小女子在同一件事上打转了三次，先停笔——请公子换个说法示下，或稍后再试）' })
+      return
+    }
+    recentActionKeys.push(actionKey)
+
+    // 检查 reply 是否只是工具执行的前缀（如"我这就去搜索"），如果是则不单独推送 assistant 消息
+    const isToolPrefixReply = /^(我|小女子)?(这|这就|马上|即刻|这就去|这就来)?(去|来)?(搜|查|读|找|看|搜一下|查一下|读一下|看一下|去搜|去查|去读|去找|去看|搜索|查询|读取|查找|查看)/.test(turn.reply.trim())
+    if (!isToolPrefixReply && turn.reply.trim()) {
+      push({ role: 'assistant', text: turn.reply, options: turn.options })
+    }
     const outcome = await runToolAndLog(turn.action, externalPolicy)
     if (!isCurrentTurn(context)) return
-    if (outcome.observation) push({ role: 'note', text: outcome.observation, tool: outcome.tool, external: !!outcome.external })
+
+    // 勾单：工具真办成才推进工作单（update_plan 自己不算"办事"）；全办妥定格卡片并清单
+    if (turn.action.name !== 'update_plan' && outcome.tool?.status === 'ok' && activePlan.value) {
+      const advanced = advancePlan(activePlan.value)
+      if (advanced) {
+        activePlan.value = advanced
+        upsertPlanCard(advanced, 'active')
+      } else {
+        finalizePlanCard('done')
+      }
+    }
     // outcome 可能带确认按钮/seed 卡：补挂到刚才那条 assistant 消息上
     if (outcome.options?.length || outcome.seedDraft) {
       messages.value = messages.value.map(m => {
@@ -447,20 +722,25 @@ async function runAgentTurn(
     }
 
     // ── 判断是否继续循环 ──
-    // followUp 类工具（搜索/读文件等）：用结果作为下轮 observation 继续
+    // agent 主循环：只要有 action 就继续，直到 LLM 不再调用工具
+    // followUp 类工具：用结果作为下轮 observation 继续
     if (outcome.followUp && outcome.observation) {
       currentObservation = outcome.observation
       externalPolicy = outcome.external ? { allowedFetchUrls: extractUrlsFromObservation(outcome.observation) } : undefined
       continue
     }
 
-    // 非 followUp 工具：检查 LLM 是否暗示还有后续工作
-    if (round < MAX_AGENT_ROUNDS && looksLikeHasMoreWork(turn.reply)) {
-      currentObservation = undefined
+    // 非 followUp 工具：单动作指令办完就收口——不为一句"暂停一下"硬要她再来一轮总结
+    // （用户反馈：别让她每条简单指令都连跑两轮）。继续仅限三种：她明说还有活 /
+    // 工作单上有未办步骤 / 公子的指令本身就是复合多意图。
+    const planLeft = activePlan.value ? pendingSteps(activePlan.value).length : 0
+    const moreToDo = looksLikeHasMoreWork(turn.reply) || planLeft > 0 || multiIntentCommand
+    if (round < MAX_AGENT_ROUNDS && moreToDo) {
+      currentObservation = `工具"${humanizeToolName(turn.action.name, turn.action.args)}"已办妥。${multiIntentCommand ? '公子的吩咐里还有别的活儿，接着办；' : ''}结果：${(outcome.observation || '').slice(0, 200)}`
       continue
     }
 
-    // 默认：工具执行完毕，结束循环
+    // 单动作办完：工具卡已在对话里，结果公子看得见，直接结束循环
     return
   }
 
@@ -478,11 +758,14 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   pause_pipeline: ['auto_novel_state.json'],
   resume_pipeline: ['auto_novel_state.json'],
   cancel_pipeline: ['auto_novel_state.json'],
+  advance_pipeline: ['auto_novel_state.json', 'studio_bible.json', 'story_canon.json'],
   approve_canon: ['auto_novel_state.json', 'story_canon.json'],
   update_canon: ['story_canon.json', 'auto_novel_state.json'],
   approve_volume: ['auto_novel_state.json'],
   update_volume_outline: ['auto_novel_state.json'],
   set_volume_review: ['auto_novel_state.json'],
+  set_chapter_review: ['auto_novel_state.json'],
+  update_plan: [],
   add_skill: ['agent_skills.json'],
   remove_skill: ['agent_skills.json'],
   toggle_skill: ['agent_skills.json'],
@@ -516,11 +799,14 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'pause_pipeline': return '暂停写作'
     case 'resume_pipeline': return '继续写作'
     case 'cancel_pipeline': return '停止本书'
+    case 'advance_pipeline': return '驾驶管线推进一步'
     case 'approve_canon': return '放行故事圣经'
     case 'update_canon': return '修改故事圣经'
     case 'approve_volume': return '放行下一卷'
     case 'update_volume_outline': return `修改第 ${a.volumeNumber ?? '?'} 卷卷纲`
     case 'set_volume_review': return a.enabled ? '开启卷间停靠' : '关闭卷间停靠'
+    case 'set_chapter_review': return a.enabled ? '开启逐章停靠' : '关闭逐章停靠'
+    case 'update_plan': return Array.isArray(a.steps) && a.steps.length ? `立下工作单（${a.steps.length} 步）` : '收起工作单'
     case 'add_skill': return `录入庐规「${String(a.name ?? '')}」`
     case 'remove_skill': return '删除庐规'
     case 'toggle_skill': return a.enabled ? '启用庐规' : '停用庐规'
@@ -532,7 +818,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'export_book': return '导出书籍'
     case 'navigate_view': return '页面引路'
     case 'read_chapter': return `读取第 ${a.number ?? '?'} 章`
-    case 'remember': return '记入东家档案'
+    case 'remember': return a.scope === 'book' ? '记入本书档案' : '记入东家档案'
     case 'forget': return '忘却一条档案'
     case 'switch_profile': return `切换记忆档案（${String(a.profile ?? '')}）`
     case 'rename_book': return `改书名为《${String(a.title ?? '')}》`
@@ -551,7 +837,47 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
 /** 正在执行的工具（人话名）：UI 的打字气泡靠它显示"正在联网搜索…"而不是干等。 */
 const activeToolLabel = ref('')
 
-/** executeAction 外层：记工具操作日志（用户和 agent 都要看得见），异常不许静默吞掉。 */
+/** 读取工具声明触碰的文件体积快照（通配符/读不到的记 null）。 */
+async function snapshotFileSizes(files?: string[]): Promise<Record<string, number | null>> {
+  const out: Record<string, number | null> = {}
+  await Promise.all((files || []).filter(f => !f.includes('*')).map(async f => {
+    try { out[f] = (await readSharedFile(f)).length } catch { out[f] = null }
+  }))
+  return out
+}
+
+/** 前后快照对比 → 每个文件改了多少字节（新增标记 isNew）。 */
+function diffFileSizes(before: Record<string, number | null>, after: Record<string, number | null>, files?: string[]): ToolFileChange[] {
+  return (files || []).map(f => {
+    if (f.includes('*')) return { path: f, deltaBytes: null }
+    const b = before[f]
+    const a = after[f]
+    if (a == null && b == null) return { path: f, deltaBytes: null }
+    if (b == null) return { path: f, deltaBytes: a, isNew: true }
+    if (a == null) return { path: f, deltaBytes: -b }
+    return { path: f, deltaBytes: a - b }
+  })
+}
+
+function pushToolNote(tool: NonNullable<ChatMessage['tool']>): string {
+  const id = mkId()
+  messages.value = [...messages.value, { id, role: 'note', text: tool.detail, tool, at: new Date().toISOString() }]
+  void persistChat()
+  return id
+}
+
+function updateToolNote(id: string, patch: { text?: string; tool?: NonNullable<ChatMessage['tool']>; external?: boolean }): void {
+  messages.value = messages.value.map(m => (m.id === id
+    ? { ...m, ...(patch.text !== undefined ? { text: patch.text } : {}), ...(patch.tool ? { tool: patch.tool } : {}), ...(patch.external !== undefined ? { external: patch.external } : {}) }
+    : m))
+  void persistChat()
+}
+
+/**
+ * executeAction 外层：现代 agent 日志——先挂"进行中"卡片（含文件快照），执行完原位更新成
+ * 完成/失败（含耗时与每个文件的字节变更）。异常不许静默吞掉。
+ * update_plan 例外：走工作单状态机卡，不出通用工具卡。
+ */
 async function runToolAndLog(
   action: AgentAction,
   externalPolicy?: ExternalToolPolicy
@@ -559,12 +885,26 @@ async function runToolAndLog(
   const files = ACTION_TOUCHED_FILES[action.name]
   const label = humanizeToolName(action.name, action.args)
   activeToolLabel.value = label
+  const startedAt = Date.now()
+  const noteId = action.name === 'update_plan' ? '' : pushToolNote({ name: label, status: 'running', detail: '正在执行…', files })
+  const before = await snapshotFileSizes(files)
   try {
     const outcome = await executeAction(action, externalPolicy)
-    return { ...outcome, tool: { name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files } }
+    const after = await snapshotFileSizes(files)
+    const tool: NonNullable<ChatMessage['tool']> = {
+      name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files,
+      fileChanges: diffFileSizes(before, after, files), durationMs: Date.now() - startedAt
+    }
+    if (noteId) updateToolNote(noteId, { text: tool.detail, tool, external: !!outcome.external })
+    return { ...outcome, tool }
   } catch (e: any) {
     const detail = e?.message || String(e)
-    return { observation: `工具执行出错：${detail}`, tool: { name: label, status: 'error', detail, files } }
+    const tool: NonNullable<ChatMessage['tool']> = {
+      name: label, status: 'error', detail, files,
+      fileChanges: diffFileSizes(before, await snapshotFileSizes(files), files), durationMs: Date.now() - startedAt
+    }
+    if (noteId) updateToolNote(noteId, { text: `工具执行出错：${detail}`, tool })
+    return { observation: `工具执行出错：${detail}`, tool }
   } finally {
     activeToolLabel.value = ''
   }
@@ -609,6 +949,8 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
           { label: '算了，继续写', send: '算了，继续写吧' }
         ]
       }
+    case 'advance_pipeline':
+      return await advancePipeline()
     case 'approve_canon':
       await ctl.approveCanon()
       return { observation: '故事圣经已放行，管线继续' }
@@ -618,6 +960,20 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     case 'set_volume_review':
       await ctl.setVolumeReview(Boolean(a.enabled))
       return { observation: `卷间停靠检阅已${a.enabled ? '开启' : '关闭'}` }
+    case 'set_chapter_review':
+      await ctl.setChapterReview(Boolean(a.enabled))
+      return { observation: a.enabled ? '逐章停靠检阅已开启：此后每章写完都停下等公子过目' : '逐章停靠检阅已关闭：小女子连续往下写，公子随时插话喊返工即可' }
+    case 'update_plan': {
+      const steps = Array.isArray(a.steps) ? a.steps as string[] : []
+      if (!steps.length) {
+        finalizePlanCard('closed')
+        return { observation: '工作单已收起' }
+      }
+      if (activePlan.value) finalizePlanCard('closed') // 旧单未了先定格，新单开新卡
+      activePlan.value = createPlan(String(a.goal), steps)
+      upsertPlanCard(activePlan.value, 'active')
+      return { observation: `工作单已立：${String(a.goal).trim()}（${steps.length} 步）。每步办妥系统会自动勾掉——照单推进即可，不用回述计划本身。` }
+    }
     case 'update_canon':
       return { observation: await rewriteCanon(String(a.instruction)), followUp: true }
     case 'author_setting': {
@@ -672,17 +1028,33 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return await readChapter(Number(a.number))
     case 'remember': {
       const text = String(a.text).trim()
+      if (a.scope === 'book') {
+        const bid = currentBookLibraryId()
+        if (!bid) return { observation: '当前没有在写的书，本书档案无处落——跨书通用的偏好就记进东家档案（scope 用 global）' }
+        memoryStore.value = addBookMemory(memoryStore.value, bid, text)
+        await persistMemory()
+        return { observation: `已记入本书档案：${text}（只对这本书生效，换书不带过去）` }
+      }
       memoryStore.value = addMemory(memoryStore.value, memoryStore.value.activeProfile, text)
       await persistMemory()
       return { observation: `记下了：${text}` }
     }
     case 'forget': {
+      const id = String(a.id)
       const before = memoryStore.value.profiles[memoryStore.value.activeProfile]?.length || 0
-      memoryStore.value = removeMemory(memoryStore.value, memoryStore.value.activeProfile, String(a.id))
+      memoryStore.value = removeMemory(memoryStore.value, memoryStore.value.activeProfile, id)
       const after = memoryStore.value.profiles[memoryStore.value.activeProfile]?.length || 0
-      if (after === before) return { observation: `未找到该记忆（id=${a.id}）` }
-      await persistMemory()
-      return { observation: '已忘却这一条' }
+      if (after !== before) {
+        await persistMemory()
+        return { observation: '已忘却这一条' }
+      }
+      const bid = currentBookLibraryId()
+      if (bid && findBookMemory(memoryStore.value, bid, id)) {
+        memoryStore.value = removeBookMemory(memoryStore.value, bid, id)
+        await persistMemory()
+        return { observation: '已忘却这一条（本书档案）' }
+      }
+      return { observation: `未找到该记忆（id=${id}）` }
     }
     case 'switch_profile': {
       memoryStore.value = switchProfile(memoryStore.value, String(a.profile))
@@ -691,7 +1063,7 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     }
     case 'set_approval_mode': {
       await ctl.setApprovalMode(a.mode)
-      return { observation: a.mode === 'auto' ? '已切换为完全访问：圣经、大纲、章节与卷间检阅均不再停靠，若刚好停在审核点会立即续跑' : '已切换为逐步审批：圣经、大纲、每章都会停下等公子过目' }
+      return { observation: a.mode === 'auto' ? '已切换为完全访问：圣经、大纲、章节与卷间检阅均不再停靠，若刚好停在审核点会立即续跑' : '已切换为逐步审批：圣经、大纲等大方向会停下等公子过目；章节由你连续写，公子随时插话返工（想每章都停就再开逐章停靠）' }
     }
     case 'archive_book': {
       const s = ctl.state.value
@@ -737,6 +1109,67 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
+}
+
+/** 设定圣经是否已出稿（studio_bible.json 或 authored_setting.md 任一非空）。 */
+async function bibleExists(): Promise<boolean> {
+  for (const f of ['studio_bible.json', 'authored_setting.md']) {
+    try {
+      const raw = await readSharedFile(f)
+      if (raw && raw.trim().length > 4 && raw.trim() !== '{}') return true
+    } catch { /* 下一个 */ }
+  }
+  return false
+}
+
+/**
+ * advance_pipeline：驾驶模式的核心工具——从"等砚秋放行"节点推进一步，
+ * 等下一个大方向工件出稿（设定圣经→故事圣经→大纲），把产物摘要带回来给她审。
+ * 大方向齐了之后史官接管连续写正文，她的角色转为监工。
+ */
+async function advancePipeline(): Promise<ActionOutcome> {
+  const ctl = auto()
+  const s = ctl.state.value
+  if (!s.seed) return { observation: '还没发车——先 set_seed 落种子、公子确认后再驾驶' }
+  if (ctl.isRunning.value) return { observation: '管线正在跑这一步，稍等片刻再 advance_pipeline 看结果', followUp: true }
+  if (s.phase === 'completed') return { observation: '全书已完成，无步可进' }
+  if (['writing-chapters', 'expanding-volume', 'paused', 'awaiting-chapter-review', 'awaiting-volume-review'].includes(s.phase)) {
+    return { observation: `大方向阶段已驾驶完毕，史官正在连续写正文（已写 ${s.chapters.length}/${s.totalChapters} 章）。你盯着里程碑播报监工即可；公子插话返工随时接。` }
+  }
+  if (s.phase !== 'awaiting-agent-step') return { observation: `当前相位 ${s.phase}，没有可推的步（若是用户审批闸，那是公子点按钮的事，你代劳不了）` }
+
+  const before = { bible: await bibleExists(), canon: !!s.canon, outline: !!s.outline || s.volumes.length > 0 }
+  await ctl.resume()
+  // resume 是点火即走：等管线跑到下一个节点（下一工件 / 开写 / 终态），最长 8 分钟
+  const deadline = Date.now() + 480_000
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 2000))
+    const cur = ctl.state.value
+    if (['awaiting-agent-step', 'writing-chapters', 'expanding-volume', 'completed', 'error', 'insufficient-balance'].includes(cur.phase)) break
+  }
+  const cur = ctl.state.value
+  if (cur.phase === 'error' || cur.phase === 'insufficient-balance') {
+    return { observation: `这一步出了岔子：${(cur.lastError || '').slice(0, 150)}。向公子如实报告，商量对策（重试/换模型/检查余额）`, followUp: true }
+  }
+  const after = { bible: await bibleExists(), canon: !!cur.canon, outline: !!cur.outline || cur.volumes.length > 0 }
+  if (['writing-chapters', 'expanding-volume', 'completed'].includes(cur.phase)) {
+    return { observation: `大方向全部就绪：${cur.totalChapters} 章大纲在手，史官接管连续写正文（里程碑会逐段播报）。你的驾驶任务完成——此后监工：公子插话返工随时接，完本后你负责汇报与包装建议。`, followUp: true }
+  }
+  if (cur.phase === 'awaiting-agent-step') {
+    if (!before.canon && after.canon && cur.canon) {
+      const c = cur.canon
+      return { observation: `故事圣经已出稿：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}\n你审一遍：人物、动机、结局走向对不对味？要改用 update_canon；满意就向公子呈现要点，公子点头后 advance_pipeline 继续出大纲。`, followUp: true }
+    }
+    if (!before.outline && after.outline) {
+      const isLong = cur.volumes.length > 0
+      const digest = isLong
+        ? cur.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）`).join('；')
+        : (cur.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('；')
+      return { observation: `大纲已出稿，共 ${cur.totalChapters} 章：${digest}\n你审一遍节奏与钩子，要调整直接说（长篇未开写的卷用 update_volume_outline）；公子点头后 advance_pipeline，史官就开写了。`, followUp: true }
+    }
+    return { observation: '设定圣经已出稿（全文在右侧资产栏「设定圣经」，可直接编辑）。你审一遍：题材味、规则、钩子对不对？要改让公子直接说；满意就向他呈现要点，公子点头后 advance_pipeline 继续定故事圣经。', followUp: true }
+  }
+  return { observation: '等了八分钟这一步还没跑完——管线可能卡住了。向公子如实报告，建议稍后重试或检查模型额度' }
 }
 
 /** export_book：无 id 导出当前书；有 id 导出藏本归档书。文本格式照抄 NovelReader.vue::doExport 的 single 模式。 */
@@ -846,7 +1279,7 @@ async function importStyleFromContent(raw: string): Promise<ActionOutcome> {
     messages: [{ role: 'user', content: `【小说正文样本】\n${sample}` }],
     temperature: 0.3,
     maxTokens: 8192
-  }, 300_000, 'agent-style-import')
+  }, 300_000, 'concierge')
   if (!r.success) return { observation: `文风归纳调用失败：${r.error || '未知错误'}` }
   const doc = filterThinkingContent(r.content).trim()
   if (!doc) return { observation: '文风归纳输出为空，未应用' }
@@ -879,13 +1312,14 @@ async function importStyleFromText(content: string): Promise<void> {
   if (!content || !content.trim()) return
   if (busy.value) return
   busy.value = true
+  busyOwner.value = 'import'
   const operationId = ++activeTurnId
   push({ role: 'note', text: '研墨中，小女子细读公子上传的这份文稿……' })
   try {
     const outcome = await importStyleFromContent(content)
     if (operationId === activeTurnId && outcome.observation) push({ role: 'note', text: outcome.observation })
   } finally {
-    if (operationId === activeTurnId) busy.value = false
+    if (operationId === activeTurnId) { busy.value = false; busyOwner.value = null }
   }
 }
 
@@ -942,21 +1376,37 @@ async function packageBook(): Promise<ActionOutcome> {
   }
 }
 
-/** rewrite_chapter：定向重写某一章（注入完整 canon 保证一致），可带指令。长操作，先垫 note。 */
+/** rewrite_chapter：定向重写某一章（注入完整 canon 保证一致），可带指令。长操作，先垫 note。
+ *  随时返工（交接文档 §5.5）：管线跑批/暂停中也接返工——先收笔（掐断在途章、进度保留），
+ *  重写目标章后放行续跑。在途半章被丢弃、续跑时重写它，是预期代价。 */
 async function rewriteChapter(number: number, instruction?: string): Promise<ActionOutcome> {
   const ctl = auto()
   const index = number - 1
   const s = ctl.state.value
   const chap = s.chapters.find(c => c.index === index)
   if (!chap) return { observation: `没有第 ${number} 章可重写（当前共 ${s.chapters.length} 章）` }
-  if (s.phase !== 'idle' && s.phase !== 'completed' && !s.phase.startsWith('awaiting')) {
-    return { observation: `管线正在忙（${s.phase}），等它停靠或完本后再重写第 ${number} 章` }
+  const wasWriting = ctl.isRunning.value || ctl.isPaused.value
+  if (wasWriting) {
+    push({ role: 'note', text: '收到返工指令：管线先收笔，腾出地方来重写…' })
+    await ctl.cancel()
+    // cancel 只置标志，主循环退出后才落 idle、释放 running（掐断在途流通常立刻，最多等几秒）
+    const deadline = Date.now() + 10_000
+    while ((ctl.isRunning.value || ctl.isPaused.value) && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 100))
+    }
+    if (ctl.isRunning.value || ctl.isPaused.value) {
+      return { observation: `管线收笔超时，第 ${number} 章这次没能重写——请稍后再吩咐一次` }
+    }
   }
   push({ role: 'note', text: `重写第 ${number} 章中${instruction ? `（按公子的意思：${instruction}）` : ''}，史官带着全书设定重新落笔…` })
   const ok = await ctl.regenerateChapter(index, instruction)
-  if (!ok) return { observation: `第 ${number} 章重写失败（管线可能正忙或出错），稍后再试` }
+  if (!ok) {
+    if (wasWriting) await ctl.resume()
+    return { observation: `第 ${number} 章重写失败（管线可能正忙或出错），稍后再试` }
+  }
+  if (wasWriting) await ctl.resume()
   const updated = ctl.state.value.chapters.find(c => c.index === index)
-  return { observation: `第 ${number} 章已重写完（${updated?.wordCount || 0} 字）。右侧资产栏点开可读、可再改；不满意可再重写或抽卡换稿。` }
+  return { observation: `第 ${number} 章已重写完（${updated?.wordCount || 0} 字）${wasWriting ? '，管线已放行续写' : ''}。右侧资产栏点开可读、可再改；不满意可再重写或抽卡换稿。` }
 }
 
 /** 校验并应用某角色的模型路由改动，落盘到 factory_config.json。 */
@@ -1080,7 +1530,7 @@ async function rewriteCanon(instruction: string): Promise<string> {
     messages: [{ role: 'user', content: `【故事圣经 JSON】\n${JSON.stringify(canon, null, 2)}\n\n【修改指令】${instruction}` }],
     temperature: 0.2,
     maxTokens: 16384
-  }, 300_000, 'agent-canon-edit')
+  }, 300_000, 'concierge')
   if (!r.success) return `圣经改写调用失败：${r.error || '未知错误'}`
   const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
   if (!parsed || !Array.isArray(parsed.cards)) return '圣经改写输出无法解析，未应用。可以再试或直接放行'
@@ -1106,7 +1556,7 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
     messages: [{ role: 'user', content: `【卷纲 JSON】\n${JSON.stringify(outlineOnly, null, 2)}\n\n【修改指令】${instruction}` }],
     temperature: 0.3,
     maxTokens: 8192
-  }, 300_000, 'agent-volume-edit')
+  }, 300_000, 'concierge')
   if (!r.success) return `卷纲改写调用失败：${r.error || '未知错误'}`
   const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
   if (!parsed || typeof parsed.title !== 'string' || !parsed.title.trim()) return '卷纲改写输出无法解析，未应用'
@@ -1122,18 +1572,40 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
   return ok ? `第 ${volumeNumber} 卷卷纲已更新（章纲会按新卷纲重新展开）。向用户复述关键改动` : '卷纲更新被拒绝（该卷可能已在写作）'
 }
 
-/** 管线相位变化 → 主理人主动开口（确定性模板，零 LLM 成本）。 */
+/** 管线相位变化 → 主理人主动开口（确定性模板，零 LLM 成本）。
+ *  全部带 fromSystem：给公子看的播报，不进砚秋上下文（防她鹦鹉学舌）。
+ *  auto 模式没有闸停靠，里程碑（圣经/canon/大纲出稿、每章成稿）也要报——否则用户干等黑箱。 */
 function startPhaseWatcher() {
   if (watcherStarted) return
   watcherStarted = true
   const ctl = auto()
+
+  // 里程碑播报（auto 模式专属；step 模式有闸停靠播报，不重复）
+  function milestone(name: string, detail: string, files?: string[]) {
+    push({ role: 'note', text: detail, fromSystem: true, tool: { name, status: 'ok', detail, files } })
+  }
+
   watch(() => ctl.state.value.phase, (p, prev) => {
     if (p === prev) return
     const s = ctl.state.value
+    const isAuto = s.approvalMode === 'auto'
+    // ── 产物里程碑（auto 模式）：圣经/canon/大纲/卷展开 ──
+    if (isAuto && prev === 'building-world' && p === 'building-canon') {
+      milestone('设定师成稿', '设定圣经已出稿，总设定师接着定故事圣经。', ['studio_bible.json', 'authored_setting.md'])
+    } else if (isAuto && prev === 'building-canon' && p === 'planning-outline') {
+      milestone('总设定师成稿', '故事圣经已定稿，编剧接着编大纲。', ['story_canon.json'])
+    } else if (isAuto && prev === 'planning-outline' && (p === 'writing-chapters' || p === 'expanding-volume')) {
+      milestone('编剧成稿', `大纲已出稿，共 ${s.totalChapters} 章，史官开写。`, ['auto_novel_state.json'])
+    } else if (isAuto && prev === 'expanding-volume' && p === 'writing-chapters') {
+      const vol = s.volumes[s.currentVolumeIndex]
+      if (vol) milestone('卷纲展开', `第 ${s.currentVolumeIndex + 1} 卷《${vol.title}》章纲已展开，继续写。`, ['auto_novel_state.json'])
+    }
+    // ── 闸停靠播报 ──
     if (p === 'awaiting-canon-review') {
       const c = s.canon
       push({
         role: 'assistant',
+        fromSystem: true,
         text: c
           ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}\n要改哪里直接说；没问题就放行。`
           : '故事圣经定稿了，停靠等你过目。没问题就放行。',
@@ -1142,6 +1614,7 @@ function startPhaseWatcher() {
     } else if (p === 'awaiting-bible-review') {
       push({
         role: 'assistant',
+        fromSystem: true,
         text: '设定圣经出稿了，停靠等公子过目——右侧资产栏点「设定圣经」可看全文（可直接编辑保存）。要改哪里跟小女子说也行；没问题就放行。',
         options: [{ label: '通过，继续', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
       })
@@ -1152,6 +1625,7 @@ function startPhaseWatcher() {
         : (s.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('\n')
       push({
         role: 'assistant',
+        fromSystem: true,
         text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}\n要调整直接说；没问题就放行开写。`,
         options: [{ label: '通过，开写', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
       })
@@ -1159,6 +1633,7 @@ function startPhaseWatcher() {
       const ch = s.chapters[s.chapters.length - 1]
       push({
         role: 'assistant',
+        fromSystem: true,
         text: `第 ${s.chapters.length} 章《${ch?.title || ''}》写完了（${ch?.wordCount || 0} 字）。\n概要：${(ch?.summary || '').slice(0, 120)}\n右侧点开可读全文、可手动修订。满意就放行写下一章。`,
         options: [
           { label: '通过，写下一章', send: '__approve_step__' },
@@ -1171,6 +1646,7 @@ function startPhaseWatcher() {
       const next = s.volumes[s.currentVolumeIndex + 1]
       push({
         role: 'assistant',
+        fromSystem: true,
         text: buildVolumeReport({
           volumeNumber: s.currentVolumeIndex + 1,
           volumeTitle: vol?.title || '',
@@ -1190,6 +1666,7 @@ function startPhaseWatcher() {
     } else if (p === 'completed') {
       push({
         role: 'assistant',
+        fromSystem: true,
         text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。`,
         options: [
           { label: '写简介取书名', send: '给这本书写个简介、取几个书名和标签' },
@@ -1199,11 +1676,35 @@ function startPhaseWatcher() {
       })
     } else if (p === 'insufficient-balance') {
       const ex = explainPipelineError(s.lastError || '余额不足')
-      push({ role: 'assistant', text: ex.summary, options: ex.options })
+      push({ role: 'assistant', fromSystem: true, text: ex.summary, options: ex.options })
     } else if (p === 'error') {
       const ex = explainPipelineError(s.lastError || '')
-      push({ role: 'assistant', text: ex.summary, options: ex.options })
+      push({ role: 'assistant', fromSystem: true, text: ex.summary, options: ex.options })
     }
+  })
+
+  // 每章成稿都报，但讲节奏（真机用户反馈：每章一卡长篇会刷屏）——
+  // 前 3 章每章一报（开书初期建立信任），之后每 5 章一报（带累计字数），完本章必报。
+  // 章间播报是系统观察，不进她的上下文。
+  watch(() => ctl.state.value.chapters.length, (n, prev) => {
+    if (n <= prev) return
+    const s = ctl.state.value
+    const ch = s.chapters[n - 1]
+    if (!ch) return
+    const isFinal = n >= s.totalChapters
+    if (!(n <= 3 || n % 5 === 0 || isFinal)) return
+    const recent = s.chapters.slice(Math.max(0, n - 5), n)
+    const recentWords = recent.reduce((sum, c) => sum + (c.wordCount || 0), 0)
+    const totalWords = s.chapters.reduce((sum, c) => sum + (c.wordCount || 0), 0)
+    const detail = (n <= 3 || isFinal)
+      ? `第 ${n} 章《${ch.title}》已成（${ch.wordCount} 字）。${(ch.summary || '').slice(0, 80)}`
+      : `第 ${n - 4}–${n} 章已成，共 ${recentWords} 字（全书累计 ${totalWords} 字）。最近《${ch.title}》：${(ch.summary || '').slice(0, 60)}`
+    push({
+      role: 'note',
+      text: detail,
+      fromSystem: true,
+      tool: { name: n <= 3 || isFinal ? `史官落笔·第 ${n} 章` : `史官落笔·五章一报`, status: 'ok', detail, files: ['auto_novel_state.json', 'publishing_state.json'] }
+    })
   })
 }
 
@@ -1316,7 +1817,7 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
     messages: [{ role: 'user', content: `${priorSummary}【待压缩对话】\n${batchText}` }],
     temperature: 0.2,
     maxTokens: 2048
-  }, 300_000, 'agent-compress')
+  }, 300_000, 'concierge')
   if (!isCurrentTurn(context)) return
   if (!r.success || !filterThinkingContent(r.content).trim()) {
     console.warn('[useAgentChat] history compress failed, will retry next time', r.error)
@@ -1329,8 +1830,18 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
 
 async function sendUserMessage(text: string) {
   const t = (text || '').trim()
-  if (!t || busy.value) return
+  if (!t) return
+  if (busy.value) {
+    // 随时插话（交接文档 §5.5）：砚秋自主工具链跑着时，公子插一句 = 打断当前链条、
+    // 先办这件（返工指令随插随接，而不是被静默吞掉）。落种子/点按钮/导文风是秒级
+    // 真实写操作，打断会留半成品，沿用原来的忙时拒发。
+    if (busyOwner.value !== 'turn') return
+    await cancelActiveResponse(true)
+    finalizePlanCard('abandoned') // 插话即转向：旧工作单作废，需要时她会重立
+    push({ role: 'note', text: '（公子插话，先前的活儿先搁下，先办这件）' })
+  }
   busy.value = true
+  busyOwner.value = 'turn'
   const context: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value }
   try {
     await maybeCompressHistory(context)
@@ -1338,13 +1849,15 @@ async function sendUserMessage(text: string) {
     await refreshLibraryCache()
     if (!isCurrentTurn(context)) return
     push({ role: 'user', text: t })
-    // 事前提醒优于事后督促：检测到行动指令就先压一句，砍掉"先空承诺再被督促"的那轮浪费
+    // 事前提醒优于事后督促：检测到行动指令就先压一句（并点名该用哪个工具），
+    // 砍掉"先空承诺再被督促"的那轮浪费
+    const hints = looksLikeCommand(t) ? suggestToolsForCommand(t) : []
     const hint = looksLikeCommand(t)
-      ? '公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）；确实无需动工具就在 reply 里说明缘由。'
+      ? `公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）${hints.length ? `——对应工具：${hints.join('；')}` : ''}；确实无需动工具就在 reply 里说明缘由。`
       : undefined
     await runAgentTurn(hint, context)
   } finally {
-    if (context.id === activeTurnId) busy.value = false
+    if (context.id === activeTurnId) { busy.value = false; busyOwner.value = null }
   }
 }
 
@@ -1360,6 +1873,7 @@ async function clickOption(opt: AgentQuickOption) {
   }
 
   busy.value = true
+  busyOwner.value = 'option'
   const context: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value }
   try {
     const ctl = auto()
@@ -1442,13 +1956,14 @@ async function clickOption(opt: AgentQuickOption) {
     return
   }
   } finally {
-    if (context.id === activeTurnId) busy.value = false
+    if (context.id === activeTurnId) { busy.value = false; busyOwner.value = null }
   }
 }
 
 async function confirmSeed() {
   if (!pendingSeed.value || busy.value) return
   busy.value = true
+  busyOwner.value = 'seed'
   const operationId = ++activeTurnId
   try {
   if (!auto().canStart.value) {
@@ -1467,14 +1982,27 @@ async function confirmSeed() {
   const mode = (localStorage.getItem('novgen.ui.approvalMode') === 'auto' ? 'auto' : 'step') as 'step' | 'auto'
   // 完全访问=真·全自动：canon/卷间等闸一律跟随模式，别在 auto 下还停下等放行（用户实测投诉）
   const stepMode = mode === 'step'
-  await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode })
+  // 驾驶模式：大方向工件（设定/故事圣经/大纲）出稿即停在"等砚秋放行"，由她逐步推进、审阅、呈现——
+  // 她是引擎，不是管线的传话人（2026-07-20 用户拍板方向）。正文阶段史官接管连续写。
+  await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode, driver: 'agent' })
   // start() 完成后 startedAt 才落定，新书 id 由它派生：把当前开书会话改绑到新书项目，
   // 这样开书对话不再挂在"闲话"节点下，而是自动归入新书项目（用户投诉的根因）
   const newBookId = currentBookLibraryId()
   chatIndex.value = chatIndex.value.map(c => (c.id === activeChatId.value ? { ...c, bookId: newBookId } : c))
   await persistChatIndex()
+  // 把方向盘交给她：现在就开始驾驶第一步（出设定圣经）
+  {
+    const driveContext: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value }
+    busy.value = true
+    busyOwner.value = 'turn'
+    try {
+      await runAgentTurn('【系统观察】种子已确认发车。这本书的大方向阶段由你驾驶：现在调 advance_pipeline 推第一步（出设定圣经）。每一步：审阅产物 → 用一两句人话向公子汇报进展和你的判断 → 设定/故事圣经/大纲这些大方向先给公子过目，公子点头再 advance_pipeline 继续；不满意就用对应工具修。大纲放行后史官会接管连续写正文。', driveContext)
+    } finally {
+      if (driveContext.id === activeTurnId) { busy.value = false; busyOwner.value = null }
+    }
+  }
   } finally {
-    if (operationId === activeTurnId) busy.value = false
+    if (operationId === activeTurnId) { busy.value = false; busyOwner.value = null }
   }
 }
 
@@ -1532,6 +2060,7 @@ async function cancelActiveResponse(silent = false): Promise<void> {
   await chatStream.cancel()
   activeToolLabel.value = ''
   busy.value = false
+  busyOwner.value = null
   if (!silent) push({ role: 'note', text: '已停止本轮回复，未完成的工具调用不会继续接管当前会话。' })
 }
 

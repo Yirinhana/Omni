@@ -82,7 +82,8 @@ export type AutoPhase =
   | 'awaiting-volume-review' // ★ 卷间停靠：本卷写完等用户检阅
   | 'awaiting-bible-review'   // ★ 逐步审批：设定圣经出稿等用户过目
   | 'awaiting-outline-review' // ★ 逐步审批：大纲/卷纲出稿等用户过目
-  | 'awaiting-chapter-review' // ★ 逐步审批：每章写完等用户放行
+  | 'awaiting-chapter-review' // ★ 逐章停靠（chapterReview 开关打开时，每章写完等用户放行）
+  | 'awaiting-agent-step'   // ★ 砚秋驾驶模式：大方向工件（圣经/canon/大纲）出稿，等她 advance_pipeline
   | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
   | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
   | 'writing-chapters'
@@ -197,8 +198,10 @@ export interface AutoNovelState {
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
   viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
-  approvalMode: 'step' | 'auto'   // 权限模式：step=逐步审批(圣经/大纲/每章都停靠), auto=完全访问全自动
+  approvalMode: 'step' | 'auto'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
+  chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
+  driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
 }
 
 function createInitialState(): AutoNovelState {
@@ -227,7 +230,9 @@ function createInitialState(): AutoNovelState {
     viewpoints: [],
     reviewCanon: false,
     approvalMode: 'step',
-    volumeReview: false
+    volumeReview: false,
+    chapterReview: false,
+    driver: 'pipeline'
   }
 }
 
@@ -1400,6 +1405,14 @@ async function runPipeline() {
         bibleText = ''
       }
       await persistState()
+      // 砚秋驾驶模式：圣经出稿先停在她手里（她审阅、向公子呈现，advance_pipeline 才继续）
+      if (state.value.driver === 'agent' && bibleText) {
+        state.value.phase = 'awaiting-agent-step'
+        await persistState()
+        pushLog('驾驶模式：设定圣经出稿，等砚秋审阅放行')
+        running.value = false
+        return
+      }
       // 逐步审批：圣经出稿即停靠，等用户过目后放行（resume 重入会跳过已建圣经继续）
       if (state.value.approvalMode === 'step' && bibleText) {
         state.value.phase = 'awaiting-bible-review'
@@ -1427,6 +1440,14 @@ async function runPipeline() {
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
+        // 砚秋驾驶模式：canon 出稿先停在她手里
+        if (state.value.driver === 'agent') {
+          state.value.phase = 'awaiting-agent-step'
+          await persistState()
+          pushLog('驾驶模式：故事圣经出稿，等砚秋审阅放行')
+          running.value = false
+          return
+        }
         // 评审闸门：开了就停下等用户 approveCanon()；逐步审批模式强制停
         if (state.value.approvalMode === 'step') {
           state.value.phase = 'awaiting-canon-review'
@@ -1467,6 +1488,14 @@ async function runPipeline() {
         state.value.totalChapters = totalPlanned
         pushLog(`卷纲完成：${state.value.volumes.length} 卷、目标 ${totalPlanned} 章`)
         await persistState()
+        // 砚秋驾驶模式：卷纲出稿先停在她手里
+        if (state.value.driver === 'agent') {
+          state.value.phase = 'awaiting-agent-step'
+          await persistState()
+          pushLog('驾驶模式：卷纲出稿，等砚秋审阅放行')
+          running.value = false
+          return
+        }
         // 逐步审批：卷纲出稿即停靠（resume 重入时 volumes 已在，跳过重建）
         if (state.value.approvalMode === 'step') {
           state.value.phase = 'awaiting-outline-review'
@@ -1487,6 +1516,14 @@ async function runPipeline() {
       pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flatCount} 章`)
       state.value.totalChapters = flatCount
       await persistState()
+      // 砚秋驾驶模式：大纲出稿先停在她手里
+      if (state.value.driver === 'agent') {
+        state.value.phase = 'awaiting-agent-step'
+        await persistState()
+        pushLog('驾驶模式：大纲出稿，等砚秋审阅放行')
+        running.value = false
+        return
+      }
       // 逐步审批：大纲出稿即停靠
       if (state.value.approvalMode === 'step') {
         state.value.phase = 'awaiting-outline-review'
@@ -1946,9 +1983,10 @@ async function runPipeline() {
         await persistState()
       }
 
-      // 逐步审批：每章写完停靠（全书最后一章除外——那走 completed）。
+      // 逐章停靠：仅当用户显式开了 chapterReview（默认关——自主写作是连续写、
+      // 用户随时插话返工，而不是每章停等放行；全书最后一章走 completed）。
       // resume 重入从 chapters.length 继续，成本只是循环重进，安全
-      if (written && state.value.approvalMode === 'step' && i + 1 < state.value.totalChapters) {
+      if (written && state.value.approvalMode === 'step' && state.value.chapterReview && i + 1 < state.value.totalChapters) {
         state.value.phase = 'awaiting-chapter-review'
         await persistState()
         pushLog(`逐步审批：第 ${i + 1} 章写完，停靠等待放行`)
@@ -2017,7 +2055,7 @@ export function useAutoNovel() {
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && !!state.value.seed) ||
-    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase) && !!state.value.seed) ||
+    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review', 'awaiting-agent-step'].includes(state.value.phase) && !!state.value.seed) ||
     // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
     // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
     (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
@@ -2037,7 +2075,7 @@ export function useAutoNovel() {
     return Math.round((avg * remaining) / 1000)
   })
 
-  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean; approvalMode?: 'step' | 'auto' }) {
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean; chapterReview?: boolean; approvalMode?: 'step' | 'auto'; driver?: 'pipeline' | 'agent' }) {
     if (!canStart.value) return
     // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
     // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
@@ -2090,6 +2128,8 @@ export function useAutoNovel() {
       retriesPerChapter: options?.retriesPerChapter ?? 3,
       reviewCanon: options?.reviewCanon ?? false,
       volumeReview: options?.volumeReview ?? false,
+      chapterReview: options?.chapterReview ?? false,
+      driver: options?.driver ?? 'pipeline',
       approvalMode: options?.approvalMode ?? 'step',
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
@@ -2192,12 +2232,21 @@ export function useAutoNovel() {
     pushLog(`卷间停靠检阅已${enabled ? '开启' : '关闭'}`)
   }
 
+  /** 逐章停靠开关：关掉时若正停在章级停靠态，立即放行续跑（对称 setApprovalMode 的 auto 释放）。 */
+  async function setChapterReview(enabled: boolean) {
+    state.value.chapterReview = enabled
+    await persistState()
+    pushLog(`逐章停靠检阅已${enabled ? '开启' : '关闭'}`)
+    if (!enabled && state.value.phase === 'awaiting-chapter-review') await resume()
+  }
+
   /** 权限模式即时切换：step=逐步审批，auto=完全访问。停靠在审批 gate 上时切 auto 立即放行。 */
   async function setApprovalMode(mode: 'step' | 'auto') {
     state.value.approvalMode = mode
     if (mode === 'auto') {
       state.value.reviewCanon = false
       state.value.volumeReview = false
+      state.value.chapterReview = false
     }
     await persistState()
     pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : '完全访问（全自动）'}`)
@@ -2358,6 +2407,7 @@ export function useAutoNovel() {
     applyChapterDraft,
     approveVolume,
     setVolumeReview,
+    setChapterReview,
     setApprovalMode,
     authorSetting,
     deriveCanonFromProse,

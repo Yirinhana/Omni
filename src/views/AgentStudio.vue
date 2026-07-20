@@ -15,7 +15,7 @@
               <span class="mini-progress-bar"><span class="mini-progress-fill" :style="{ width: Math.round(state.progress * 100) + '%' }"></span></span>
               <span class="progress-pct">{{ Math.round(state.progress * 100) }}%</span>
             </span>
-            <span v-if="sessionCost > 0" class="cost-chip" title="本次累计 API 花费">· 已花 ¥{{ sessionCost.toFixed(2) }}</span>
+            <span v-if="sessionCost > 0" class="cost-chip" :title="costBreakdownText">· 已花 ¥{{ sessionCost.toFixed(2) }}</span>
           </template>
           <template v-else>
             <span>还没开书 · 跟砚秋说一句话就行</span>
@@ -58,20 +58,10 @@
           <template v-else>
           <div class="load-more-hint" v-if="hasMoreMessages">上拉查看更早的对话</div>
           <template v-for="m in visibleMessages" :key="m.id">
-            <!-- 工具日志条：note + tool 字段，紧凑展示，不走普通气泡 -->
-            <div class="tool-log" :class="`tool-log--${m.tool!.status}`" v-if="m.role === 'note' && m.tool">
-              <svg v-if="m.tool.status === 'ok'" class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-              <svg v-else-if="m.tool.status === 'rejected'" class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="8" y1="16" x2="16" y2="8"/></svg>
-              <svg v-else class="tool-log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-              <span class="tool-log-name">{{ m.tool.name }}</span>
-              <span class="tool-log-detail" :title="m.tool.detail">{{ m.tool.detail.length > 80 ? m.tool.detail.slice(0, 80) + '…' : m.tool.detail }}</span>
-              <span class="tool-log-files" v-if="m.tool.files?.length">
-                <span class="file-chip" v-for="f in m.tool.files" :key="f">{{ f }}</span>
-              </span>
-              <button class="msg-delete-btn" title="删除这条" @click="chat.removeMessage(m.id)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg>
-              </button>
-            </div>
+            <!-- 工作单状态机卡：note + plan 字段 -->
+            <PlanStateCard v-if="m.role === 'note' && m.plan" :plan="m.plan" />
+            <!-- 工具日志卡：note + tool 字段，现代 agent 日志（进行中/耗时/文件变更） -->
+            <ToolLogCard v-else-if="m.role === 'note' && m.tool" :tool="m.tool" @delete="chat.removeMessage(m.id)" />
 
             <div class="msg" :class="msgClass(m)" v-else>
               <div class="msg-label" v-if="m.role === 'assistant'">
@@ -120,16 +110,24 @@
                 停止
               </button>
             </div>
-            <div class="msg-bubble" v-if="chat.streamingText.value">
-              <span class="msg-text" v-html="renderMdLite(chat.streamingText.value)"></span>
-            </div>
-            <div class="msg-bubble" v-else>
-              {{ chat.activeToolLabel.value ? `正在${chat.activeToolLabel.value}` : '思考中' }}
-              <span class="typing-indicator">
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
-              </span>
+            <div class="msg-bubble">
+              <div class="busy-tool-line" v-if="chat.activeToolLabel.value">
+                正在{{ chat.activeToolLabel.value }}
+                <span class="typing-indicator">
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                </span>
+              </div>
+              <span class="msg-text" v-if="chat.streamingText.value" v-html="renderMdLite(chat.streamingText.value)"></span>
+              <template v-else-if="!chat.activeToolLabel.value">
+                思考中
+                <span class="typing-indicator">
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                </span>
+              </template>
             </div>
           </div>
           </template>
@@ -171,7 +169,7 @@
               </button>
               <input ref="styleFileInput" type="file" accept=".txt,.md,text/plain,text/markdown" style="display:none" @change="onStyleFile" />
               <div class="toolbar-spacer"></div>
-              <button class="approval-pill" :class="{ auto: approvalMode === 'auto' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '全自动：点击切回逐步审批' : '逐步审批：圣经/大纲/每章都会停下等你过目，点击切完全访问'">
+              <button class="approval-pill" :class="{ auto: approvalMode === 'auto' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '全自动：点击切回逐步审批' : '逐步审批：圣经/大纲等大方向停下等你过目，章节连续写、可随时插话返工，点击切完全访问'">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 {{ approvalMode === 'auto' ? '完全访问' : '逐步审批' }}
               </button>
@@ -193,7 +191,8 @@
                   <router-link class="model-item model-item-more" to="/config" @click="modelMenuOpen = false">更多设置…</router-link>
                 </div>
               </div>
-              <button class="send-btn-round" :disabled="chat.busy.value || !draft.trim()" @click="send" aria-label="发送">
+              <!-- busy 不禁用：砚秋工具链跑着时公子可随时插话（sendUserMessage 会打断当前链条接新指令） -->
+              <button class="send-btn-round" :disabled="!draft.trim()" @click="send" aria-label="发送">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
               </button>
             </div>
@@ -375,6 +374,8 @@ import { formatCardsForPrompt, formatStatusForPrompt, type StoryCanon, type Stor
 import { canonToRosterText } from '@/utils/canonRoster'
 import { formatWorldStateForPrompt } from '@/prompts/agents/longform'
 import ChapterDrawModal from '@/components/ChapterDrawModal.vue'
+import ToolLogCard from '@/components/agent/ToolLogCard.vue'
+import PlanStateCard from '@/components/agent/PlanStateCard.vue'
 import { usePanelWidth, restorePanelWidth } from '@/composables/usePanelWidth'
 
 // 资产预览文本化：直接给公子看可读文本，不看 JSON（复用喂 prompt 的现成格式化）
@@ -414,6 +415,14 @@ const state = auto.state
 /** 本次累计已花费（元），供顶栏成本片。 */
 const sessionCost = computed(() => projectStore.apiUsage.estimatedCost)
 
+/** 成本片 tooltip：分模型消耗明细（定价表命中的模型才单列，其余并入全局单价） */
+const costBreakdownText = computed(() => {
+  const byModel = projectStore.apiUsage.byModel || {}
+  const lines = Object.entries(byModel).map(([m, u]) =>
+    `${m}：¥${u.cost.toFixed(3)}（${u.promptTokens + u.completionTokens} tok）`)
+  return lines.length ? `本次累计 API 花费\n${lines.join('\n')}` : '本次累计 API 花费'
+})
+
 /** seed 确认卡的成本/时长预估（按当前模型单价）。 */
 function seedEstimateText(seed: { targetChapters?: number; targetWordsPerChapter?: number }): string {
   const u = projectStore.apiUsage
@@ -428,7 +437,7 @@ const isRunning = auto.isRunning
 const canResume = auto.canResume
 const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
 
-// 权限模式：默认逐步审批（一章一停、一设定一停），完全访问才全自动
+// 权限模式：默认逐步审批（大方向停靠：圣经/大纲；章节默认连续写，用户随时插话返工），完全访问才全自动
 const approvalMode = computed(() => state.value.approvalMode || 'step')
 async function toggleApproval() {
   const next = approvalMode.value === 'auto' ? 'step' : 'auto'
@@ -476,9 +485,9 @@ const assetsResize = usePanelWidth({
   edge: 'left'
 })
 
-/** 近期变更：从消息里过滤带 tool.files 的 note，最近 5 条，新→旧。 */
+/** 近期变更：从消息里过滤带 tool.files 的已完成 note，最近 5 条，新→旧。 */
 const recentToolChanges = computed(() => {
-  const list = chat.messages.value.filter(m => m.role === 'note' && m.tool?.files?.length)
+  const list = chat.messages.value.filter(m => m.role === 'note' && m.tool?.files?.length && m.tool.status !== 'running')
   return list.slice(-5).reverse()
 })
 
@@ -520,11 +529,14 @@ const PHASE_TEXT: Record<string, string> = {
   'awaiting-canon-review': '圣经待检阅', 'planning-outline': '规划卷纲',
   'expanding-volume': '展开章纲', 'writing-chapters': '逐章写作',
   'awaiting-volume-review': '本卷待检阅', completed: '已完本',
+  'awaiting-bible-review': '圣经待检阅', 'awaiting-outline-review': '大纲待检阅',
+  'awaiting-chapter-review': '本章待放行', 'awaiting-agent-step': '砚秋审阅中',
   error: '出错', 'insufficient-balance': '余额不足', paused: '已暂停'
 }
 const phaseText = computed(() => PHASE_TEXT[state.value.phase] || state.value.phase)
 const showProgress = computed(() => state.value.phase !== 'idle' && state.value.phase !== 'completed')
-const isAwaitingReview = computed(() => state.value.phase.startsWith('awaiting'))
+// awaiting-agent-step 是等砚秋审阅（她驾驶），不是等公子放行，不算在内
+const isAwaitingReview = computed(() => state.value.phase.startsWith('awaiting') && state.value.phase !== 'awaiting-agent-step')
 
 // 发车后过程可视化：最新活动日志 + 每秒跳动的计时器（证明没卡死）+ ETA
 const latestLog = computed(() => {
@@ -1140,8 +1152,7 @@ onUnmounted(() => {
   transition: opacity 0.15s, background 0.15s, color 0.15s;
 }
 .msg-delete-btn svg { width: 12px; height: 12px; }
-.msg-bubble:hover .msg-delete-btn,
-.tool-log:hover .msg-delete-btn { opacity: 0.6; }
+.msg-bubble:hover .msg-delete-btn { opacity: 0.6; }
 .msg-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
 .msg--user .msg-bubble {
   background: var(--chat-user-bg);
@@ -1303,25 +1314,6 @@ onUnmounted(() => {
 }
 
 /* 工具日志条：紧凑一行，不是气泡 */
-.tool-log {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(720px, 100%);
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 5px 10px;
-  font-size: 12px;
-  color: var(--text-muted);
-  border-left: 2px solid var(--border);
-  align-self: flex-start;
-  animation: msg-appear 0.3s ease;
-}
-.tool-log-icon { width: 14px; height: 14px; flex-shrink: 0; }
-.tool-log-name { font-family: var(--font-mono); flex-shrink: 0; color: var(--text-secondary); }
-.tool-log .msg-delete-btn { position: static; flex-shrink: 0; margin-left: auto; }
-.tool-log-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-log-files { display: inline-flex; gap: 4px; max-width: 42%; overflow: hidden; flex-shrink: 1; }
 .file-chip {
   font-size: 11px;
   padding: 1px 8px;
@@ -1337,12 +1329,14 @@ onUnmounted(() => {
   color: var(--accent);
 }
 .file-chip.clickable:hover { background: var(--accent-subtle); }
-.tool-log--ok { border-left-color: var(--success); }
-.tool-log--ok .tool-log-icon { color: var(--success); }
-.tool-log--rejected { border-left-color: var(--warning); }
-.tool-log--rejected .tool-log-icon { color: var(--warning); }
-.tool-log--error { border-left-color: var(--danger); }
-.tool-log--error .tool-log-icon { color: var(--danger); }
+
+/* busy 气泡里的"正在××"行 */
+.busy-tool-line {
+  font-size: 12px;
+  color: var(--accent);
+  margin-bottom: 4px;
+  font-family: var(--font-serif);
+}
 
 /* 空对话居中问候 */
 .empty-greeting {

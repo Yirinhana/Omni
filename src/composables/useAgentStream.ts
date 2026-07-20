@@ -14,6 +14,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invokeAgentStream } from '@/api/llm'
 import { cancelLlmStream } from '@/api/ipc'
 import { useProjectStore } from '@/stores/project'
+import { useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
 
 export interface AgentStreamResult {
   success: boolean
@@ -236,10 +237,12 @@ export function useAgentStream() {
             isStreaming.value = false
             if (maxTotalHandle) clearTimeout(maxTotalHandle)
             if (idleHandle) clearTimeout(idleHandle)
-            // ★ 全局 token 统计
+            // ★ 全局 token 统计（附带角色配置的模型名，供分模型定价；store 未就绪不拖累统计）
             try {
               const projectStore = useProjectStore()
-              if (event.payload.usage) projectStore.addApiUsage(event.payload.usage)
+              let roleModel: string | undefined
+              try { roleModel = useFactoryConfigStore().config.roles[role as FactoryRoleKey]?.model } catch { /* pinia 未就绪 */ }
+              if (event.payload.usage) projectStore.addApiUsage({ ...event.payload.usage, model: roleModel })
             } catch (e) {
               console.warn('[useAgentStream] 统计 usage 失败:', e)
             }

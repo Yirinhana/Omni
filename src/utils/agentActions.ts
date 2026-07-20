@@ -1,5 +1,7 @@
 // 主理人 JSON action 协议：LLM 每轮输出 { reply, action?, options? }，
 // 这里做宽容解析 + 白名单校验。解析失败永远降级为纯文本 reply，不炸对话。
+import { validatePlanArgs } from './agentPlan'
+import { parseLooseNumber } from './seedSynthesis'
 import { extractJsonFromText } from './sceneAuditParser'
 import { filterThinkingContent } from './productionParsers'
 import { extractReplySoFar } from './streamingReply'
@@ -9,6 +11,7 @@ export type AgentActionName =
   | 'pause_pipeline'
   | 'resume_pipeline'
   | 'cancel_pipeline'
+  | 'advance_pipeline'
   | 'inject_viewpoint'
   | 'remove_viewpoint'
   | 'update_canon'
@@ -30,6 +33,8 @@ export type AgentActionName =
   | 'switch_profile'
   | 'archive_book'
   | 'set_approval_mode'
+  | 'update_plan'
+  | 'set_chapter_review'
   | 'draw_chapter'
   | 'rewrite_chapter'
   | 'undo_chapter'
@@ -41,12 +46,12 @@ export type AgentActionName =
   | 'import_skill'
 
 const ACTION_NAMES: readonly string[] = [
-  'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
+  'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'author_setting', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
+  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
 ]
 
 /** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
@@ -60,6 +65,67 @@ export function shouldAutoPackageBook(text: string): boolean {
   const explicitPackage = /(上架|投稿|成品)?包装(一下|一套|这本书?|成品)?/.test(value)
   const creationVerb = /(写|生成|做|拟|起|取|来|搞|整|弄|创作|准备|配).{0,8}(简介|文案|书名|标题|标签)/.test(value)
   return explicitPackage || creationVerb
+}
+
+/**
+ * "第 N 章重写…"指令解析：命中最常见的返工句式才返回，否则 null（不误代劳）。
+ * instruction 取"重写"后面的要求文字（可省）。
+ */
+export function parseRewriteCommand(text: string): { number: number; instruction?: string } | null {
+  const t = (text || '').trim()
+  if (!/重写/.test(t)) return null
+  const m = t.match(/第\s*([0-9一二两三四五六七八九十百千万零]+)\s*章/)
+  if (!m) return null
+  const n = /^\d+$/.test(m[1]) ? Number(m[1]) : parseLooseNumber(m[1])
+  if (!n || n < 1) return null
+  // 指令文字："重写"后面的要求；先把"第 N 章"摘掉，避免把章号本身当指令（"重写第 3 章"→无指令）
+  const stripped = t.replace(/第\s*[0-9一二两三四五六七八九十百千万零]+\s*章/, '')
+  const instr = stripped.match(/重写[一遍下次]*[：:，,]?\s*(.+)$/)?.[1]?.trim()
+  return { number: n, instruction: instr && instr.length >= 2 ? instr : undefined }
+}
+
+/**
+ * "把 X 记进本书档案/记住 X"指令解析：必须带"档案"二字或"记住"起笔才返回。
+ * 本书/这本书→book，东家→global，只说"记住"→global。
+ */
+export function parseRememberCommand(text: string): { text: string; scope: 'global' | 'book' } | null {
+  const t = (text || '').trim()
+  const m = t.match(/把[“"「]([^”"」]{2,120}?)[”"」]记(?:进|到|入)(本书|这本书|此书|东家)?档案/)
+    || t.match(/把([^，。；]{2,120}?)记(?:进|到|入)(本书|这本书|此书|东家)?档案/)
+  if (m) {
+    const scope = /本书|这本书|此书/.test(m[2] || '') ? 'book' as const : 'global' as const
+    return { text: m[1].trim(), scope }
+  }
+  const m2 = t.match(/记住[：:]?[“"「]?([^”"」，。]{2,120}?)[”"」]?(?:$|，|。|；)/)
+  if (m2) return { text: m2[1].trim(), scope: 'global' }
+  return null
+}
+
+/**
+ * 指令里的事行动词 → 候选工具（带参数提示）。督促空口应承时把"该用哪个工具、怎么填参数"
+ * 直接告诉她——真机实测她空口多半不是不想调，是不知道该调哪个（M3/DeepSeek 同病）。
+ */
+export function suggestToolsForCommand(text: string): string[] {
+  const t = text || ''
+  const out: string[] = []
+  const add = (cond: boolean, hint: string) => { if (cond) out.push(hint) }
+  add(/重写/.test(t), 'rewrite_chapter（args: { number: 章号, instruction?: "重写要求" }）')
+  add(/抽[卡稿]/.test(t), 'draw_chapter（args: { number: 章号, count?: 1-3 }）')
+  add(/读第|读一?下/.test(t), 'read_chapter（args: { number: 章号 }）')
+  add(/搜|查/.test(t), 'web_search（args: { query: "搜索词" }），细读用 web_fetch（args: { url }）')
+  add(/记进?本书|记.*档案|记住/.test(t), 'remember（args: { text: "要记的内容", scope: "book"=本书档案 / "global"=东家档案 }）')
+  add(/删除|删掉/.test(t), 'delete_book（args: { id: 藏本书库里的书 id }）')
+  add(/导出/.test(t), 'export_book（args: { id? }，不给 id 导出当前书）')
+  add(/归档/.test(t), 'archive_book（无参数，归档当前书）')
+  add(/暂停|停下|先停|掐停/.test(t), 'pause_pipeline（无参数，当前章写完后停下）')
+  add(/继续写|续写|接着写/.test(t), 'resume_pipeline（无参数）')
+  add(/停止|停掉/.test(t), 'cancel_pipeline（无参数，系统会让公子二次确认）')
+  add(/驾驶|推进|advance/.test(t), 'advance_pipeline（无参数，驾驶管线推进一步）')
+  add(/开[一的本新]*书|落[下棵]?种|发车/.test(t), 'set_seed（args: { seed: { seedSentence, genre, targetChapters, marketStyle? } }）')
+  add(/包装|简介|书名|标签/.test(t), 'package_book（无参数，生成简介/书名/标签）')
+  add(/导入/.test(t), 'import_skill / import_style（args: { path: 绝对路径 }）')
+  add(/改书名|改名/.test(t), 'rename_book（args: { title, id? }）')
+  return [...new Set(out)]
 }
 
 /** draw_chapter 一次最多抽几稿（history 校验 + useAutoNovel 并行上限对齐） */
@@ -132,6 +198,10 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'set_approval_mode':
       return ['step', 'auto'].includes(String(args.mode)) ? null : 'set_approval_mode 的 mode 必须是 step 或 auto'
+    case 'update_plan':
+      return validatePlanArgs(args.goal, args.steps)
+    case 'set_chapter_review':
+      return typeof args.enabled === 'boolean' ? null : 'set_chapter_review 的 enabled 必须是布尔值'
     case 'set_volume_review':
       return typeof args.enabled === 'boolean' ? null : 'set_volume_review 的 enabled 必须是布尔值'
     case 'add_skill': {
@@ -166,7 +236,9 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? null : 'read_chapter 的 number 必须是 ≥1 的整数'
     }
     case 'remember':
-      return typeof args.text === 'string' && args.text.trim() ? null : 'remember 缺少 text'
+      if (typeof args.text !== 'string' || !args.text.trim()) return 'remember 缺少 text'
+      if (args.scope !== undefined && !['global', 'book'].includes(String(args.scope))) return 'remember 的 scope 必须是 global（东家档案）或 book（本书档案）'
+      return null
     case 'forget':
       return typeof args.id === 'string' && args.id.trim() ? null : 'forget 缺少 id'
     case 'switch_profile':
@@ -322,7 +394,12 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
   const rawAction = data.action as { name?: unknown; args?: unknown } | null | undefined
   if (rawAction && typeof rawAction === 'object') {
     const name = String(rawAction.name || '')
-    const args = (rawAction.args && typeof rawAction.args === 'object') ? rawAction.args as Record<string, unknown> : {}
+    let args = (rawAction.args && typeof rawAction.args === 'object') ? rawAction.args as Record<string, unknown> : {}
+    // set_seed 宽容归一：模型爱把 seed 字段扁平给出（少一层嵌套少一分错），这里收拢成嵌套结构
+    if (name === 'set_seed' && !args.seed && typeof args.seedSentence === 'string') {
+      const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } = args
+      args = { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } }
+    }
     const problem = validateAction(name, args)
     if (problem) turn.problems.push(problem)
     else turn.action = { name: name as AgentActionName, args }

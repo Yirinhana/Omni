@@ -96,3 +96,41 @@ describe('switchProfile', () => {
     expect(out.profiles.newperson).toEqual([])
   })
 })
+
+// ── 本书档案（书籍级记忆层）──
+import { addBookMemory, removeBookMemory, findBookMemory, formatBookMemoryForPrompt } from './agentMemory'
+
+describe('本书档案（书籍级记忆）', () => {
+  const empty: MemoryStore = { activeProfile: 'default', profiles: { default: [] } }
+
+  it('加/查/删本书记忆，旧数据无 books 字段也安全', () => {
+    let s = addBookMemory(empty, 'book_1', '第三章起主角失明')
+    expect(s.books?.book_1?.length).toBe(1)
+    const id = s.books!.book_1[0].id
+    expect(findBookMemory(s, 'book_1', id)?.text).toBe('第三章起主角失明')
+    s = removeBookMemory(s, 'book_1', id)
+    expect(s.books?.book_1?.length).toBe(0)
+    expect(findBookMemory(s, 'book_1', id)).toBeNull()
+  })
+
+  it('书籍之间隔离：book_2 看不到 book_1 的记忆', () => {
+    const s = addBookMemory(empty, 'book_1', '无cp')
+    expect(formatBookMemoryForPrompt(s, 'book_1')).toContain('无cp')
+    expect(formatBookMemoryForPrompt(s, 'book_2')).toBe('')
+    expect(formatBookMemoryForPrompt(s, null)).toBe('')
+  })
+
+  it('同书重复文本不重复记', () => {
+    let s = addBookMemory(empty, 'book_1', '无cp')
+    s = addBookMemory(s, 'book_1', '无cp')
+    expect(s.books?.book_1?.length).toBe(1)
+  })
+
+  it('本书档案与东家档案互不干扰', () => {
+    let s = addMemory(empty, 'default', '公子喜欢西幻')
+    s = addBookMemory(s, 'book_1', '主角姓林')
+    expect(formatMemoryForPrompt(s)).toContain('公子喜欢西幻')
+    expect(formatMemoryForPrompt(s)).not.toContain('主角姓林')
+    expect(formatBookMemoryForPrompt(s, 'book_1')).toContain('主角姓林')
+  })
+})

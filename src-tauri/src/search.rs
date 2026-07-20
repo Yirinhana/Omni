@@ -24,7 +24,7 @@ async fn fallback_proxy_url() -> Option<String> {
 }
 
 async fn run_curl(args: &[&str]) -> std::io::Result<std::process::Output> {
-    let direct = tokio::process::Command::new("curl").args(args).output().await?;
+    let direct = curl_command(args).output().await?;
     if direct.status.success() {
         return Ok(direct);
     }
@@ -32,11 +32,20 @@ async fn run_curl(args: &[&str]) -> std::io::Result<std::process::Output> {
         return Ok(direct);
     };
     tracing::debug!(target = "omni::search", %proxy, "direct curl failed; retrying through configured compatibility proxy");
-    tokio::process::Command::new("curl")
-        .args(["-x", proxy.as_str()])
-        .args(args)
-        .output()
-        .await
+    curl_command(&[&["-x", proxy.as_str()], args].concat()).output().await
+}
+
+/// 构造 curl Command：Windows 下隐藏弹出的控制台窗口。
+fn curl_command(args: &[&str]) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.args(args);
+    // Windows: 防止 curl.exe 弹出黑色控制台窗口（tokio::process::Command 自带 creation_flags）
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 #[tauri::command]

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { loadScriptFactoryState, saveScriptFactoryState } from '@/api/ipc'
+import { estimateCallCost, priceForModel } from '@/utils/modelPricing'
 import type { Outline, PhaseType } from '@/types'
 
 export interface MonitorReport {
@@ -22,10 +23,12 @@ export interface ApiUsage {
   completionTokens: number
   totalTokens: number
   budget: number
-  // 单位：元 / 1K tokens
+  // 单位：元 / 1K tokens（无模型单价时的全局回落单价，设置页可改）
   promptPrice: number
   completionPrice: number
   estimatedCost: number
+  /** 分模型消耗（按 modelPricing 定价表计费；未收录模型走全局单价，不入此表） */
+  byModel?: Record<string, { promptTokens: number; completionTokens: number; cost: number }>
 }
 
 export interface ChapterUsage {
@@ -196,7 +199,7 @@ export const useProjectStore = defineStore('project', () => {
   }
 
   // 监听变化自动保存
-  watch([currentSeedPrompt, settingFiles, battleLog, generatedScript, scriptScore, scriptRound, architectContent, lastCriticContent, lastAuditorContent, timeline, allRounds, runningPhase, archCurrentVersion, criticHistory, streamingRole, streamingTaskId, fullScriptApproved, authorName], saveToFile, { deep: true })
+  watch([currentSeedPrompt, settingFiles, battleLog, generatedScript, scriptScore, scriptRound, architectContent, lastCriticContent, lastAuditorContent, timeline, allRounds, runningPhase, archCurrentVersion, criticHistory, streamingRole, streamingTaskId, fullScriptApproved, authorName, apiUsage, chapterUsage], saveToFile, { deep: true })
 
   const monitorReports = ref<MonitorReport[]>([])
   const latestMonitor = computed(() => monitorReports.value.length > 0 ? monitorReports.value[monitorReports.value.length - 1] : null)
@@ -326,13 +329,26 @@ export const useProjectStore = defineStore('project', () => {
     const promptTokens = Number(usage.prompt_tokens ?? usage.promptTokens ?? 0)
     const completionTokens = Number(usage.completion_tokens ?? usage.completionTokens ?? 0)
     const totalTokens = Number(usage.total_tokens ?? usage.totalTokens ?? (promptTokens + completionTokens))
-    const promptCost = (promptTokens / 1000) * apiUsage.value.promptPrice
-    const completionCost = (completionTokens / 1000) * apiUsage.value.completionPrice
-    const estimatedCost = promptCost + completionCost
+    const model = typeof usage.model === 'string' ? usage.model : null
+    // 分模型定价：定价表命中按模型价算，未命中回落全局单价（设置页）
+    const estimatedCost = estimateCallCost(model, promptTokens, completionTokens, {
+      promptPer1K: apiUsage.value.promptPrice,
+      completionPer1K: apiUsage.value.completionPrice
+    })
     apiUsage.value.promptTokens += promptTokens
     apiUsage.value.completionTokens += completionTokens
     apiUsage.value.totalTokens += totalTokens
     apiUsage.value.estimatedCost += estimatedCost
+    if (model && priceForModel(model)) {
+      const byModel = { ...(apiUsage.value.byModel || {}) }
+      const cur = byModel[model] || { promptTokens: 0, completionTokens: 0, cost: 0 }
+      byModel[model] = {
+        promptTokens: cur.promptTokens + promptTokens,
+        completionTokens: cur.completionTokens + completionTokens,
+        cost: cur.cost + estimatedCost
+      }
+      apiUsage.value.byModel = byModel
+    }
     if (chapterInfo) {
       chapterUsage.value.push({
         index: chapterInfo.index,

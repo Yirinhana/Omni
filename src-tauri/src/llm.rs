@@ -248,6 +248,9 @@ pub fn invoke_llm_stream(
         };
         if let Some(obj) = req_json.as_object_mut() {
             obj.insert("stream".to_string(), serde_json::json!(true));
+            // ★ 让 OpenAI 兼容流在末包返回 usage（DeepSeek/MiniMax 均支持 stream_options.include_usage）。
+            // 没有它 usage 恒为 null，token 统计与分模型定价从未真正工作（2026-07-20 真机排查）。
+            obj.insert("stream_options".to_string(), serde_json::json!({"include_usage": true}));
             obj.insert("model".to_string(), serde_json::json!(provider_model));
             // ★ 移除前端传来的 thinking 控制字段（已用于 provider 路由决策）
             obj.remove("thinking");
@@ -344,6 +347,8 @@ async fn call_minimax_stream(
 
     let mut req = request.clone();
     req["stream"] = serde_json::Value::Bool(true);
+    // 同流式主路径：末包带 usage，供 token 统计与分模型定价
+    req["stream_options"] = serde_json::json!({"include_usage": true});
 
     // ★ cap max_tokens 根据 provider 模型上限
     // MiniMax-M2.7: max 196608, DeepSeek V4 Pro: max 393216

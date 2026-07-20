@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions, shouldAutoPackageBook, isExternalActionAllowed } from './agentActions'
+import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions, shouldAutoPackageBook, isExternalActionAllowed, parseRewriteCommand, parseRememberCommand } from './agentActions'
 
 describe('escapeControlCharsInJsonStrings', () => {
   it('转义字符串内的裸换行/制表符，字符串外不动', () => {
@@ -356,5 +356,61 @@ describe('parseAgentTurn JSON 抢救', () => {
     expect(t.reply.startsWith('{')).toBe(false)
     // 裸换行现在会被修复后完整解析（优于旧的 salvage 只救 reply），reply 干净、无原始花括号
     expect(t.reply).toBe('第一行\n第二行要点')
+  })
+})
+
+describe('validateAction 新工具（update_plan / set_chapter_review）', () => {
+  it('update_plan：立单需 goal + 非空 steps；空 steps 收单放行', () => {
+    expect(validateAction('update_plan', { goal: '调研题材', steps: ['搜', '读', '总结'] })).toBeNull()
+    expect(validateAction('update_plan', { steps: [] })).toBeNull()
+    expect(validateAction('update_plan', { steps: ['搜'] })).toMatch(/goal/)
+    expect(validateAction('update_plan', { goal: 'x' })).toMatch(/steps/)
+  })
+
+  it('set_chapter_review：enabled 必须是布尔值', () => {
+    expect(validateAction('set_chapter_review', { enabled: true })).toBeNull()
+    expect(validateAction('set_chapter_review', { enabled: 'true' })).toMatch(/布尔/)
+  })
+
+  it('parseAgentTurn 能完整解析带 update_plan 的一轮', () => {
+    const raw = '{"reply":"先立个单子。","action":{"name":"update_plan","args":{"goal":"调研","steps":["搜题材","读两篇","给建议"]}},"options":[]}'
+    const t = parseAgentTurn(raw)
+    expect(t.action?.name).toBe('update_plan')
+    expect(t.problems).toEqual([])
+  })
+})
+
+describe('parseRewriteCommand', () => {
+  it('标准返工句式', () => {
+    expect(parseRewriteCommand('第 1 章重写一遍：开头三百字内直接进冲突，别铺环境'))
+      .toEqual({ number: 1, instruction: '开头三百字内直接进冲突，别铺环境' })
+    expect(parseRewriteCommand('重写第 3 章')).toEqual({ number: 3, instruction: undefined })
+  })
+  it('中文数字章号', () => {
+    expect(parseRewriteCommand('第十二章重写，打斗写激烈些')?.number).toBe(12)
+  })
+  it('非重写/无章号 → null', () => {
+    expect(parseRewriteCommand('第 1 章写得怎么样？')).toBeNull()
+    expect(parseRewriteCommand('全部重写一遍')).toBeNull()
+    expect(parseRewriteCommand('随便聊聊')).toBeNull()
+  })
+})
+
+describe('parseRememberCommand', () => {
+  it('记进本书档案 → book', () => {
+    expect(parseRememberCommand('把"这本书无cp，主角不谈恋爱"记进本书档案'))
+      .toEqual({ text: '这本书无cp，主角不谈恋爱', scope: 'book' })
+    expect(parseRememberCommand('把第三章起主角失明记到这本书档案')?.scope).toBe('book')
+  })
+  it('记进东家档案 → global', () => {
+    expect(parseRememberCommand('把公子喜欢西幻记进东家档案'))
+      .toEqual({ text: '公子喜欢西幻', scope: 'global' })
+  })
+  it('记住 X → global', () => {
+    expect(parseRememberCommand('记住：公子讨厌卡文的老套桥段'))
+      .toEqual({ text: '公子讨厌卡文的老套桥段', scope: 'global' })
+  })
+  it('不含档案/记住 → null', () => {
+    expect(parseRememberCommand('这本书无cp挺好的')).toBeNull()
   })
 })
