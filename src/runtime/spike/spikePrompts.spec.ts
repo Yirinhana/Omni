@@ -16,6 +16,7 @@ import {
   buildRevisionVerificationRequest,
   buildReviewRequest,
   buildRoleSimulationRequest,
+  buildTerminalStyleRepairRequest,
   type SpikePriorChapter
 } from './spikePrompts'
 import { SPIKE_SAMPLE_BOOK } from './spikeSample'
@@ -632,5 +633,36 @@ describe('spike prompt isolation', () => {
     })
     expect(repair.messages[0].content).toContain('【返修合规核验】')
     expect(repair.messages[0].content).toContain('回执与正文不一致')
+  })
+
+  it('终末句式清污只点名硬闸违例句并要求其余逐字保留', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const request = buildTerminalStyleRepairRequest(chapter.index, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '完整正文。'.repeat(400),
+      summary: '留下锈样',
+      changes: ['保存锈样'],
+      claims: [],
+      revisionReceipts: [{ code: 'KNOWLEDGE_BOUNDARY', applied: true, evidence: '只保留锈迹表象' }]
+    }, [{
+      severity: 'high',
+      code: 'AI_CONTRAST_FRAME',
+      evidence: '他不是命运的旁观者，而是亲手记下锈色的人',
+      message: '出现全局风格规则禁止的否定纠正句式或拆句变体',
+      fix: '直接陈述观察、动作或判断，不使用否定再转折的解释框架'
+    }], primary)
+    const prompt = request.messages[0].content
+
+    expect(request.system).toContain('终末句式清污')
+    expect(prompt).toContain('【硬闸违例句】')
+    expect(prompt).toContain('AI_CONTRAST_FRAME')
+    expect(prompt).toContain('他不是命运的旁观者，而是亲手记下锈色的人')
+    expect(prompt).toContain('直接陈述观察、动作或判断')
+    expect(prompt).toContain('未点名的句子逐字照录，一字不改')
+    expect(prompt).toContain('不得出现"不是……而是……"')
+    // 清污不是返修：不得携带砚秋裁决块，输出结构不含 revisionReceipts
+    expect(prompt).not.toContain('【砚秋裁决】')
+    expect(prompt.split('【输出结构】')[1]).not.toContain('revisionReceipts')
   })
 })

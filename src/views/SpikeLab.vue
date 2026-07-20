@@ -7,6 +7,9 @@
         <p>《全城都忘了第十三天》 · 五章固定风险样本</p>
       </div>
       <div class="header-actions">
+        <button class="icon-button" title="回主界面" @click="goHome">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        </button>
         <button class="icon-button" title="打开实验报告" :disabled="!report" @click="revealReport">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
         </button>
@@ -145,7 +148,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { openSharedWorkspace, revealSharedFile } from '@/api/ipc'
 import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
 import type { ProviderUnavailableEvent } from '@/runtime/subagents/types'
@@ -165,6 +168,10 @@ import { useFactoryConfigStore } from '@/stores/factoryConfig'
 defineOptions({ name: 'SpikeLab' })
 
 const route = useRoute()
+const router = useRouter()
+
+/** 回主界面（实验台是隐藏路由，此前进来就出不去——真机用户反馈） */
+function goHome() { void router.push('/agent') }
 const factoryConfig = useFactoryConfigStore()
 const running = ref(false)
 const status = ref<'idle' | 'running' | 'completed' | 'failed' | 'cancelled'>('idle')

@@ -536,6 +536,34 @@ export function buildRevisionVerificationRequest(
   )
 }
 
+// 终末句式清污：终末返修稿自身新引入的硬闸违例句（如"不是……而是……"AI 句），
+// 砚秋裁决并未要求重写全文，所以这里只点名消除违例句、其余逐字保留，
+// 避免把已裁决正文再交给一次自由重写（重写会随机换位再生同类句式，不收敛）。
+export function buildTerminalStyleRepairRequest(
+  chapterIndex: number,
+  text: ChapterTextArtifact,
+  findings: SpikeMechanicalArtifact['findings'],
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  const currentCharacters = effectiveCharacters(text.chapter)
+  const minimumCharacters = minimumPublishableChapterCharacters(chapter.targetCharacters)
+  return request(
+    `你是听雪庐史官，执行终末句式清污。终末返修稿已整体通过砚秋末轮裁决，只有程序机械门禁点名的违例句必须消除；其余内容逐字保留，不重述、不润色、不增删任何事件、设定与人物动机。全局文风规则：${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
+    [
+      `【硬闸违例句】\n${json(findings.map(item => ({ code: item.code, evidence: item.evidence, message: item.message, fix: item.fix })))}`,
+      `【当前正文】\n${json(text)}`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。逐条处理【硬闸违例句】：按 fix 把 evidence 点名的句子改写为直接陈述，消除违例句式；未点名的句子逐字照录，一字不改。当前正文去除空白后 ${currentCharacters} 字符；清污稿去除空白后不得少于 ${minimumCharacters} 字符。不得借清污新增解释、真相或作者全知信息。`,
+      CLAIM_INSTRUCTION,
+      CONTRAST_FRAME_BAN,
+      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
 function request(
   system: string,
   prompt: string,

@@ -4,7 +4,7 @@ import type {
 } from '@/utils/structuredResultAdapter'
 import type { AuthorityIndex } from './spikeClaimLedger'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
-import type { SpikePriorChapter } from './spikePrompts'
+import type { SpikeMechanicalArtifact, SpikePriorChapter } from './spikePrompts'
 import { requireChapter } from './spikeSample'
 import {
   chapterTextValidator,
@@ -70,6 +70,17 @@ export const MUST_ELIMINATE_CODES = ['AI_CONTRAST_FRAME']
 
 export function isTerminalHardGate(code: string): boolean {
   return FABRICATION_CODES.includes(code) || MUST_ELIMINATE_CODES.includes(code)
+}
+
+// 终末硬闸命中项：severity 达 blocker/high 且 code 属造假类或 MUST_ELIMINATE 类。
+// terminal-mechanical 检出后由 terminal-style-repair 给一次定向清污机会，
+// quality-gate 对清污后最终正文再跑一次本过滤，仍命中才判死整章。
+export function terminalHardGateFindings(
+  mechanical: SpikeMechanicalArtifact
+): SpikeMechanicalArtifact['findings'] {
+  return mechanical.findings.filter(item => (
+    (item.severity === 'blocker' || item.severity === 'high') && isTerminalHardGate(item.code)
+  ))
 }
 
 export function createSpikeRevisionValidator(

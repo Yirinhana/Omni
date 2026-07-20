@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createSpikeEditedChapterValidator, createSpikeRevisionValidator } from './spikeRevisionValidator'
+import { createSpikeEditedChapterValidator, createSpikeRevisionValidator, terminalHardGateFindings } from './spikeRevisionValidator'
 import { requireChapter } from './spikeSample'
+import type { SpikeMechanicalArtifact } from './spikePrompts'
 import type { ReviewMergeArtifact, RevisionTextArtifact } from './spikeStageSchemas'
 
 function actionProse(paragraphs = 100): string {
@@ -119,5 +120,33 @@ describe('createSpikeRevisionValidator', () => {
     })
 
     expect(result.ok).toBe(true)
+  })
+})
+
+describe('terminalHardGateFindings', () => {
+  function mechanical(findings: SpikeMechanicalArtifact['findings']): SpikeMechanicalArtifact {
+    return {
+      approved: findings.length === 0,
+      findings,
+      stats: { characters: 2300, paragraphs: 36, shortParagraphRatio: 0.5, duplicateParagraphs: 0 }
+    }
+  }
+
+  it('只命中 severity 达 blocker/high 且属硬闸 code 的 finding', () => {
+    const result = terminalHardGateFindings(mechanical([
+      { severity: 'high', code: 'AI_CONTRAST_FRAME', evidence: '不是影子，而是守夜人', message: '否定纠正句式', fix: '直接陈述' },
+      { severity: 'medium', code: 'AI_CONTRAST_FRAME', evidence: '中危同码', message: '否定纠正句式', fix: '直接陈述' },
+      { severity: 'high', code: 'TOO_LONG', evidence: '全文超长', message: '超长', fix: '压缩' },
+      { severity: 'blocker', code: 'KNOWLEDGE_LEAK', evidence: '活体锚', message: '泄密', fix: '删除' }
+    ]))
+
+    expect(result.map(item => item.code)).toEqual(['AI_CONTRAST_FRAME', 'KNOWLEDGE_LEAK'])
+  })
+
+  it('无硬闸命中时返回空数组（清污回路不启动）', () => {
+    expect(terminalHardGateFindings(mechanical([
+      { severity: 'high', code: 'SHORT_PARAGRAPH_RATIO', evidence: '短段偏多', message: '节奏', fix: '合并' }
+    ]))).toEqual([])
+    expect(terminalHardGateFindings(mechanical([]))).toEqual([])
   })
 })

@@ -62,7 +62,9 @@ function responseFor(
   groundingUnsourcedOnce: boolean,
   groundingCalls: { value: number },
   writerDeclaresInvention: boolean,
-  inventionRulingRemove: boolean
+  inventionRulingRemove: boolean,
+  terminalIntroducesContrast: boolean,
+  styleRepairStaysDirty: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -137,11 +139,19 @@ function responseFor(
     }
   }
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
+    const isStyleRepair = system.includes('听雪庐史官') && prompt.includes('【硬闸违例句】')
     const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
     if (isRevision) revisionCalls.value += 1
-    const chapterText = isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
-      ? `${prose()}\n\n他像处理器一样精确计算锈层。`
-      : prose()
+    // 终末返修（本场景第 2 次返修调用）新引入"不是……而是……"硬闸句式；
+    // 清污 stub 默认逐字保留其余正文、只删违例句，styleRepairStaysDirty 时故意清不干净。
+    const contrastText = `${prose()}\n\n他不是命运的旁观者，而是亲手记下锈色的人。`
+    const chapterText = isStyleRepair
+      ? (styleRepairStaysDirty ? contrastText : prose())
+      : isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
+        ? `${prose()}\n\n他像处理器一样精确计算锈层。`
+        : isRevision && terminalIntroducesContrast && revisionCalls.value === 2
+          ? contrastText
+          : prose()
     return {
       chapterIndex: 1,
       title: chapter.title,
@@ -249,7 +259,9 @@ async function setup(
   decisionVerificationRejectOnce = false,
   groundingUnsourcedOnce = false,
   writerDeclaresInvention = false,
-  inventionRulingRemove = false
+  inventionRulingRemove = false,
+  terminalIntroducesContrast = false,
+  styleRepairStaysDirty = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -303,7 +315,9 @@ async function setup(
             groundingUnsourcedOnce,
             groundingCalls,
             writerDeclaresInvention,
-            inventionRulingRemove
+            inventionRulingRemove,
+            terminalIntroducesContrast,
+            styleRepairStaysDirty
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -490,6 +504,48 @@ describe('runSpikeChapter', () => {
     expect(result.report.status).toBe('completed')
     expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
     expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('终末返修新引入 MUST_ELIMINATE 句式时触发一次定向清污，干净后放行提交', async () => {
+    const { result, state, invocations } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // terminal-mechanical 检出 AI_CONTRAST_FRAME 后，清污回路恰好调用一次模型
+    expect(result.report.stages.find(item => item.id === 'terminal-style-repair')?.attemptCount).toBe(1)
+    const repairs = invocations.filter(request => request.messages[0].content.includes('【硬闸违例句】'))
+    expect(repairs).toHaveLength(1)
+    expect(repairs[0].messages[0].content).toContain('AI_CONTRAST_FRAME')
+    expect(repairs[0].messages[0].content).toContain('不是命运的旁观者')
+    // 下游消费的是清污后正文：合规核验、质量门禁与提交全部走新文本
+    expect(result.report.stages.find(item => item.id === 'terminal-verification')?.status).toBe('completed')
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    expect(state?.assets?.chapters[0].finalText.chapter).not.toContain('不是命运的旁观者')
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('终末清污后仍命中硬闸句式时由 quality-gate 判死且不提交', async () => {
+    const { result, state, invocations } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, true, true
+    )
+
+    expect(result.report.status).toBe('failed')
+    // 清污一次为限：模型只被调用一次，复检仍脏即交 quality-gate 判死
+    expect(result.report.stages.find(item => item.id === 'terminal-style-repair')?.attemptCount).toBe(1)
+    expect(invocations.filter(request => request.messages[0].content.includes('【硬闸违例句】'))).toHaveLength(1)
+    const gate = result.report.stages.find(item => item.id === 'quality-gate')
+    expect(gate?.status).toBe('failed')
+    expect(gate?.error).toContain('final mechanical gate rejected chapter 1')
+    expect(gate?.error).toContain('AI_CONTRAST_FRAME')
+    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
+    expect(state?.snapshot.version).toBe(0)
+    expect(state?.assets).toBeNull()
   })
 
   it('返修漏掉裁决回执时在同一轮触发语义修复后再进入复审', async () => {

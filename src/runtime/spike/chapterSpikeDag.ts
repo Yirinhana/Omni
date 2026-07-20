@@ -232,6 +232,7 @@ export interface ChapterSpikeWorkers {
   lastMergeReviews: ChapterDagNode['run']
   terminalRevision: ChapterDagNode['run']
   terminalMechanical: ChapterDagNode['run']
+  terminalStyleRepair: ChapterDagNode['run']
   terminalVerification: ChapterDagNode['run']
   terminalGrounding: ChapterDagNode['run']
   terminalGroundingReconcile: ChapterDagNode['run']
@@ -299,7 +300,8 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('last-merge', '砚秋最终门禁', ['last-continuity', 'last-supervision', 'last-reader', 'last-grounding-reconcile'], workers.lastMergeReviews),
     node('terminal-revision', '终末执行砚秋末轮裁决', ['last-merge'], workers.terminalRevision),
     node('terminal-mechanical', '终末机械复检', ['terminal-revision'], workers.terminalMechanical),
-    node('terminal-verification', '终末返修合规核验', ['terminal-mechanical'], workers.terminalVerification),
+    node('terminal-style-repair', '终末硬闸句式清污', ['terminal-mechanical'], workers.terminalStyleRepair),
+    node('terminal-verification', '终末返修合规核验', ['terminal-style-repair'], workers.terminalVerification),
     node('terminal-grounding', '终末凭证复核', ['terminal-verification'], workers.terminalGrounding),
     node('terminal-grounding-reconcile', '终末程序对账', ['terminal-grounding'], workers.terminalGroundingReconcile),
     node('quality-gate', '末轮确定性质量门禁', ['terminal-grounding-reconcile'], workers.qualityGate),

@@ -31,7 +31,7 @@ import {
 } from './spikeClaimLedger'
 import { inspectSpikeChapter } from './spikeMechanicalReview'
 import { telemetryFromTaskResult } from './spikeMetrics'
-import { createSpikeEditedChapterValidator, createSpikeRevisionValidator, isTerminalHardGate } from './spikeRevisionValidator'
+import { createSpikeEditedChapterValidator, createSpikeRevisionValidator, terminalHardGateFindings } from './spikeRevisionValidator'
 import {
   buildBriefRequest,
   buildBriefRevisionRequest,
@@ -48,6 +48,7 @@ import {
   buildRevisionVerificationRequest,
   buildReviewRequest,
   buildRoleSimulationRequest,
+  buildTerminalStyleRepairRequest,
   type SpikeMechanicalArtifact,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -274,7 +275,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
 
   const groundingStage = (
     stageId: string,
-    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair' | 'terminal-revision'
+    sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair' | 'terminal-revision' | 'terminal-style-repair'
   ) => async (context: SpikeStageContext) => runStructured({
     stageId,
     objective: '凭证官在章内权威范围内逐句提取具体主张',
@@ -1105,6 +1106,28 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         })
       }
     },
+    // 终末硬闸句式清污：终末返修稿自身新引入的 MUST_ELIMINATE/造假类硬闸句式
+    // （如"不是……而是……"AI 句），检得出也要修得了——给一次定向 LLM 清污，
+    // 只消除点名违例句、其余逐字保留；清污稿由 quality-gate 确定性复检，
+    // 仍命中才判死（清污一次为限，防死循环）。无命中或末轮直通时原样透传。
+    terminalStyleRepair: async (context: SpikeStageContext) => {
+      const text = context.get<ChapterTextArtifact>('terminal-revision')
+      if (context.get<ReviewMergeArtifact>('last-merge').approved) return { artifact: text }
+      const hardFindings = terminalHardGateFindings(context.get<SpikeMechanicalArtifact>('terminal-mechanical'))
+      if (hardFindings.length === 0) return { artifact: text }
+      return runStructured({
+        stageId: 'terminal-style-repair',
+        objective: '只消除终末返修稿新引入的硬闸违例句，其余逐字保留',
+        modelRole: 'chronicler',
+        validate: chapterTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumPublishableChapterCharacters(chapter.targetCharacters),
+          authority
+        ),
+        buildRequest: attempt => buildTerminalStyleRepairRequest(chapter.index, text, hardFindings, attempt)
+      })
+    },
     terminalVerification: async (context: SpikeStageContext) => {
       const decision = context.get<ReviewMergeArtifact>('last-merge')
       if (decision.approved) {
@@ -1129,7 +1152,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         buildRequest: attempt => buildRevisionVerificationRequest(
           chapter.index,
           decision,
-          context.get<ChapterTextArtifact>('terminal-revision'),
+          context.get<ChapterTextArtifact>('terminal-style-repair'),
           attempt
         )
       })
@@ -1139,7 +1162,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         return { artifact: context.get<GroundingAuditArtifact>('last-grounding') }
       }
       try {
-        return await groundingStage('terminal-grounding', 'terminal-revision')(context)
+        return await groundingStage('terminal-grounding', 'terminal-style-repair')(context)
       } catch (error) {
         // 终末文本 = 已裁决正文 + 回执核验过的修复句，账本覆盖已由前几轮完成；
         // 终末提取不可用时降级为空提取（写作方申报仍参与对账），不让提取质量波动
@@ -1157,7 +1180,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       if (context.get<ReviewMergeArtifact>('last-merge').approved) {
         return { artifact: context.get<ClaimReconciliation>('last-grounding-reconcile') }
       }
-      const source = context.get<ChapterTextArtifact>('terminal-revision')
+      const source = context.get<ChapterTextArtifact>('terminal-style-repair')
       return {
         artifact: reconcileChapterClaims({
           chapterIndex: chapter.index,
@@ -1172,13 +1195,21 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       }
     },
     qualityGate: async (context: SpikeStageContext) => {
-      const mechanical = context.get<SpikeMechanicalArtifact>('terminal-mechanical')
       // 造假/泄露/逻辑矛盾类，以及用户明令必须消除的 AI 句式（"不是……而是……"），终末硬拦、
       // 绝不放行——磨不掉宁可章节失败也不带病提交（spec 18.3 + 用户务必避免要求）。
       // 其余纯文风瑕疵（节奏、超长）已历两轮返修+终末执行，记录在案不判死整章。
-      const hardBlocking = mechanical.findings.filter(item => (
-        (item.severity === 'blocker' || item.severity === 'high') && isTerminalHardGate(item.code)
-      ))
+      // 硬闸以清污后的最终正文为准：terminal-style-repair 已给一次定向清污机会，
+      // 此处对最终文本确定性复检，仍命中才判死。末轮直通路径无清污环节，
+      // 沿用 terminal-mechanical（即 last-mechanical）的既有结论，行为不变。
+      const mechanical = context.get<ReviewMergeArtifact>('last-merge').approved
+        ? context.get<SpikeMechanicalArtifact>('terminal-mechanical')
+        : inspectSpikeChapter({
+          chapterIndex: chapter.index,
+          text: context.get<ChapterTextArtifact>('terminal-style-repair'),
+          prior: options.prior,
+          approvedInventionQuotes
+        })
+      const hardBlocking = terminalHardGateFindings(mechanical)
       if (hardBlocking.length > 0) {
         throw new Error(`final mechanical gate rejected chapter ${chapter.index}: ${hardBlocking.map(item => item.code).join(', ')}`)
       }
@@ -1234,7 +1265,7 @@ async function commitChapter(
     initialDecision: context.get('review-decision-reconciliation'),
     firstRevision: context.get('revision-compliance-repair'),
     secondDecision: context.get('final-decision-reconciliation'),
-    finalText: context.get('terminal-revision'),
+    finalText: context.get('terminal-style-repair'),
     finalMechanical: context.get('terminal-mechanical'),
     finalReviews: [
       context.get('last-continuity'),
