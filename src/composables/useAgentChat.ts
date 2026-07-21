@@ -2056,11 +2056,12 @@ async function sendUserMessage(text: string) {
     await refreshForeshadowCache()
     if (!isCurrentTurn(context)) return
     push({ role: 'user', text: t })
-    // 事前提醒优于事后督促：检测到行动指令就先压一句（并点名该用哪个工具），
+    // 事前提醒优于事后督促：检测到行动指令就先压一句（并点名该用哪个工具+字面 JSON 形），
     // 砍掉"先空承诺再被督促"的那轮浪费
     const hints = looksLikeCommand(t) ? suggestToolsForCommand(t) : []
+    const firstTool = hints.length ? (hints[0].match(/^([a-z_]+)/)?.[1] ?? '') : ''
     const hint = looksLikeCommand(t)
-      ? `公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）${hints.length ? `——对应工具：${hints.join('；')}` : ''}；确实无需动工具就在 reply 里说明缘由。`
+      ? `公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）${hints.length ? `——对应工具：${hints.join('；')}` : ''}。输出形如 {"reply":"…","action":{"name":"${firstTool || '工具名'}","args":{…参数}},"options":[]}，reply 里只说不做而 action 为 null 等于失信。确实无需动工具就在 reply 里说明缘由。`
       : undefined
     await runAgentTurn(hint, context)
   } finally {
