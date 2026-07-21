@@ -698,6 +698,9 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('程序对账逐字核对来源，相近不算数')
     expect(prompt).toContain('禁止挂靠相近来源')
     expect(prompt).toContain('巷口有一家修表铺')
+    // 情节支推断首选 newInvention 申报，不为留它而挂靠来源
+    expect(prompt).toContain('情节支推断首选申报')
+    expect(prompt).toContain('首选原样保留并 newInvention: true 申报')
     // 清污不是返修：不得携带砚秋裁决块，输出结构不含 revisionReceipts
     expect(prompt).not.toContain('【砚秋裁决】')
     expect(prompt.split('【输出结构】')[1]).not.toContain('revisionReceipts')

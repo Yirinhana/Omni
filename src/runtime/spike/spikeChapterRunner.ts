@@ -323,6 +323,29 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     }
   }
 
+  // 终末对账的程序复检（terminal-claim-repair 内部重试与 terminal-claim-recheck 节点
+  // 共用同一套逻辑）：既有提取中引证仍留在新正文的条目 + 写作方最新 claims +
+  // 同一套已裁决语料，重跑对账，不做全量重提取。
+  const recheckTerminalClaims = (
+    context: SpikeStageContext,
+    source: ChapterTextArtifact
+  ): ClaimReconciliation => {
+    const upstream = context.get<ChapterTextArtifact>('terminal-style-repair')
+    return reconcileChapterClaims({
+      chapterIndex: chapter.index,
+      writerClaims: source.claims ?? [],
+      extracted: claimsStillPresent(
+        context.get<GroundingAuditArtifact>('terminal-grounding').extractedClaims,
+        source.chapter
+      ),
+      index: authority,
+      previousText: [
+        context.get<ChapterTextArtifact>('second-revision-compliance-repair').chapter,
+        ...(upstream.revisionReceipts ?? []).map(receipt => receipt.evidence)
+      ].join('\n')
+    })
+  }
+
   const removedQuotesFor = (decision: ReviewMergeArtifact): string[] => decision.requiredRevisions
     .filter(item => /^REMOVE_INVENTION_\d+$/.test(item.code))
     .map(item => item.evidence)
@@ -1197,60 +1220,60 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       }
     },
     // 终末对账清污：终末对账检出的未决无来源主张（UNDECLARED_UNSOURCED_CLAIM 等），
-    // 检得出也要修得了——给一次定向 LLM 清污，逐条删除、改写为有来源表述，
-    // 或显式申报为新发明登记；未点名内容逐字保留。清污稿由 terminal-claim-recheck
-    // 确定性重对账，仍判不过才交 quality-gate 判死（清污一次为限，防死循环）。
+    // 检得出也要修得了——定向 LLM 清污，逐条删除、改写为有来源表述，
+    // 或显式申报为新发明登记；未点名内容逐字保留。
+    // 内部复检重试（上限 2 次 LLM 调用）：清污稿立即用与 terminal-claim-recheck 同一套
+    // 程序逻辑复检——清污稿自己新写/保留的句子仍无来源或误挂来源时，把未决清单
+    // 反馈给模型再修一次；仍脏原样交出，由 terminal-claim-recheck + quality-gate 判死。
     // 末轮直通或对账已过原样透传，行为不变。
     terminalClaimRepair: async (context: SpikeStageContext) => {
       const text = context.get<ChapterTextArtifact>('terminal-style-repair')
       if (context.get<ReviewMergeArtifact>('last-merge').approved) return { artifact: text }
       const reconciliation = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
-      const unresolved = reconciliation.review.findings
+      const blockingOf = (audit: ClaimReconciliation) => audit.review.findings
         .filter(item => item.severity === 'blocker' || item.severity === 'high')
-      if (reconciliation.review.approved || unresolved.length === 0) return { artifact: text }
-      return runStructured({
-        stageId: 'terminal-claim-repair',
-        objective: '逐条处置终末对账点名的无来源主张，其余逐字保留',
-        modelRole: 'chronicler',
-        validate: chapterTextValidator(
-          chapter.index,
-          chapter.title,
-          minimumPublishableChapterCharacters(chapter.targetCharacters),
-          authority
-        ),
-        buildRequest: attempt => buildTerminalClaimRepairRequest(
-          chapter.index,
-          text,
-          unresolved,
-          authority,
-          attempt
-        )
-      })
+      if (reconciliation.review.approved || blockingOf(reconciliation).length === 0) {
+        return { artifact: text }
+      }
+      let current = text
+      let pending = blockingOf(reconciliation)
+      for (let round = 1; round <= 2; round += 1) {
+        const repaired = await runStructured({
+          stageId: round === 1 ? 'terminal-claim-repair' : 'terminal-claim-repair-retry',
+          objective: '逐条处置终末对账点名的无来源主张，其余逐字保留',
+          modelRole: 'chronicler',
+          validate: chapterTextValidator(
+            chapter.index,
+            chapter.title,
+            minimumPublishableChapterCharacters(chapter.targetCharacters),
+            authority
+          ),
+          buildRequest: attempt => buildTerminalClaimRepairRequest(
+            chapter.index,
+            current,
+            pending,
+            authority,
+            attempt
+          )
+        })
+        const recheck = recheckTerminalClaims(context, repaired.artifact)
+        if (recheck.review.approved || round === 2) return repaired
+        current = repaired.artifact
+        pending = blockingOf(recheck)
+      }
+      // 不可达（循环最多两轮且必返回），仅满足类型完整性。
+      return { artifact: text }
     },
-    // 终末对账清污复检（纯程序，无模型调用）：清污稿 + 既有提取中引证仍留在正文的
-    // 条目重对账——已删除/改写的点名句不再追责，写作方在清污稿 claims 中显式申报的
-    // 新发明进入 pendingInventions，提交时按"申报即登记"adopt 进本书事实。
+    // 终末对账清污复检（纯程序，无模型调用）：对清污最终稿做确定性重对账——
+    // 已删除/改写的点名句不再追责，写作方显式申报的新发明进入 pendingInventions，
+    // 提交时按"申报即登记"adopt 进本书事实。
     terminalClaimRecheck: async (context: SpikeStageContext) => {
       const priorAudit = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
       if (context.get<ReviewMergeArtifact>('last-merge').approved || priorAudit.review.approved) {
         return { artifact: priorAudit }
       }
-      const upstream = context.get<ChapterTextArtifact>('terminal-style-repair')
-      const source = context.get<ChapterTextArtifact>('terminal-claim-repair')
       return {
-        artifact: reconcileChapterClaims({
-          chapterIndex: chapter.index,
-          writerClaims: source.claims ?? [],
-          extracted: claimsStillPresent(
-            context.get<GroundingAuditArtifact>('terminal-grounding').extractedClaims,
-            source.chapter
-          ),
-          index: authority,
-          previousText: [
-            context.get<ChapterTextArtifact>('second-revision-compliance-repair').chapter,
-            ...(upstream.revisionReceipts ?? []).map(receipt => receipt.evidence)
-          ].join('\n')
-        })
+        artifact: recheckTerminalClaims(context, context.get<ChapterTextArtifact>('terminal-claim-repair'))
       }
     },
     qualityGate: async (context: SpikeStageContext) => {

@@ -69,7 +69,9 @@ function responseFor(
   styleRepairStaysDirty: boolean,
   terminalIntroducesClaim: boolean,
   claimRepairStaysDirty: boolean,
-  claimRepairDeclaresInvention: boolean
+  claimRepairDeclaresInvention: boolean,
+  claimRepairBadSourceOnce: boolean,
+  claimRepairCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -148,6 +150,7 @@ function responseFor(
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
     const isStyleRepair = system.includes('听雪庐史官') && prompt.includes('【硬闸违例句】')
     const isClaimRepair = system.includes('听雪庐史官') && prompt.includes('【未决无来源主张】')
+    if (isClaimRepair) claimRepairCalls.value += 1
     const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
     if (isRevision) revisionCalls.value += 1
     // 终末返修（本场景第 2 次返修调用）新引入"不是……而是……"硬闸句式；
@@ -157,8 +160,9 @@ function responseFor(
     const claimText = `${prose()}\n\n${TERMINAL_CLAIM_SENTENCE}`
     const chapterText = isClaimRepair
       // 对账清污 stub：默认删除点名句；claimRepairStaysDirty 故意原样保留（未申报），
-      // claimRepairDeclaresInvention 保留该句并在下方 claims 中显式申报为新发明。
-      ? (claimRepairStaysDirty || claimRepairDeclaresInvention ? claimText : prose())
+      // claimRepairDeclaresInvention 保留该句并在下方 claims 中显式申报为新发明，
+      // claimRepairBadSourceOnce 第一次误挂相近来源、被内部复检打回后第二次改为申报。
+      ? (claimRepairStaysDirty || claimRepairDeclaresInvention || claimRepairBadSourceOnce ? claimText : prose())
       : isStyleRepair
         ? (styleRepairStaysDirty ? contrastText : prose())
         : isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
@@ -179,7 +183,20 @@ function responseFor(
         category: 'object-origin',
         sourceRefs: [],
         newInvention: true
-      }] : (writerDeclaresInvention && system.includes('听雪庐校书')) ? [{
+      }] : isClaimRepair && claimRepairBadSourceOnce ? (
+        claimRepairCalls.value === 1 ? [{
+          // 第一次清污：把无来源细节误挂到相近来源（对账逐字核对，挂靠不成立）
+          quote: TERMINAL_CLAIM_QUOTE,
+          category: 'object-origin',
+          sourceRefs: ['premise']
+        }] : [{
+          // 第二次清污：按内部复检反馈改为显式申报新发明
+          quote: TERMINAL_CLAIM_QUOTE,
+          category: 'object-origin',
+          sourceRefs: [],
+          newInvention: true
+        }]
+      ) : (writerDeclaresInvention && system.includes('听雪庐校书')) ? [{
         quote: INVENTION_QUOTE,
         category: 'object-origin',
         sourceRefs: [],
@@ -285,7 +302,8 @@ async function setup(
   styleRepairStaysDirty = false,
   terminalIntroducesClaim = false,
   claimRepairStaysDirty = false,
-  claimRepairDeclaresInvention = false
+  claimRepairDeclaresInvention = false,
+  claimRepairBadSourceOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -312,6 +330,7 @@ async function setup(
   const revisionComplianceCalls = { value: 0 }
   const decisionVerificationCalls = { value: 0 }
   const groundingCalls = { value: 0 }
+  const claimRepairCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -344,7 +363,9 @@ async function setup(
             styleRepairStaysDirty,
             terminalIntroducesClaim,
             claimRepairStaysDirty,
-            claimRepairDeclaresInvention
+            claimRepairDeclaresInvention,
+            claimRepairBadSourceOnce,
+            claimRepairCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -627,6 +648,38 @@ describe('runSpikeChapter', () => {
     expect(state?.snapshot.version).toBe(1)
   })
 
+  it('清污稿误挂相近来源时内部复检当场打回，第二次改为申报后放行', async () => {
+    const { result, state, invocations } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, true, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 第一次清污把无来源细节挂靠相近来源 → 内部程序复检当场抓住并反馈 →
+    // 第二次清污改为 newInvention 申报 → 重对账通过（不必走到 quality-gate 才发现）
+    const repairs = invocations.filter(request => request.messages[0].content.includes('【未决无来源主张】'))
+    expect(repairs).toHaveLength(2)
+    expect(repairs[1].messages[0].content).toContain(TERMINAL_CLAIM_QUOTE)
+    expect(Object.keys(result.taskLedgers)).toEqual(expect.arrayContaining([
+      'terminal-claim-repair', 'terminal-claim-repair-retry'
+    ]))
+    expect(result.report.artifacts['terminal-claim-recheck']).toMatchObject({
+      review: { approved: true },
+      pendingInventions: [{ quote: TERMINAL_CLAIM_QUOTE }]
+    })
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    expect(state?.assets?.approvedInventions).toEqual([{
+      id: 'invention:1:terminal-1',
+      chapterIndex: 1,
+      quote: TERMINAL_CLAIM_QUOTE,
+      reason: '终末对账清污显式申报：写作方申报的新发明'
+    }])
+    expect(state?.snapshot.version).toBe(1)
+  })
+
   it('终末对账清污后仍有未决无来源主张时由 quality-gate 判死且不提交', async () => {
     const { result, state, invocations } = await setup(
       true, false, false, false, false, false, false, false, false, false,
@@ -634,9 +687,8 @@ describe('runSpikeChapter', () => {
     )
 
     expect(result.report.status).toBe('failed')
-    // 清污一次为限：模型只被调用一次，重对账仍脏即交 quality-gate 判死
-    expect(result.report.stages.find(item => item.id === 'terminal-claim-repair')?.attemptCount).toBe(1)
-    expect(invocations.filter(request => request.messages[0].content.includes('【未决无来源主张】'))).toHaveLength(1)
+    // 清污上限 2 次：模型恰被调用两次，重对账仍脏即交 quality-gate 判死
+    expect(invocations.filter(request => request.messages[0].content.includes('【未决无来源主张】'))).toHaveLength(2)
     const gate = result.report.stages.find(item => item.id === 'quality-gate')
     expect(gate?.status).toBe('failed')
     expect(gate?.error).toContain('terminal claim ledger rejected chapter 1')
