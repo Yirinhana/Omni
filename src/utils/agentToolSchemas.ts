@@ -264,6 +264,15 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { id: { type: 'string' } },
     required: ['id']
   }),
+  tool('dispatch_subagent', '把一件有边界的活派给子代理：polisher=史官写正文 / scout=采风使联网调研 / editor=审读官挑刺 / structor=译官结构化设定。', {
+    type: 'object',
+    properties: {
+      role: { type: 'string', enum: ['polisher', 'scout', 'editor', 'structor'] },
+      task: { type: 'string', description: '一句话任务书' },
+      context: { type: 'string', description: '补充材料（可选）：章号内容/设定片段/背景' }
+    },
+    required: ['role', 'task']
+  }),
   // 原生通道没有 options 字段：选择卡改走这个纯呈现工具（不进 executeAction）。
   tool('present_options', '给公子摆选择卡：reply 里展开讲每条方向，同时把每条的短名字放进 options 让他一点即选。', {
     type: 'object',

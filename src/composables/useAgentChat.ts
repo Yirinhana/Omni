@@ -10,6 +10,8 @@ import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
 import { buildToolsParam } from '@/utils/agentToolSchemas'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
+import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
+import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
@@ -83,6 +85,8 @@ const pendingSeed = ref<SeedDraft | null>(null)
 const activePlan = ref<AgentPlan | null>(null)
 // 工作单状态机卡的消息 id：立单时挂进对话流，勾单/收单原位更新（对话气泡内正确显示状态机）
 const activePlanNoteId = ref<string | null>(null)
+// 权限规则 ask 挂起：等公子点「确认执行」的工具调用（哨兵模式，不走 LLM 二次确认）
+const pendingToolConfirm = ref<AgentAction | null>(null)
 
 /** 立/更新工作单卡：state=active 推进中、done 全部办妥、closed 收单、abandoned 搁下。 */
 function upsertPlanCard(plan: AgentPlan, state: 'active' | 'done' | 'closed' | 'abandoned'): void {
@@ -881,7 +885,8 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   kb_pull: [],
   foreshadow_add: ['foreshadow.json'],
   foreshadow_payoff: ['foreshadow.json'],
-  foreshadow_drop: ['foreshadow.json']
+  foreshadow_drop: ['foreshadow.json'],
+  dispatch_subagent: []
 }
 
 /** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
@@ -925,6 +930,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
     case 'import_skill': return '导入技能文件'
+    case 'dispatch_subagent': return `派${DISPATCH_ROLES[String(a.role)]?.label || '子代理'}办差（${String(a.task ?? '').slice(0, 12)}）`
     case 'kb_push': return '同步到 GitHub 仓库'
     case 'kb_pull': return '拉取 GitHub 仓库'
     case 'foreshadow_add': return '记下伏笔'
@@ -1010,6 +1016,11 @@ async function runToolAndLog(
   }
 }
 
+/** 只读讨论态下仍放行的工具（读/查/聊/记，不碰书与配置）。 */
+const DISCUSS_MODE_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
+  'read_chapter', 'web_search', 'web_fetch', 'present_options', 'update_plan', 'remember', 'navigate_view', 'kb_pull'
+])
+
 interface ActionOutcome {
   observation?: string
   followUp?: boolean
@@ -1021,6 +1032,22 @@ interface ActionOutcome {
 async function executeAction(action: AgentAction, externalPolicy?: ExternalToolPolicy): Promise<ActionOutcome> {
   const a = action.args as Record<string, any>
   const ctl = auto()
+  // 只读讨论态：只聊不动手——白名单外的工具一律拦下，让她跟公子聊透再切模式
+  if (ctl.state.value.approvalMode === 'discuss' && !DISCUSS_MODE_ALLOWED_TOOLS.has(action.name)) {
+    return { observation: `当前是只读讨论态（只聊不动手）——「${humanizeToolName(action.name, action.args)}」办不了。先用 discussion 跟公子聊透方案；要动手，请公子把权限切回逐步审批或完全访问。` }
+  }
+  // 规则级权限（后写优先）：deny 拦死；ask 先请公子示下（哨兵确认，不走 LLM 二次确认）
+  const decision = resolveDecision(useFactoryConfigStore().config.permissionRules, action.name)
+  if (decision === 'deny') {
+    return { observation: `「${humanizeToolName(action.name, action.args)}」被权限规则拦下了——公子定的规矩不许直接办。向公子如实说明，要办得请公子先放行这条规则` }
+  }
+  if (decision === 'ask') {
+    pendingToolConfirm.value = action
+    return {
+      observation: `这一步要「${humanizeToolName(action.name, action.args)}」，按规矩先请公子示下`,
+      options: [{ label: '确认执行', send: '__confirm_tool__' }, { label: '先别执行', send: '先别执行这个' }]
+    }
+  }
   switch (action.name) {
     case 'set_seed': {
       const draft = (a.seed || {}) as SeedDraft
@@ -1163,7 +1190,7 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     }
     case 'set_approval_mode': {
       await ctl.setApprovalMode(a.mode)
-      return { observation: a.mode === 'auto' ? '已切换为完全访问：圣经、大纲、章节与卷间检阅均不再停靠，若刚好停在审核点会立即续跑' : '已切换为逐步审批：圣经、大纲等大方向会停下等公子过目；章节由你连续写，公子随时插话返工（想每章都停就再开逐章停靠）' }
+      return { observation: a.mode === 'auto' ? '已切换为完全访问：圣经、大纲、章节与卷间检阅均不再停靠，若刚好停在审核点会立即续跑' : a.mode === 'discuss' ? '已切换为只读讨论：小女子只陪公子聊、不动手——要办事切回逐步审批或完全访问即可' : '已切换为逐步审批：圣经、大纲等大方向会停下等公子过目；章节由你连续写，公子随时插话返工（想每章都停就再开逐章停靠）' }
     }
     case 'archive_book': {
       const s = ctl.state.value
@@ -1216,6 +1243,8 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return await foreshadowPayoff(String(a.id), Number(a.chapter))
     case 'foreshadow_drop':
       return await foreshadowDrop(String(a.id))
+    case 'dispatch_subagent':
+      return await dispatchSubagent(String(a.role), String(a.task), typeof a.context === 'string' ? a.context : undefined)
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -1241,16 +1270,17 @@ async function advancePipeline(): Promise<ActionOutcome> {
   const ctl = auto()
   const s = ctl.state.value
   if (!s.seed) return { observation: '还没发车——先 set_seed 落种子、公子确认后再驾驶' }
-  if (ctl.isRunning.value) return { observation: '管线正在跑这一步，稍等片刻再 advance_pipeline 看结果', followUp: true }
   if (s.phase === 'completed') return { observation: '全书已完成，无步可进' }
   if (['writing-chapters', 'expanding-volume', 'paused', 'awaiting-chapter-review', 'awaiting-volume-review'].includes(s.phase)) {
     return { observation: `大方向阶段已驾驶完毕，史官正在连续写正文（已写 ${s.chapters.length}/${s.totalChapters} 章）。你盯着里程碑播报监工即可；公子插话返工随时接。` }
   }
-  if (s.phase !== 'awaiting-agent-step') return { observation: `当前相位 ${s.phase}，没有可推的步（若是用户审批闸，那是公子点按钮的事，你代劳不了）` }
+  if (s.phase !== 'awaiting-agent-step' && !ctl.isRunning.value) return { observation: `当前相位 ${s.phase}，没有可推的步（若是用户审批闸，那是公子点按钮的事，你代劳不了）` }
 
+  // 在"等砚秋放行"节点先 resume 点火；在跑的就直接等——advance_pipeline 是阻塞式"推进一步"，
+  // 把"等管线跑完这一步"的责任收在工具里，别丢给她自己重试（真机实测她会默默停链，书卡死在第一闸）
   const before = { bible: await bibleExists(), canon: !!s.canon, outline: !!s.outline || s.volumes.length > 0 }
-  await ctl.resume()
-  // resume 是点火即走：等管线跑到下一个节点（下一工件 / 开写 / 终态），最长 8 分钟
+  if (s.phase === 'awaiting-agent-step') await ctl.resume()
+  // 等管线跑到下一个节点（下一工件 / 开写 / 终态），最长 8 分钟
   const deadline = Date.now() + 480_000
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 2000))
@@ -1280,6 +1310,51 @@ async function advancePipeline(): Promise<ActionOutcome> {
     return { observation: '设定圣经已出稿（全文在右侧资产栏「设定圣经」，可直接编辑）。你审一遍：题材味、规则、钩子对不对？要改让公子直接说；满意就向他呈现要点，公子点头后 advance_pipeline 继续定故事圣经。', followUp: true }
   }
   return { observation: '等了八分钟这一步还没跑完——管线可能卡住了。向公子如实报告，建议稍后重试或检查模型额度' }
+}
+
+/**
+ * dispatch_subagent：把一件有边界的活派给子代理——独立流式实例（取消互不串扰），
+ * 单次聚焦调用（子代理没有工具，天然不可能嵌套）。超时 5 分钟兜底。
+ */
+async function dispatchSubagent(role: string, task: string, context?: string): Promise<ActionOutcome> {
+  const def = DISPATCH_ROLES[role]
+  if (!def) return { observation: `未知子代理岗位：${role}` }
+  const startedAt = Date.now()
+  // 采风使先代搜：她的活是综合材料，检索由系统做掉（与主循环 web_search 的"代读首篇"同理）
+  let searchResults: string | undefined
+  if (def.webSearch) {
+    try {
+      const resp = await searchWeb(task, 5)
+      const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`)
+      let firstPage = ''
+      const top = resp.results[0]
+      if (top?.url) {
+        try { firstPage = `\n\n【第 1 条正文节选】\n${(await fetchWebPage(top.url)).slice(0, 3000)}` } catch { /* 读不了就只给列表 */ }
+      }
+      searchResults = lines.join('\n') + firstPage
+    } catch (e: any) {
+      searchResults = `（联网检索失败：${e?.message || e}。请基于已有知识作答并说明材料缺失）`
+    }
+  }
+  const sub = useAgentStream()
+  try {
+    const r = await Promise.race([
+      sub.invokeStream(def.modelRole, {
+        system: def.system,
+        messages: [{ role: 'user', content: buildDispatchUserMsg(role, task, context, searchResults) }],
+        temperature: 0.5,
+        maxTokens: def.maxTokens
+      }, 300_000, `dispatch-${role}`),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('子代理超时（5 分钟）')), 300_000))
+    ])
+    const text = filterThinkingContent(r.content || '').trim()
+    if (!r.success || !text) return { observation: `${def.label}没交活（${r.error || '输出为空'}），换个说法再派或自己动手`, followUp: true }
+    const secs = Math.round((Date.now() - startedAt) / 1000)
+    return { observation: `【${def.label}交活】（用时 ${secs}s）\n${text}`, followUp: true }
+  } catch (e: any) {
+    try { await sub.cancel() } catch { /* 已结束 */ }
+    return { observation: `${def.label}办砸了：${e?.message || e}`, followUp: true }
+  }
 }
 
 /** export_book：无 id 导出当前书；有 id 导出藏本归档书。文本格式照抄 NovelReader.vue::doExport 的 single 模式。 */
@@ -2108,6 +2183,7 @@ async function sendUserMessage(text: string) {
   }
   busy.value = true
   busyOwner.value = 'turn'
+  pendingToolConfirm.value = null // 新指令即转向：挂起的确认作废
   const context: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value }
   try {
     await maybeCompressHistory(context)
@@ -2147,6 +2223,17 @@ async function clickOption(opt: AgentQuickOption) {
     const ctl = auto()
   if (opt.send === '__retry__') {
     await runAgentTurn(undefined, context)
+    return
+  }
+  if (opt.send === '__confirm_tool__') {
+    // 权限规则 ask 的放行：执行挂起的工具（哨兵确认，不走 LLM 二次确认）
+    const act = pendingToolConfirm.value
+    pendingToolConfirm.value = null
+    if (!act) {
+      push({ role: 'note', text: '这个确认已过期（可能已有新指令），需要的话重新吩咐一次' })
+      return
+    }
+    await runToolAndLog(act)
     return
   }
   if (opt.send === '__confirm_cancel__') {
@@ -2247,9 +2334,10 @@ async function confirmSeed() {
   }
   pendingSeed.value = null
   push({ role: 'note', text: `发车：《${seed.title || '未定名'}》 ${seed.genre} · ${seed.targetChapters} 章 · ${seed.targetWordsPerChapter} 字/章 · 风格档 ${seed.marketStyle}` })
-  const mode = (localStorage.getItem('novgen.ui.approvalMode') === 'auto' ? 'auto' : 'step') as 'step' | 'auto'
-  // 完全访问=真·全自动：canon/卷间等闸一律跟随模式，别在 auto 下还停下等放行（用户实测投诉）
-  const stepMode = mode === 'step'
+  const mode = (['step', 'auto', 'discuss'].includes(localStorage.getItem('novgen.ui.approvalMode') || '') ? localStorage.getItem('novgen.ui.approvalMode') : 'step') as 'step' | 'auto' | 'discuss'
+  // 完全访问=真·全自动：canon/卷间等闸一律跟随模式，别在 auto 下还停下等放行（用户实测投诉）；
+  // 只读讨论视同 step（gate 照停，且她本来就不该在 discuss 态发车）
+  const stepMode = mode !== 'auto'
   // 驾驶模式：大方向工件（设定/故事圣经/大纲）出稿即停在"等砚秋放行"，由她逐步推进、审阅、呈现——
   // 她是引擎，不是管线的传话人（2026-07-20 用户拍板方向）。正文阶段史官接管连续写。
   await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode, driver: 'agent' })

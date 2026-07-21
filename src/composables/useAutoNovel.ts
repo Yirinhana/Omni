@@ -199,7 +199,7 @@ export interface AutoNovelState {
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
   viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
-  approvalMode: 'step' | 'auto'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动
+  approvalMode: 'step' | 'auto' | 'discuss'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动, discuss=只读讨论(她只聊不动手，gate 视同 step)
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
@@ -1458,7 +1458,7 @@ async function runPipeline() {
         return
       }
       // 逐步审批：圣经出稿即停靠，等用户过目后放行（resume 重入会跳过已建圣经继续）
-      if (state.value.approvalMode === 'step' && bibleText) {
+      if ((state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss') && bibleText) {
         state.value.phase = 'awaiting-bible-review'
         await persistState()
         pushLog('逐步审批：设定圣经出稿，停靠等待过目')
@@ -1493,7 +1493,7 @@ async function runPipeline() {
           return
         }
         // 评审闸门：开了就停下等用户 approveCanon()；逐步审批模式强制停
-        if (state.value.approvalMode === 'step') {
+        if ((state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss')) {
           state.value.phase = 'awaiting-canon-review'
           await persistState()
           running.value = false
@@ -1541,7 +1541,7 @@ async function runPipeline() {
           return
         }
         // 逐步审批：卷纲出稿即停靠（resume 重入时 volumes 已在，跳过重建）
-        if (state.value.approvalMode === 'step') {
+        if ((state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss')) {
           state.value.phase = 'awaiting-outline-review'
           await persistState()
           pushLog('逐步审批：卷纲出稿，停靠等待过目')
@@ -1569,7 +1569,7 @@ async function runPipeline() {
         return
       }
       // 逐步审批：大纲出稿即停靠
-      if (state.value.approvalMode === 'step') {
+      if ((state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss')) {
         state.value.phase = 'awaiting-outline-review'
         await persistState()
         pushLog('逐步审批：大纲出稿，停靠等待过目')
@@ -2030,7 +2030,7 @@ async function runPipeline() {
       // 逐章停靠：仅当用户显式开了 chapterReview（默认关——自主写作是连续写、
       // 用户随时插话返工，而不是每章停等放行；全书最后一章走 completed）。
       // resume 重入从 chapters.length 继续，成本只是循环重进，安全
-      if (written && state.value.approvalMode === 'step' && state.value.chapterReview && i + 1 < state.value.totalChapters) {
+      if (written && (state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss') && state.value.chapterReview && i + 1 < state.value.totalChapters) {
         state.value.phase = 'awaiting-chapter-review'
         await persistState()
         pushLog(`逐步审批：第 ${i + 1} 章写完，停靠等待放行`)
@@ -2119,7 +2119,7 @@ export function useAutoNovel() {
     return Math.round((avg * remaining) / 1000)
   })
 
-  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean; chapterReview?: boolean; approvalMode?: 'step' | 'auto'; driver?: 'pipeline' | 'agent' }) {
+  async function start(seed: AutoNovelSeed, options?: { autoBuildBible?: boolean; retriesPerChapter?: number; reviewCanon?: boolean; volumeReview?: boolean; chapterReview?: boolean; approvalMode?: 'step' | 'auto' | 'discuss'; driver?: 'pipeline' | 'agent' }) {
     if (!canStart.value) return
     // 防误删：start 会用空白状态覆盖，若旧状态还有已写章节先落一份带时间戳的备份，
     // 万一是误点也能从 shared_workspace 找回（用户误点停止后又点开始生成的惨痛教训）
@@ -2285,7 +2285,7 @@ export function useAutoNovel() {
   }
 
   /** 权限模式即时切换：step=逐步审批，auto=完全访问。停靠在审批 gate 上时切 auto 立即放行。 */
-  async function setApprovalMode(mode: 'step' | 'auto') {
+  async function setApprovalMode(mode: 'step' | 'auto' | 'discuss') {
     state.value.approvalMode = mode
     if (mode === 'auto') {
       state.value.reviewCanon = false
@@ -2293,7 +2293,7 @@ export function useAutoNovel() {
       state.value.chapterReview = false
     }
     await persistState()
-    pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : '完全访问（全自动）'}`)
+    pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : mode === 'discuss' ? '只读讨论' : '完全访问（全自动）'}`)
     if (mode === 'auto') {
       if (state.value.phase === 'awaiting-canon-review') await approveCanon()
       else if (state.value.phase === 'awaiting-volume-review') await approveVolume()

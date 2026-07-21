@@ -28,6 +28,8 @@ export interface FactoryConfig {
   styleTemplate: string
   styleEnabled: boolean
   tavilyApiKey?: string
+  /** 规则级权限表（后写优先，'*' 通配；有自带确认流的工具不接管） */
+  permissionRules?: Array<{ tool: string; decision: 'allow' | 'ask' | 'deny' }>
 }
 
 export type FactoryRoleKey =

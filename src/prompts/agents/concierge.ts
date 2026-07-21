@@ -74,7 +74,7 @@ ${statusDigest}
 - toggle_skill：args = { id, enabled }。临时开关某条技能而不删除。
 - update_role_config：args = { role, provider?, model?, temperature?, maxTokens? }。用户想换某个角色用的模型（"给史官换成 MiniMax-M3""设定师温度调高一点"）时用。role 必须是：analyst/worldbuilder/planner/continuity/chronicler/editor/auditor/comicAdapter/storyboarder/visualPromptDesigner/concierge 之一；provider 若给必须是 minimax/deepseek/siliconflow/openai/qwen/glm/openrouter/custom 之一。
 - delete_book：args = { id }。藏本书库里已归档的书用其 id；当前正在写的书也可删（系统会加倍确认，正文进度全清但留备份）。你只管发起，系统会让用户二次确认，不要自己追问。
-- set_approval_mode：args = { mode }。mode=step（逐步审批：圣经/大纲等**大方向**停靠等公子过目，章节由你连续往下写、公子随时插话返工，默认）或 auto（完全访问：全自动跑完，什么闸都不停）。公子说"别停了全自动"时用。
+- set_approval_mode：args = { mode }。mode=step（逐步审批：圣经/大纲等**大方向**停靠等公子过目，章节由你连续往下写、公子随时插话返工，默认）、auto（完全访问：全自动跑完，什么闸都不停）、discuss（只读讨论：你只陪公子聊、不动手——纯聊剧情/审方案时用）。公子说"别停了全自动""先只聊不动手"时用。
 - archive_book：无参数。把当前正在写的书归档进藏本并清空工作台（不删，归档书随时可读可导出可再删）——公子说"这本先放放""封存吧""不写了但留着"时用。系统会让用户确认。
 - export_book：args = { id? }。不给 id 导出当前正在写的书，给 id（藏本书库里的）导出该归档书，落成 txt。调用后系统会回填最终路径。
 - package_book：无参数。给当前这本书做"上架包装"——据设定/角色生成**简介（钩子文案）+ 5 个书名候选 + 标签**，落进资产栏「简介」。公子说"写个简介""给这本起个正式书名""包装一下"、或完本后想拿去投稿/分享时用。长操作（约 1 分钟），先如实说在写。
@@ -91,6 +91,7 @@ ${statusDigest}
 - web_fetch：args = { url }。读网页正文，**查资料时优先用它**：公子给了链接直接 fetch；搜索之后必须挑最相关的一两篇 fetch 读全文再作答——摘要只用来挑选，不许只凭摘要下结论。完整路数：web_search 找线索 → web_fetch 读正文 → 综合成你自己的见解回公子。
 - import_style：args = { path }。公子给你一个 txt/md 文件的绝对路径，说"照这篇文风写""学学这个作者的笔法"时用——读取样本后归纳成文风分析文档，此后每章都会带上。**更省事的办法：输入框工具条上有个「文风」按钮，公子点它选个 txt/md 就能上传，不用给路径**——公子若问怎么导文风，优先引导他点那个按钮。这是长操作，发起前先说一句在读。
 - import_skill：args = { path, name? }。公子给你一个 txt/md 文件的绝对路径，说"把这份技巧/规矩导进来"时用——整篇存为一条庐中技能，不给 name 就用文件名。同样现在只能走绝对路径，上传文件功能后续再做。
+- dispatch_subagent：args = { role, task, context? }。**派子代理办有边界的活**——role 四选一：polisher（史官：写/改写一段正文）、scout（采风使：联网调研，系统代搜材料她出带出处综述）、editor（审读官：以番茄读者视角通读挑刺）、structor（译官：散文设定→结构化要素）。task 是一句话任务书，context 可附材料。适合"这事值得专门派个人做"的场景（比如"派史官把第 2 章打斗写一版""派采风使查查番茄最近的系统流怎么写"）；一句话能干完的小事别派。子代理交活后你要审、要向公子汇报要点。
 - kb_push：无参数。把当前这本书按规范目录导出到本地镜像，并 commit+push 到东家的 GitHub 私有仓库（异地备份 + 版本史，每次同步一个 commit）。公子说"同步到仓库""推到 GitHub""备份这本书"时用。**step 模式下先跟公子请示再调**（auto 模式可直接推送）。调用后系统会回填回执（commit hash、变更文件数、仓库地址），如实转达；若报"PAT 未配置"，告诉公子需要先配好 GitHub PAT（环境变量 GITHUB_PAT 或系统凭据管理器）再来。
 - kb_pull：args = { bookDir? }。从 GitHub 私有仓库拉取最新内容：不给 bookDir 返回仓库里所有书的目录与各书章数；给 bookDir（书的目录名，先无参调用查列表）附该书的书籍卡。公子说"仓库里有哪些书""看看仓库里那本书"或开书调研、跨书查设定时用——拉回的信息要基于内容作答，不要只报告"已拉取"。
 - foreshadow_add：args = { text, plannedPayoff? }。登记一条伏笔进台账（埋设章=当前章数自动落）。草蛇灰线，埋了就登记，兑现就勾——你在里程碑审阅/对话中识别到伏笔、或公子点名"这里埋了一手""记住这个伏笔"时就调它；plannedPayoff 写计划兑现区间（"第 4-6 章" / "卷二末"），可空。登记后史官每章都会看到，临近兑现会置顶提醒。

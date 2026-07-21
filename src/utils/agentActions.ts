@@ -2,6 +2,7 @@
 // 这里做宽容解析 + 白名单校验。解析失败永远降级为纯文本 reply，不炸对话。
 import { validatePlanArgs } from './agentPlan'
 import { parseLooseNumber } from './seedSynthesis'
+import { DISPATCH_ROLE_NAMES } from './dispatchRoles'
 import { extractJsonFromText } from './sceneAuditParser'
 import { filterThinkingContent } from './productionParsers'
 import { extractReplySoFar } from './streamingReply'
@@ -49,6 +50,7 @@ export type AgentActionName =
   | 'foreshadow_add'
   | 'foreshadow_payoff'
   | 'foreshadow_drop'
+  | 'dispatch_subagent'
 
 // 导出给 agentToolSchemas（原生 function calling 的 schema 表）做覆盖对齐校验。
 export const ACTION_NAMES: readonly string[] = [
@@ -57,7 +59,7 @@ export const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop'
+  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop', 'dispatch_subagent'
 ]
 
 /** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
@@ -205,7 +207,7 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return null
     }
     case 'set_approval_mode':
-      return ['step', 'auto'].includes(String(args.mode)) ? null : 'set_approval_mode 的 mode 必须是 step 或 auto'
+      return ['step', 'auto', 'discuss'].includes(String(args.mode)) ? null : 'set_approval_mode 的 mode 必须是 step/auto/discuss'
     case 'update_plan':
       return validatePlanArgs(args.goal, args.steps)
     case 'set_chapter_review':
@@ -305,6 +307,12 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'foreshadow_drop':
       return typeof args.id === 'string' && args.id.trim() ? null : 'foreshadow_drop 缺少 id'
+    case 'dispatch_subagent': {
+      if (typeof args.role !== 'string' || !DISPATCH_ROLE_NAMES.includes(args.role)) return `dispatch_subagent 的 role 必须是：${DISPATCH_ROLE_NAMES.join('/')}`
+      if (typeof args.task !== 'string' || !args.task.trim()) return 'dispatch_subagent 缺少 task（一句话任务书）'
+      if (args.context !== undefined && typeof args.context !== 'string') return 'dispatch_subagent 的 context 若给必须是文字'
+      return null
+    }
     default:
       return null
   }

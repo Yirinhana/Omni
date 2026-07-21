@@ -13,9 +13,20 @@
 **07-19 交接文档列的主线已全部落地**（详见 git log 8d3e83f..f32dde0 与 §6 末尾条目）：
 
 - **砚秋已是自主 agent**：主循环结构件（工作单/自旋熔断/插话打断/随时返工/单轮收口）、
-  **驾驶模式**（大方向工件停在她手里，她 advance_pipeline 逐步推进、审阅、向公子呈现）、
-  工具可靠性六层防线（few-shot/事前点名/动作译官/句式确定性兜底/督促/熔断）。
+  **驾驶模式**（大方向工件停在她手里，她 advance_pipeline 逐步推进、审阅、向公子呈现；
+  该工具是**阻塞式**——"等这一步跑完"收在工具内部，别依赖她重试）、
+  工具可靠性体系（few-shot/事前点名/动作译官/句式确定性兜底/督促/熔断）。
   **用户纠偏生效：问题全是系统设计，没有换思考模型。**
+- **原生 function calling 已落地**（2026-07-21，真机验证通过）：concierge 走 OpenAI 兼容
+  tools/tool_calls 通道，不再正文手搓 JSON——空口应承的总根子已除。43 个工具 schema
+  （42+present_options，数量与 ACTION_NAMES 联动断言）；llm.rs ToolCallAggregator 聚合
+  增量分片；供应商不支持 tools 自动降级回旧 JSON 协议（保留 fallback）。
+- **三刀已接**（spec `2026-07-21-yanqiu-agent-three-blades.md`）：
+  ① `dispatch_subagent` 通用子代理派发（polisher 史官/scout 采风/editor 审读/structor 译官，
+  独立流式实例、5 分钟超时、子代理无工具故无嵌套）；
+  ② 规则级权限 `permissionRules`（后写优先，update_canon/author_setting/kb_push 默认 ask
+  走哨兵确认，deny 直拦；有自带确认流的工具不接管）；
+  ③ `discuss` 只读讨论态（权限药丸三态循环 step→auto→discuss，写工具全拦只留读/查/聊/记）。
 - **Slice 0.5 五章连跑已通过**（run slice05-20260721054102，5/5 completed，首轮成功率 92.9%）。
   八轮真机迭代八类失败九道确定性修复（终末机械闸清污/终末对账清污+内部复检/误挂靠铁律/
   裁决与正文泄露闸/闸收窄到指令域/裁决禁踢皮球）。**等用户人工阅读五章样章
@@ -41,6 +52,7 @@
 2. 注入机制实现（spec 已落盘：2026-07-21-servant-directive-injection-design.md）。
 3. 分层记忆深化（伏笔之外：人物弧线/卷摘要层）+ 通用化清理（样书硬编码输入化）。
 4. 精修界面小坑：refiner 角色名误导（实际走 editor）、refinedChapters 刷新不恢复、无停止按钮。
+5. 意图分诊路由（返工三种模糊度的结构化分诊，用译官同款小模型，备用不急）。
 
 ### ⚡ 2026-07-19 方向定论（接手先读，覆盖此前"精修工具"的方向）
 

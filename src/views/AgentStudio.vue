@@ -173,9 +173,9 @@
               </button>
               <input ref="styleFileInput" type="file" accept=".txt,.md,text/plain,text/markdown" style="display:none" @change="onStyleFile" />
               <div class="toolbar-spacer"></div>
-              <button class="approval-pill" :class="{ auto: approvalMode === 'auto' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '全自动：点击切回逐步审批' : '逐步审批：圣经/大纲等大方向停下等你过目，章节连续写、可随时插话返工，点击切完全访问'">
+              <button class="approval-pill" :class="{ auto: approvalMode === 'auto', discuss: approvalMode === 'discuss' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '完全访问（全自动）：点击切只读讨论' : approvalMode === 'discuss' ? '只读讨论：她只聊不动手，点击切回逐步审批' : '逐步审批：大方向停靠等你过目，点击切完全访问'">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                {{ approvalMode === 'auto' ? '完全访问' : '逐步审批' }}
+                {{ approvalMode === 'auto' ? '完全访问' : approvalMode === 'discuss' ? '只读讨论' : '逐步审批' }}
               </button>
               <div class="model-picker">
                 <button class="model-tag" @click.stop="modelMenuOpen = !modelMenuOpen">{{ conciergeModel }}
@@ -447,10 +447,10 @@ const isRunning = auto.isRunning
 const canResume = auto.canResume
 const conciergeModel = computed(() => factoryConfig.config.roles.concierge.model)
 
-// 权限模式：默认逐步审批（大方向停靠：圣经/大纲；章节默认连续写，用户随时插话返工），完全访问才全自动
+// 权限模式三态：逐步审批（大方向停靠）→ 完全访问（全自动）→ 只读讨论（她只聊不动手）
 const approvalMode = computed(() => state.value.approvalMode || 'step')
 async function toggleApproval() {
-  const next = approvalMode.value === 'auto' ? 'step' : 'auto'
+  const next = approvalMode.value === 'step' ? 'auto' : approvalMode.value === 'auto' ? 'discuss' : 'step'
   localStorage.setItem('novgen.ui.approvalMode', next)
   await auto.setApprovalMode(next)
 }
@@ -1589,6 +1589,7 @@ onUnmounted(() => {
 }
 .approval-pill:hover { border-color: var(--accent); color: var(--text); }
 .approval-pill.auto { border-color: var(--warning); color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.approval-pill.discuss { border-color: var(--success); color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
 /* 模型标签描边化：胶囊界格，hover 描边转朱砂 */
 .model-tag {
   border: 1px solid var(--border);
