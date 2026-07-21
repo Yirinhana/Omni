@@ -8,6 +8,40 @@
 
 ## 0. 使命简报（新会话第一屏读这个）
 
+### ⚡ 2026-07-21 状态定论（覆盖 07-19 交接——主线已落地，别再按交接文档的"待办"重建）
+
+**07-19 交接文档列的主线已全部落地**（详见 git log 8d3e83f..f32dde0 与 §6 末尾条目）：
+
+- **砚秋已是自主 agent**：主循环结构件（工作单/自旋熔断/插话打断/随时返工/单轮收口）、
+  **驾驶模式**（大方向工件停在她手里，她 advance_pipeline 逐步推进、审阅、向公子呈现）、
+  工具可靠性六层防线（few-shot/事前点名/动作译官/句式确定性兜底/督促/熔断）。
+  **用户纠偏生效：问题全是系统设计，没有换思考模型。**
+- **Slice 0.5 五章连跑已通过**（run slice05-20260721054102，5/5 completed，首轮成功率 92.9%）。
+  八轮真机迭代八类失败九道确定性修复（终末机械闸清污/终末对账清污+内部复检/误挂靠铁律/
+  裁决与正文泄露闸/闸收窄到指令域/裁决禁踢皮球）。**等用户人工阅读五章样章
+  （novgen_spike/chapters-1-5-for-reading.txt）点头后，才把侍从链路接给砚秋自主点火。**
+- **GitHub 知识库**（spec 2026-07-18）：私有仓 Yirinhana/novgen-novels，kb_push/kb_pull 已真机
+  首推验证（novel/<书名>/ + style/ 结构）。PAT 在凭据管理器（github_pat.omni-factory，与
+  minimax/deepseek 同形态）。git 子进程隔离全局 gitconfig（用户有 gh-proxy 重写），
+  smart-HTTP 用 Basic x-access-token（不认 Bearer）。
+- **文风调教**：factory_config.styleTemplate=主人写作风格.md+真章实例；砚秋双技能
+  （主人文风/主人设定风格，带"格式不进正文"边界闸）；精修 novel-samples.md 用户范本在前；
+  spike styleExemplar 范本四+专名扩充。用户番茄四本书已确认（冥渊幽舫/最后的阿萨辛/
+  灰烬时刻/祭品新娘）。
+- **伏笔台账**（分层记忆第一块）：foreshadow_add/payoff/drop 三工具、史官每章注入未兑现
+  伏笔、卷间汇报带伏笔清单。按书隔离。
+- **上下文压缩**：长观察入档截断存头尾；历史压缩两段式（关键事实+经过）+确定性东家指令存档。
+- **操作日志现代化**：ToolLogCard（作/妥/误/止印+耗时+文件字节变更）+ PlanStateCard
+  （工作单状态机）；静态"正在…"垫话已清（进行中态统一由工具卡承担）。
+- **分模型定价**：modelPricing.ts（M3/V4-Flash/V4-Pro/mida 免费池），llm.rs 已补
+  stream_options.include_usage（此前 usage 恒 null，统计从未工作）。
+
+**当前待办（按优先级）**：
+1. 用户人工阅读五章样章 → 侍从链路接为砚秋子代理（"写完这本书"她自主点火）。
+2. 注入机制实现（spec 已落盘：2026-07-21-servant-directive-injection-design.md）。
+3. 分层记忆深化（伏笔之外：人物弧线/卷摘要层）+ 通用化清理（样书硬编码输入化）。
+4. 精修界面小坑：refiner 角色名误导（实际走 editor）、refinedChapters 刷新不恢复、无停止按钮。
+
 ### ⚡ 2026-07-19 方向定论（接手先读，覆盖此前"精修工具"的方向）
 
 用户明确拍板：**砚秋要的是一个真正的自主 agent（像 Claude Code / opencode，专精写网文）——
