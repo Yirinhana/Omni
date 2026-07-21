@@ -44,6 +44,8 @@ export type AgentActionName =
   | 'web_fetch'
   | 'import_style'
   | 'import_skill'
+  | 'kb_push'
+  | 'kb_pull'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
@@ -51,7 +53,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill'
+  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull'
 ]
 
 /** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
@@ -125,6 +127,8 @@ export function suggestToolsForCommand(text: string): string[] {
   add(/包装|简介|书名|标签/.test(t), 'package_book（无参数，生成简介/书名/标签）')
   add(/导入/.test(t), 'import_skill / import_style（args: { path: 绝对路径 }）')
   add(/改书名|改名/.test(t), 'rename_book（args: { title, id? }）')
+  add(/GitHub|仓库|同步|备份/.test(t), 'kb_push（无参数，把当前书同步到 GitHub 私有仓库）')
+  add(/拉取|仓库里/.test(t), 'kb_pull（args: { bookDir? }，不给 bookDir 列出仓库里所有书）')
   return [...new Set(out)]
 }
 
@@ -281,6 +285,10 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       if (args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim())) return 'import_skill 的 name 若给必须是非空字符串'
       return null
     }
+    case 'kb_push':
+      return null
+    case 'kb_pull':
+      return args.bookDir !== undefined && typeof args.bookDir !== 'string' ? 'kb_pull 的 bookDir 必须是字符串' : null
     default:
       return null
   }

@@ -39,6 +39,9 @@ pub struct FactoryConfig {
     /// Tavily 搜索 API key（可选）：有则 web_search 走 Tavily，无则降级 DDG 抓取
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tavily_api_key: Option<String>,
+    /// GitHub 私有仓库名（可选）：砚秋 kb_push/kb_pull 同步目标，默认 "novgen-novels"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repo: Option<String>,
 }
 
 pub fn default_factory_config() -> FactoryConfig {
@@ -148,6 +151,7 @@ pub fn default_factory_config() -> FactoryConfig {
         style_template: String::new(),
         style_enabled: true,
         tavily_api_key: None,
+        github_repo: None,
     }
 }
 

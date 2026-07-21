@@ -218,3 +218,49 @@ export async function storeApiKey(provider: ApiKeyProvider, value: string): Prom
 export async function hasStoredApiKey(provider: ApiKeyProvider): Promise<boolean> {
   return invoke<boolean>('has_stored_api_key', { provider })
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// GitHub 私有仓库（kb_repo 镜像同步，src-tauri/src/github.rs）
+// ─────────────────────────────────────────────────────────────────────
+
+export interface GithubStatus {
+  patConfigured: boolean
+  user?: string
+  repo: string
+  repoExists?: boolean
+  error?: string
+}
+
+/** 查询 GitHub 连接状态（PAT 配置/登录用户/仓库存在性）。 */
+export async function githubStatus(): Promise<GithubStatus> {
+  const raw = await invoke<string>('github_status')
+  return JSON.parse(raw) as GithubStatus
+}
+
+/** 验 PAT → 查仓 → 不存在则建私有仓 → kb_repo/ clone/init。返回状态文本。 */
+export async function githubEnsureRepo(): Promise<string> {
+  return invoke<string>('github_ensure_repo')
+}
+
+export interface KbGitSyncResult {
+  status: 'committed' | 'clean'
+  hash?: string
+  changedFiles?: number
+}
+
+/** kb_repo/ 里 add -A → 有变更才 commit+push。无变更返回 status='clean'。 */
+export async function kbGitSync(message: string): Promise<KbGitSyncResult> {
+  const raw = await invoke<string>('kb_git_sync', { message })
+  return JSON.parse(raw) as KbGitSyncResult
+}
+
+export interface KbGitPullResult {
+  result: string
+  books: Array<{ dir: string; chapters: number }>
+}
+
+/** git pull --ff-only，并扫 kb_repo/novel/ 书目（目录名 + 章数）。 */
+export async function kbGitPull(): Promise<KbGitPullResult> {
+  const raw = await invoke<string>('kb_git_pull')
+  return JSON.parse(raw) as KbGitPullResult
+}

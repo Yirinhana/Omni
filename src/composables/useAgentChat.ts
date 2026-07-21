@@ -4,7 +4,7 @@ import { synthesizeSeedFromText } from '@/utils/seedSynthesis'
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
-import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
@@ -21,6 +21,7 @@ import { extractReplySoFar } from '@/utils/streamingReply'
 import { pickAuthoredSettingText } from '@/utils/authoredSetting'
 import { explainPipelineError } from '@/utils/errorExplain'
 import { SerialTaskQueue } from '@/utils/serialTaskQueue'
+import { exportCurrentBookToKbMirror } from '@/utils/kbExport'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -141,8 +142,20 @@ function persistChatIndex(): Promise<void> {
   return enqueuePersistence(() => writeSharedFile(AGENT_CHATS_INDEX_FILE, snapshot))
 }
 
+/** 长观察入档上限：搜索结果/网页正文动辄几千字，全文留着只会撑爆历史窗口与落盘文件。 */
+const NOTE_TEXT_MAX_CHARS = 2000
+const NOTE_HEAD_CHARS = 1400
+const NOTE_TAIL_CHARS = 300
+
+/** 超长 note 截断存头尾（卡片 detail 保留全文供 tooltip，历史与落盘只存截断版）。 */
+function capNoteText(t: string): string {
+  if (t.length <= NOTE_TEXT_MAX_CHARS) return t
+  return `${t.slice(0, NOTE_HEAD_CHARS)}\n…（中段省略，共 ${t.length} 字）…\n${t.slice(-NOTE_TAIL_CHARS)}`
+}
+
 function push(msg: Omit<ChatMessage, 'id' | 'at'>): void {
-  messages.value = [...messages.value, { ...msg, id: mkId(), at: new Date().toISOString() }]
+  const stored = msg.role === 'note' ? { ...msg, text: capNoteText(msg.text) } : msg
+  messages.value = [...messages.value, { ...stored, id: mkId(), at: new Date().toISOString() }]
   if (msg.role === 'user') maybeAutoTitle(msg.text)
   void persistChat()
 }
@@ -786,7 +799,9 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   web_search: [],
   web_fetch: [],
   import_style: ['factory_config.json'],
-  import_skill: ['agent_skills.json']
+  import_skill: ['agent_skills.json'],
+  kb_push: ['kb_repo/**'],
+  kb_pull: []
 }
 
 /** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
@@ -830,6 +845,8 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'web_fetch': return `读取网页 ${String(a.url ?? '').slice(0, 60)}`
     case 'import_style': return '导入文风样本'
     case 'import_skill': return '导入技能文件'
+    case 'kb_push': return '同步到 GitHub 仓库'
+    case 'kb_pull': return '拉取 GitHub 仓库'
     default: return name
   }
 }
@@ -868,7 +885,7 @@ function pushToolNote(tool: NonNullable<ChatMessage['tool']>): string {
 
 function updateToolNote(id: string, patch: { text?: string; tool?: NonNullable<ChatMessage['tool']>; external?: boolean }): void {
   messages.value = messages.value.map(m => (m.id === id
-    ? { ...m, ...(patch.text !== undefined ? { text: patch.text } : {}), ...(patch.tool ? { tool: patch.tool } : {}), ...(patch.external !== undefined ? { external: patch.external } : {}) }
+    ? { ...m, ...(patch.text !== undefined ? { text: capNoteText(patch.text) } : {}), ...(patch.tool ? { tool: patch.tool } : {}), ...(patch.external !== undefined ? { external: patch.external } : {}) }
     : m))
   void persistChat()
 }
@@ -1106,6 +1123,10 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return await importStyle(String(a.path))
     case 'import_skill':
       return await importSkillFile(String(a.path), typeof a.name === 'string' ? a.name : undefined)
+    case 'kb_push':
+      return await kbPushToGithub()
+    case 'kb_pull':
+      return await kbPullFromGithub(typeof a.bookDir === 'string' ? a.bookDir : undefined)
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -1373,6 +1394,71 @@ async function packageBook(): Promise<ActionOutcome> {
     return { observation: `成品包装好了。\n简介：${meta.blurb}${titles}${tags}\n右侧资产栏点「简介」可看全文、可改。` }
   } catch (e: any) {
     return { observation: `打包失败：${e?.message || e}` }
+  }
+}
+
+/**
+ * kb_push：导出当前书到 kb_repo/ 镜像 → 确保仓库就绪 → commit + push。
+ * 回执（commit hash、变更文件数、仓库地址）进 observation；失败（PAT 未配置/网络/权限）
+ * followUp 让砚秋把人话原因转达公子。
+ */
+async function kbPushToGithub(): Promise<ActionOutcome> {
+  const ctl = auto()
+  const s = ctl.state.value
+  if (!s.seed) return { observation: '还没有在写的书，无物可同步——先开书写点内容再来' }
+  push({ role: 'note', text: '正在把这本书导出成规范目录，同步到 GitHub 私有仓库…' })
+  try {
+    const exported = await exportCurrentBookToKbMirror()
+    const ensureText = await githubEnsureRepo()
+    const title = s.outline?.title || s.seed.title || '未定名'
+    const message = `同步《${title}》 第${s.chapters.length}章`
+    const sync = await kbGitSync(message)
+    const receipt = sync.status === 'clean'
+      ? '镜像与远端一致，无变更'
+      : `commit ${sync.hash}（${message}），变更 ${sync.changedFiles} 个文件`
+    return {
+      observation: `已同步到 GitHub 私有仓库：${receipt}\n${ensureText}\n本地镜像：${exported.bookDir}/（本次共写 ${exported.files.length} 个文件，含书籍卡/宪章/设定/圣经/大纲与 ${s.chapters.length} 章正文）`
+    }
+  } catch (e: any) {
+    return { observation: `同步到 GitHub 仓库失败：${e?.message || e}`, followUp: true }
+  }
+}
+
+/**
+ * kb_pull：git pull --ff-only 后扫 kb_repo/novel/ 书目。
+ * 不给 bookDir：列所有书与各书章数；给 bookDir：附该书书籍卡内容。followUp 给她据实作答。
+ */
+async function kbPullFromGithub(bookDir?: string): Promise<ActionOutcome> {
+  if (bookDir && (/[\\/]/.test(bookDir) || bookDir.includes('..'))) {
+    return { observation: 'bookDir 只能是仓库里书的目录名（先无参调用查列表），不能带路径' }
+  }
+  push({ role: 'note', text: '正在从 GitHub 私有仓库拉取最新内容…' })
+  try {
+    const pull = await kbGitPull()
+    const pullLine = pull.result.includes('Already up to date') ? '远端无新内容' : pull.result.split('\n')[0]
+    if (!pull.books.length) {
+      return { observation: `拉取完成（${pullLine}）。仓库里还没有书——novel/ 目录为空。`, followUp: true }
+    }
+    const lines = pull.books.map(b => `- ${b.dir}（${b.chapters} 章）`)
+    let detail = ''
+    if (bookDir) {
+      const hit = pull.books.find(b => b.dir === bookDir)
+      if (!hit) {
+        return { observation: `拉取完成（${pullLine}），但仓库里没有「${bookDir}」这本书。现有书目：\n${lines.join('\n')}`, followUp: true }
+      }
+      try {
+        const card = await readSharedFile(`kb_repo/novel/${bookDir}/book.md`)
+        detail = `\n\n《${bookDir}》书籍卡：\n${card.trim()}`
+      } catch {
+        detail = `\n\n「${bookDir}」没有 book.md（可能不是规范导出的目录）。`
+      }
+    }
+    return {
+      observation: `拉取完成（${pullLine}）。仓库现有 ${pull.books.length} 本书：\n${lines.join('\n')}${detail}\n\n（要细读哪本书的设定或正文，告诉我目录名与章节号即可）`,
+      followUp: true
+    }
+  } catch (e: any) {
+    return { observation: `从 GitHub 仓库拉取失败：${e?.message || e}`, followUp: true }
   }
 }
 
@@ -1805,7 +1891,8 @@ async function loadChatState() {
   } catch { /* 首次没有文件是正常状态 */ }
 }
 
-/** 消息超阈值时把最旧一批压成摘要，控制 prompt 里的对话历史体量。失败静默跳过，下次再试。 */
+/** 消息超阈值时把最旧一批压成摘要，控制 prompt 里的对话历史体量。失败静默跳过，下次再试。
+ *  两段式摘要（关键事实+经过要点），另有确定性的"东家指令存档"兜底——LLM 摘要漏了指令也不怕。 */
 async function maybeCompressHistory(context: TurnContext): Promise<void> {
   if (messages.value.length <= COMPRESS_THRESHOLD) return
   const batch = messages.value.slice(0, COMPRESS_BATCH)
@@ -1813,7 +1900,10 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
   const priorSummary = historySummary.value ? `【已有摘要】\n${historySummary.value}\n\n` : ''
   chatStream.reset()
   const r = await chatStream.invokeStream('concierge', {
-    system: `把下面这段对话（含已有摘要）压缩成不超过 ${COMPRESS_MAX_CHARS} 字的第三人称摘要，只保留对后续对话有用的事实（开书决定、剧情要求、已处理的问题），不要复述寒暄。直接输出摘要正文，不要任何前缀说明。`,
+    system: `把下面这段对话（含已有摘要）压缩成第三人称摘要，严格两段式输出：
+【关键事实】开书决定（书名/种子/题材/章数/风格档）、东家的硬性要求与风格禁忌、悬而未决的指令或承诺（逐条短句，宁多勿漏）
+【经过要点】剧情与设定讨论得出的结论、已处理的问题（合计不超过 ${COMPRESS_MAX_CHARS} 字）
+不要复述寒暄，不要任何前缀说明。`,
     messages: [{ role: 'user', content: `${priorSummary}【待压缩对话】\n${batchText}` }],
     temperature: 0.2,
     maxTokens: 2048
@@ -1823,7 +1913,12 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
     console.warn('[useAgentChat] history compress failed, will retry next time', r.error)
     return
   }
-  historySummary.value = filterThinkingContent(r.content).trim()
+  // 确定性兜底：这一批里东家的行动指令逐条另存——摘要模型漏了指令也不丢（长书项目指令密集）
+  const pinned = batch
+    .filter(m => m.role === 'user' && looksLikeCommand(m.text))
+    .map(m => m.text.trim().replace(/\s+/g, ' ').slice(0, 80))
+  const pinnedBlock = pinned.length ? `\n【东家指令存档】${pinned.map(p => `· ${p}`).join(' ')}` : ''
+  historySummary.value = filterThinkingContent(r.content).trim() + pinnedBlock
   messages.value = messages.value.slice(COMPRESS_BATCH)
   await persistChat()
 }

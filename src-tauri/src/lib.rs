@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 
 mod factory_config;
+mod github;
 mod keys;
 mod llm;
 mod search;
@@ -103,6 +104,10 @@ pub fn run() {
             save_factory_config_cmd,
             keys::store_api_key,
             keys::has_stored_api_key,
+            github::github_status,
+            github::github_ensure_repo,
+            github::kb_git_sync,
+            github::kb_git_pull,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
