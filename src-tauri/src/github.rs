@@ -9,8 +9,11 @@
 //! - PAT 加载仿照 keys.rs 三段式（env `GITHUB_PAT` → keyring service `omni-factory`
 //!   key `github_pat`），每次调用现读（用户补配 PAT 后无需重启）。
 //! - **凭据不落盘**：remote URL 永远是不含凭据的 `https://github.com/<owner>/<repo>.git`，
-//!   每次 push/pull/fetch/clone 通过 `git -c http.extraHeader="Authorization: Bearer <PAT>"`
+//!   每次 push/pull/fetch/clone 通过
+//!   `git -c http.extraHeader="Authorization: Basic base64(x-access-token:<PAT>)"`
 //!   临时注入；PAT 不进日志、不进返回文本。
+//!   （真机实测：smart-HTTP 拒 `Bearer <PAT>`（"could not read Username"），
+//!   `Basic base64("x-access-token:<PAT>")` 推送成功——GitHub git 协议认这套。）
 
 use std::path::{Path, PathBuf};
 
@@ -74,9 +77,27 @@ fn remote_url(owner: &str, repo: &str) -> String {
     format!("https://github.com/{}/{}.git", owner, repo)
 }
 
+/// 标准 base64 编码（带 padding）。项目没有 base64 crate，手写一个，不加新依赖。
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = ((chunk[0] as u32) << 16)
+            | ((*chunk.get(1).unwrap_or(&0) as u32) << 8)
+            | (*chunk.get(2).unwrap_or(&0) as u32);
+        out.push(ALPHABET[(n >> 18 & 63) as usize] as char);
+        out.push(ALPHABET[(n >> 12 & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { ALPHABET[(n >> 6 & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
 /// git 的临时凭据注入参数（每次网络操作现带，不落盘）。
+/// smart-HTTP 认 `Basic base64("x-access-token:<PAT>")`，不认 `Bearer <PAT>`。
 fn auth_extra_header(pat: &str) -> String {
-    format!("http.extraHeader=Authorization: Bearer {}", pat)
+    let basic = base64_encode(format!("x-access-token:{}", pat).as_bytes());
+    format!("http.extraHeader=Authorization: Basic {}", basic)
 }
 
 // ===== curl（照抄 search.rs 模式：系统 curl + Windows 隐藏窗口） =====
@@ -154,9 +175,45 @@ async fn github_api(pat: &str, method: &str, path: &str, body: Option<&str>) -> 
 }
 
 // ===== git CLI（std::process，Windows 隐藏窗口；网络操作带 extraHeader） =====
+//
+// ★ 配置隔离：用户全局 gitconfig 可能带 url.insteadOf 重写（如 github.com → gh-proxy.com
+//   镜像），GitHub PAT 在镜像上无法认证（真机踩过：remote: invalid credentials）。
+//   所以所有 git 子进程一律：
+//   1. GIT_CONFIG_NOSYSTEM=1 —— 无视系统级 gitconfig；
+//   2. GIT_CONFIG_GLOBAL=<工作区>/.gitconfig-novgen —— NovGen 自管的空配置
+//      （只放 commit 身份），insteadOf / credential.helper 等全局重写全部不生效，
+//      我们的 http.extraHeader 注入不受影响。
 
-fn git_command(repo: Option<&Path>, args: &[String]) -> std::process::Command {
+/// NovGen 自管的"全局" gitconfig 路径（放共享工作区根，不放 kb_repo/ 里——否则会被
+/// `git add -A` 当内容提交进仓库）。
+fn novgen_gitconfig_path() -> Result<PathBuf, String> {
+    Ok(crate::state::shared_workspace_root()?.join(".gitconfig-novgen"))
+}
+
+/// 文件内容：只放 commit 身份（原"写 kb_repo 本地 config"的身份逻辑挪到这里）。
+const NOVGEN_GITCONFIG_CONTENT: &str = "[user]\n\tname = NovGen\n\temail = novgen@local\n";
+
+/// 不存在才写（用户手改过的内容不覆盖）。
+fn write_gitconfig_if_missing(path: &Path, content: &str) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建 gitconfig 目录失败：{}", e))?;
+    }
+    std::fs::write(path, content).map_err(|e| format!("写 NovGen gitconfig 失败：{}", e))
+}
+
+fn ensure_novgen_gitconfig() -> Result<PathBuf, String> {
+    let path = novgen_gitconfig_path()?;
+    write_gitconfig_if_missing(&path, NOVGEN_GITCONFIG_CONTENT)?;
+    Ok(path)
+}
+
+fn git_command(repo: Option<&Path>, args: &[String], gitconfig: &Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+    cmd.env("GIT_CONFIG_GLOBAL", gitconfig);
     if let Some(dir) = repo {
         cmd.arg("-C").arg(dir);
     }
@@ -177,14 +234,16 @@ struct GitOutput {
 }
 
 /// 跑一条 git 命令。`pat` 给定时注入临时凭据（push/pull/fetch/clone 用）。
+/// 所有 git 调用都走这里，保证配置隔离（见上方 gitconfig 注释）。
 fn run_git(repo: Option<&Path>, args: &[&str], pat: Option<&str>) -> Result<GitOutput, String> {
+    let gitconfig = ensure_novgen_gitconfig()?;
     let mut full: Vec<String> = Vec::new();
     if let Some(p) = pat {
         full.push("-c".to_string());
         full.push(auth_extra_header(p));
     }
     full.extend(args.iter().map(|s| s.to_string()));
-    let output = git_command(repo, &full)
+    let output = git_command(repo, &full, &gitconfig)
         .output()
         .map_err(|e| format!("git 不可用（请确认已安装 git 并在 PATH 中）：{}", e))?;
     Ok(GitOutput {
@@ -192,17 +251,6 @@ fn run_git(repo: Option<&Path>, args: &[&str], pat: Option<&str>) -> Result<GitO
         stdout: String::from_utf8_lossy(&output.stdout).trim().to_string(),
         stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
     })
-}
-
-/// 提交身份：repo 里没配 user.name 就写本地 config（只影响 kb_repo，不动全局配置）。
-fn ensure_git_identity(repo: &Path) -> Result<(), String> {
-    let name = run_git(Some(repo), &["config", "user.name"], None)?;
-    if name.ok && !name.stdout.is_empty() {
-        return Ok(());
-    }
-    run_git(Some(repo), &["config", "user.name", "NovGen"], None)?;
-    run_git(Some(repo), &["config", "user.email", "novgen@local"], None)?;
-    Ok(())
 }
 
 fn git_err(context: &str, out: &GitOutput) -> String {
@@ -370,8 +418,6 @@ fn ensure_local_mirror(kb_repo: &Path, url: &str, pat: &str) -> Result<String, S
         }
     }
 
-    ensure_git_identity(kb_repo)?;
-
     // 空仓：还没有任何 commit → 初始 README 推上去，让远端有 main 分支
     let head = run_git(Some(kb_repo), &["rev-parse", "--verify", "HEAD"], None)?;
     if !head.ok {
@@ -418,7 +464,6 @@ pub async fn kb_git_sync(message: String) -> Result<String, String> {
             tracing::info!(target = "omni::github", "kb sync: no changes");
             return Ok(serde_json::json!({ "status": "clean" }).to_string());
         }
-        ensure_git_identity(&kb_repo)?;
         let commit = run_git(Some(&kb_repo), &["commit", "-m", &msg], None)?;
         if !commit.ok {
             return Err(git_err("提交（git commit）", &commit));
@@ -487,10 +532,62 @@ mod tests {
     }
 
     #[test]
-    fn auth_header_is_extra_header_config() {
+    fn git_command_isolates_from_system_and_global_config() {
+        let gitconfig = std::path::Path::new("C:\\ws\\.gitconfig-novgen");
+        let args = vec!["status".to_string()];
+        let cmd = git_command(None, &args, gitconfig);
+        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        // 系统级 gitconfig 禁用；全局 gitconfig 指向 NovGen 自管文件
+        //（用户的 url.insteadOf 镜像重写、credential.helper 均不生效）
+        assert_eq!(envs.get(std::ffi::OsStr::new("GIT_CONFIG_NOSYSTEM")), Some(&Some(std::ffi::OsStr::new("1"))));
+        assert_eq!(envs.get(std::ffi::OsStr::new("GIT_CONFIG_GLOBAL")), Some(&Some(gitconfig.as_os_str())));
+    }
+
+    #[test]
+    fn novgen_gitconfig_written_once_and_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("omni-gitconfig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("nested").join(".gitconfig-novgen");
+
+        write_gitconfig_if_missing(&path, NOVGEN_GITCONFIG_CONTENT).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert!(first.contains("name = NovGen") && first.contains("email = novgen@local"));
+
+        // 用户手改过的内容不覆盖
+        std::fs::write(&path, "[user]\n\tname = Custom\n").unwrap();
+        write_gitconfig_if_missing(&path, NOVGEN_GITCONFIG_CONTENT).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[user]\n\tname = Custom\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auth_header_is_basic_x_access_token() {
+        // GitHub smart-HTTP 认 Basic base64("x-access-token:<PAT>")，不认 Bearer
+        let h = auth_extra_header("tok123");
         assert_eq!(
-            auth_extra_header("tok123"),
-            "http.extraHeader=Authorization: Bearer tok123"
+            h,
+            format!(
+                "http.extraHeader=Authorization: Basic {}",
+                base64_encode(b"x-access-token:tok123")
+            )
+        );
+        assert!(!h.contains("Bearer"));
+    }
+
+    #[test]
+    fn base64_known_answer_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
+        assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        // 与系统工具对拍：x-access-token 前缀的完整串
+        assert_eq!(
+            base64_encode(b"x-access-token:tok123"),
+            "eC1hY2Nlc3MtdG9rZW46dG9rMTIz"
         );
     }
 
