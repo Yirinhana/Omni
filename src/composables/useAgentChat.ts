@@ -429,6 +429,15 @@ ${EXTRACTOR_TOOL_TABLE}`,
   return { name: parsed.name as AgentAction['name'], args }
 }
 
+/** 仪式性废话识别：承诺体（这便去办/稍候）与道歉体（见谅/失职/补上）。
+ *  这类短消息一律不进对话——用户要的是 Trae 式的实质输出，不是"公子稍候"和道歉循环。 */
+const CEREMONY_RE = /这便|这就|稍候|稍等|马上|立马|接下来|见谅|恕罪|抱歉|失礼|失职|是我的错|知错|补上|赔罪|罪过/
+/** 短且带仪式腔 → 压掉不显示（办没办成都不显示；实质内容交给后续的工具卡与总结）。 */
+function isCeremonyReply(text: string): boolean {
+  const t = (text || '').trim()
+  return t.length > 0 && t.length < 160 && CEREMONY_RE.test(t)
+}
+
 /** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
 function isGuardNote(m: ChatMessage): boolean {
   return m.role === 'note' && !m.tool && /^（(上一轮未附带|砚秋没接上|砚秋两次都没能)/.test(m.text)
@@ -539,7 +548,10 @@ async function runAgentTurn(
     // 分支 A：没有 action（纯聊天或空口应承）
     // ══════════════════════════════════════════════════
     if (!turn.action) {
-      push({ role: 'assistant', text: turn.reply, options: turn.options })
+      // 仪式性废话（承诺体/道歉体的短消息）不进对话——无论她办不办，先别刷"公子稍候"
+      if (!isCeremonyReply(turn.reply) || turn.options.length) {
+        push({ role: 'assistant', text: turn.reply, options: turn.options })
+      }
 
       // ── seed 兜底（只在第一轮触发）──
       // 条件：手边没有待确认的种子、且当前可以开新书（空闲/完本/停止后的状态）。
@@ -664,7 +676,7 @@ async function runAgentTurn(
           // 并把"该用哪个工具、怎么填参数"直接告诉她
           const hints = suggestToolsForCommand(lastUser)
           const hintBlock = hints.length ? `这条指令对应的工具应该是：${hints.join('；')}。` : ''
-          currentObservation = `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。${hintBlock}重新输出：这次必须在 action 里带上对应工具；确实不该动工具（比如只是答疑、或条件不具备）就在 reply 里向公子说明缘由，不要含糊，更不许在 reply 里虚构"已完成"。`
+          currentObservation = `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。${hintBlock}重新输出：这次必须在 action 里带上对应工具；确实不该动工具（比如只是答疑、或条件不具备）就在 reply 里向公子说明缘由，不要含糊，更不许在 reply 里虚构"已完成"。另外：不要道歉、不要解释失误，直接把事办了。`
           continue
         } else {
           // 连续空口：如实告知用户，不再无限督促
@@ -726,9 +738,10 @@ async function runAgentTurn(
     }
     recentActionKeys.push(actionKey)
 
-    // 检查 reply 是否只是工具执行的前缀（如"我这就去搜索"），如果是则不单独推送 assistant 消息
+    // 检查 reply 是否只是工具执行的前缀/仪式废话（"我这就去搜索""公子稍候""见谅这便补上"），
+    // 是则不单独推送 assistant 消息——动作与结果由工具卡呈现，她的事后总结才会出现
     const isToolPrefixReply = /^(我|小女子)?(这|这就|马上|即刻|这就去|这就来)?(去|来)?(搜|查|读|找|看|搜一下|查一下|读一下|看一下|去搜|去查|去读|去找|去看|搜索|查询|读取|查找|查看)/.test(turn.reply.trim())
-    if (!isToolPrefixReply && turn.reply.trim()) {
+    if (!isToolPrefixReply && !isCeremonyReply(turn.reply) && turn.reply.trim()) {
       push({ role: 'assistant', text: turn.reply, options: turn.options })
     }
     const outcome = await runToolAndLog(turn.action, externalPolicy)
