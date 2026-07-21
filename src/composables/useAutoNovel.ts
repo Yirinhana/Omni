@@ -37,6 +37,7 @@ import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
+import { FORESHADOW_FILE, formatForeshadowsForPrompt, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
@@ -1150,6 +1151,23 @@ async function promoteRosterCharacter(name: string, brief: string): Promise<void
 
 // ─── 短篇：原有 chronicler ─────────────────────────────────
 
+/**
+ * 伏笔台账（叙事债务层）：读共享工作区 foreshadow.json 里当前书的 open 条目，
+ * 渲染成【未兑现伏笔】块给史官——长篇防"埋了就忘"。文件没有/没开书/读坏都当空。
+ */
+async function foreshadowPromptBlock(currentChapter: number): Promise<string> {
+  const bookId = currentBookLibraryId()
+  if (!bookId) return ''
+  try {
+    const raw = await readSharedFile(FORESHADOW_FILE)
+    const store = JSON.parse(raw) as ForeshadowStore
+    const list: ForeshadowEntry[] = Array.isArray(store?.[bookId]) ? store[bookId] : []
+    return formatForeshadowsForPrompt(list, currentChapter)
+  } catch {
+    return ''
+  }
+}
+
 async function callChronicler(
   chapter: AutoOutlineChapter,
   act: AutoOutlineAct,
@@ -1177,7 +1195,9 @@ async function callChronicler(
   const relevantText = `${chapter.title} ${chapter.summary} ${chapter.hook} ${chapter.cool_point} ${extras?.volumeContext || ''}`
   // 小观点：全局 + 当前卷 + 章级（软约束，硬设定优先）
   const vpBlock = formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], state.value.currentVolumeIndex, false))
-  const userMsg = canonPromptBlock(relevantText) + vpBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  // 伏笔台账：open 条目随每章注入（临近兑现的置顶），模式同小观点
+  const fsBlock = await foreshadowPromptBlock(chapter.number)
+  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient

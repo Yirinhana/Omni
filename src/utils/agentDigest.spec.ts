@@ -43,6 +43,21 @@ describe('buildVolumeReport', () => {
     const t = buildVolumeReport({ volumeNumber: 10, volumeTitle: '终章', chaptersWritten: 800, totalChapters: 800, lastSummaries: [] })
     expect(t).not.toContain('下一卷')
   })
+  it('末尾追加未兑现伏笔清单（埋设章 + 正文 + 计划兑现）', () => {
+    const t = buildVolumeReport({
+      volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [],
+      openForeshadows: [
+        { plantedChapter: 12, text: '林晚的钥匙每天重新长锈', plannedPayoff: '卷二末' },
+        { plantedChapter: 30, text: '井底的第二双脚印' }
+      ]
+    })
+    expect(t).toContain('未兑现伏笔 2 条')
+    expect(t).toContain('（埋于第 12 章）林晚的钥匙每天重新长锈（计划兑现：卷二末）')
+    expect(t).toContain('（埋于第 30 章）井底的第二双脚印')
+    expect(t.indexOf('未兑现伏笔')).toBeGreaterThan(t.indexOf('写完了'))
+    const bare = buildVolumeReport({ volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [] })
+    expect(bare).not.toContain('未兑现伏笔')
+  })
 })
 
 describe('buildCanonDigest', () => {

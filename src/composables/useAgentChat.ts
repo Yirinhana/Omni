@@ -22,6 +22,7 @@ import { pickAuthoredSettingText } from '@/utils/authoredSetting'
 import { explainPipelineError } from '@/utils/errorExplain'
 import { SerialTaskQueue } from '@/utils/serialTaskQueue'
 import { exportCurrentBookToKbMirror } from '@/utils/kbExport'
+import { FORESHADOW_FILE, addForeshadow, payoffForeshadow, dropForeshadow, openForeshadows, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -278,7 +279,12 @@ function currentDigest(): string {
   }
   // 本书档案：只对这本书生效的记忆层（走到这里若有 bookId 必是当前书，归档分支已在上面 return）
   const bookMemoryBlock = formatBookMemoryForPrompt(memoryStore.value, activeMeta?.bookId || null)
-  return `【会话归属】${contextLine}\n${digest}\n${tail}${bookMemoryBlock ? `\n\n${bookMemoryBlock}` : ''}`
+  // 未兑现伏笔：open 条目附 id 列出（foreshadow_payoff / foreshadow_drop 用这里的 id），没有就不显示
+  const fsOpen = activeMeta?.bookId ? openForeshadows(foreshadowCache.value) : []
+  const foreshadowBlock = fsOpen.length
+    ? `\n未兑现伏笔（叙事债务，写正文时史官也会看到；兑现用 foreshadow_payoff、废弃用 foreshadow_drop，id 如下）：\n${fsOpen.map(f => `  - （埋于第 ${f.plantedChapter} 章）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}（id=${f.id}）`).join('\n')}`
+    : ''
+  return `【会话归属】${contextLine}\n${digest}\n${tail}${bookMemoryBlock ? `\n\n${bookMemoryBlock}` : ''}${foreshadowBlock}`
 }
 
 // 藏本书库缓存：让砚秋知道库里有哪些书（delete_book 依赖 id）。发消息前刷新。
@@ -290,6 +296,16 @@ async function refreshLibraryCache() {
     const parsed = JSON.parse(raw)
     libraryCache.value = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.books) ? parsed.books : []
   } catch { libraryCache.value = [] }
+}
+
+// 伏笔台账缓存（当前书的条目全量，digest 只列 open）：发消息前刷新，工具写回后同步。
+const foreshadowCache = ref<ForeshadowEntry[]>([])
+
+async function refreshForeshadowCache() {
+  const bookId = currentBookLibraryId()
+  if (!bookId) { foreshadowCache.value = []; return }
+  const store = await readForeshadowStore()
+  foreshadowCache.value = Array.isArray(store[bookId]) ? store[bookId] : []
 }
 
 /** 一条用户消息最多引出的连续 LLM 轮数（含督促与工具后续谈），防循环烧钱。 */
@@ -801,7 +817,10 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   import_style: ['factory_config.json'],
   import_skill: ['agent_skills.json'],
   kb_push: ['kb_repo/**'],
-  kb_pull: []
+  kb_pull: [],
+  foreshadow_add: ['foreshadow.json'],
+  foreshadow_payoff: ['foreshadow.json'],
+  foreshadow_drop: ['foreshadow.json']
 }
 
 /** 工具名 → 人话（日志条给用户看的，别让公子读英文字段名）。args 用于插值。 */
@@ -847,6 +866,9 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'import_skill': return '导入技能文件'
     case 'kb_push': return '同步到 GitHub 仓库'
     case 'kb_pull': return '拉取 GitHub 仓库'
+    case 'foreshadow_add': return '记下伏笔'
+    case 'foreshadow_payoff': return '兑现伏笔'
+    case 'foreshadow_drop': return '废弃伏笔'
     default: return name
   }
 }
@@ -1127,6 +1149,12 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return await kbPushToGithub()
     case 'kb_pull':
       return await kbPullFromGithub(typeof a.bookDir === 'string' ? a.bookDir : undefined)
+    case 'foreshadow_add':
+      return await foreshadowAdd(String(a.text), typeof a.plannedPayoff === 'string' ? a.plannedPayoff : undefined)
+    case 'foreshadow_payoff':
+      return await foreshadowPayoff(String(a.id), Number(a.chapter))
+    case 'foreshadow_drop':
+      return await foreshadowDrop(String(a.id))
     default:
       return { observation: `未实现的 action：${action.name}` }
   }
@@ -1462,6 +1490,83 @@ async function kbPullFromGithub(bookDir?: string): Promise<ActionOutcome> {
   }
 }
 
+// ─── 伏笔台账（叙事债务层）────────────────────────────────
+// 台账按书隔离：foreshadow.json 结构 { "<bookId>": ForeshadowEntry[] }，新书 start() 不清（每 key 独立）。
+// 管线（useAutoNovel 的史官注入）与本侍从链路共用同一台账文件，谁也不私有。
+
+/** 读整个台账文件；没有/读坏都当空店。 */
+async function readForeshadowStore(): Promise<ForeshadowStore> {
+  try {
+    const raw = await readSharedFile(FORESHADOW_FILE)
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as ForeshadowStore : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 当前书的台账条目（未开书 → null，调用方据此提示"先开书"）。 */
+async function readCurrentBookForeshadows(): Promise<{ bookId: string; list: ForeshadowEntry[] } | null> {
+  const bookId = currentBookLibraryId()
+  if (!bookId) return null
+  const store = await readForeshadowStore()
+  return { bookId, list: Array.isArray(store[bookId]) ? store[bookId] : [] }
+}
+
+/** 写回整店 + 同步 digest 缓存（open 列表每轮进 system prompt，id 供 payoff/drop 用）。 */
+async function writeForeshadows(bookId: string, list: ForeshadowEntry[]): Promise<void> {
+  const store = await readForeshadowStore()
+  store[bookId] = list
+  await writeSharedFile(FORESHADOW_FILE, JSON.stringify(store, null, 2))
+  foreshadowCache.value = list
+}
+
+/** foreshadow_add：plantedChapter = 当前章数（已写 N 章就记埋于第 N 章，未开写记第 1 章）。 */
+async function foreshadowAdd(text: string, plannedPayoff?: string): Promise<ActionOutcome> {
+  const cur = await readCurrentBookForeshadows()
+  if (!cur) return { observation: '当前没有在写的书，伏笔无处落——先开书（set_seed 发车）再登记' }
+  const chapter = Math.max(1, auto().state.value.chapters.length)
+  const next = addForeshadow(cur.list, text, chapter, plannedPayoff)
+  if (next === cur.list) {
+    return { observation: `这条伏笔台账里已经有了：「${(text || '').trim()}」——同文不重复记账；要改计划兑现区间就先 foreshadow_drop 再重新登记` }
+  }
+  await writeForeshadows(cur.bookId, next)
+  const added = next[next.length - 1]
+  return { observation: `已记下伏笔（id=${added.id}，埋于第 ${added.plantedChapter} 章）：${added.text}${added.plannedPayoff ? `；计划兑现：${added.plannedPayoff}` : ''}。此后每章写作都会带上它，临近兑现会置顶提醒史官。` }
+}
+
+/** foreshadow_payoff：勾兑现。找不到/已终态照实说，不动台账。 */
+async function foreshadowPayoff(id: string, chapter: number): Promise<ActionOutcome> {
+  const cur = await readCurrentBookForeshadows()
+  if (!cur) return { observation: '当前没有在写的书，没有伏笔台账可操作' }
+  const next = payoffForeshadow(cur.list, id, chapter)
+  if (!next) {
+    const hit = cur.list.find(e => e.id === id)
+    return { observation: hit
+      ? `这条伏笔已是${hit.status === 'paid' ? '兑现' : '废弃'}状态，不重复操作`
+      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"未兑现伏笔"列表里` }
+  }
+  await writeForeshadows(cur.bookId, next)
+  const done = next.find(e => e.id === id)!
+  return { observation: `已勾兑现（第 ${chapter} 章）：${done.text}。它不再进写作 prompt。` }
+}
+
+/** foreshadow_drop：标废弃（留痕不删，防误杀后无从追查）。 */
+async function foreshadowDrop(id: string): Promise<ActionOutcome> {
+  const cur = await readCurrentBookForeshadows()
+  if (!cur) return { observation: '当前没有在写的书，没有伏笔台账可操作' }
+  const next = dropForeshadow(cur.list, id)
+  if (!next) {
+    const hit = cur.list.find(e => e.id === id)
+    return { observation: hit
+      ? `这条伏笔已是${hit.status === 'paid' ? '兑现' : '废弃'}状态，不重复操作`
+      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"未兑现伏笔"列表里` }
+  }
+  await writeForeshadows(cur.bookId, next)
+  const done = next.find(e => e.id === id)!
+  return { observation: `已标废弃（留痕不删）：${done.text}。它不再进写作 prompt；后悔了重新 foreshadow_add 登记即可。` }
+}
+
 /** rewrite_chapter：定向重写某一章（注入完整 canon 保证一致），可带指令。长操作，先垫 note。
  *  随时返工（交接文档 §5.5）：管线跑批/暂停中也接返工——先收笔（掐断在途章、进度保留），
  *  重写目标章后放行续跑。在途半章被丢弃、续跑时重写它，是预期代价。 */
@@ -1671,7 +1776,7 @@ function startPhaseWatcher() {
     push({ role: 'note', text: detail, fromSystem: true, tool: { name, status: 'ok', detail, files } })
   }
 
-  watch(() => ctl.state.value.phase, (p, prev) => {
+  watch(() => ctl.state.value.phase, async (p, prev) => {
     if (p === prev) return
     const s = ctl.state.value
     const isAuto = s.approvalMode === 'auto'
@@ -1730,6 +1835,8 @@ function startPhaseWatcher() {
     } else if (p === 'awaiting-volume-review') {
       const vol = s.volumes[s.currentVolumeIndex]
       const next = s.volumes[s.currentVolumeIndex + 1]
+      // 卷末是天然的兑现检查点：台账里 open 的伏笔随汇报附上（读盘取最新，不依赖缓存）
+      const fsCur = await readCurrentBookForeshadows()
       push({
         role: 'assistant',
         fromSystem: true,
@@ -1741,6 +1848,9 @@ function startPhaseWatcher() {
           lastSummaries: s.chapters.slice(-3).map(c => c.summary).filter(Boolean),
           nextVolume: next
             ? { number: s.currentVolumeIndex + 2, title: next.title, opening: next.opening, climax: next.climax, hook_to_next: next.hook_to_next }
+            : undefined,
+          openForeshadows: fsCur
+            ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
             : undefined
         }),
         options: [
@@ -1842,6 +1952,7 @@ async function loadChatState() {
   // 自愈：绑在已不存在的书上的会话（书被删/旧版 book_unknown 垃圾绑定）挪进闲话，
   // 否则项目树没有任何节点认领它们，用户的对话会永久失联
   await refreshLibraryCache()
+  await refreshForeshadowCache()
   {
     const valid = new Set<string>(libraryCache.value.map(b => String(b.id)))
     const cur = currentBookLibraryId()
@@ -1942,6 +2053,7 @@ async function sendUserMessage(text: string) {
     await maybeCompressHistory(context)
     if (!isCurrentTurn(context)) return
     await refreshLibraryCache()
+    await refreshForeshadowCache()
     if (!isCurrentTurn(context)) return
     push({ role: 'user', text: t })
     // 事前提醒优于事后督促：检测到行动指令就先压一句（并点名该用哪个工具），

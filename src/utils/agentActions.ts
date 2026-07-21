@@ -46,6 +46,9 @@ export type AgentActionName =
   | 'import_skill'
   | 'kb_push'
   | 'kb_pull'
+  | 'foreshadow_add'
+  | 'foreshadow_payoff'
+  | 'foreshadow_drop'
 
 const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
@@ -53,7 +56,7 @@ const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull'
+  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop'
 ]
 
 /** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
@@ -289,6 +292,18 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return null
     case 'kb_pull':
       return args.bookDir !== undefined && typeof args.bookDir !== 'string' ? 'kb_pull 的 bookDir 必须是字符串' : null
+    case 'foreshadow_add': {
+      if (typeof args.text !== 'string' || !args.text.trim()) return 'foreshadow_add 缺少 text'
+      if (args.plannedPayoff !== undefined && typeof args.plannedPayoff !== 'string') return 'foreshadow_add 的 plannedPayoff 必须是文字'
+      return null
+    }
+    case 'foreshadow_payoff': {
+      if (typeof args.id !== 'string' || !args.id.trim()) return 'foreshadow_payoff 缺少 id'
+      const n = args.chapter
+      return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? null : 'foreshadow_payoff 的 chapter 必须是 ≥1 的整数'
+    }
+    case 'foreshadow_drop':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'foreshadow_drop 缺少 id'
     default:
       return null
   }

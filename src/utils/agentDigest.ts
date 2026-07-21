@@ -63,6 +63,7 @@ export interface VolumeReportInput {
   totalChapters: number
   lastSummaries: string[]
   nextVolume?: { number: number; title: string; opening: string; climax: string; hook_to_next: string }
+  openForeshadows?: Array<{ plantedChapter: number; text: string; plannedPayoff?: string }>
 }
 
 export function buildVolumeReport(r: VolumeReportInput): string {
@@ -79,6 +80,10 @@ export function buildVolumeReport(r: VolumeReportInput): string {
     lines.push('说"继续"放行；想调整下一卷直接讲，我来改卷纲。')
   } else {
     lines.push('这是最后一卷，全书到此完成。')
+  }
+  // 伏笔台账：卷末是天然的兑现检查点——未兑现清单随汇报附上，逐条定夺（兑现/延期/废弃），不许无声烂尾
+  if (r.openForeshadows?.length) {
+    lines.push(`未兑现伏笔 ${r.openForeshadows.length} 条（逐条定夺：兑现/延期/废弃，不许无声烂尾）：\n${r.openForeshadows.map(f => `- （埋于第 ${f.plantedChapter} 章）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}`).join('\n')}`)
   }
   return lines.join('\n')
 }
