@@ -887,6 +887,13 @@ watch(activeChatBookId, (id) => {
   if (id && isArchivedBookActive.value) void loadArchivedBookAssets(id)
 }, { immediate: true })
 
+// 新书起跑（startedAt 变化）时清掉资产预览：旧书的内容不许挂在新书页面上（用户实测投诉）
+watch(() => state.value.startedAt, () => {
+  previewTitle.value = ''
+  previewText.value = ''
+  previewChapterIndex.value = -1
+})
+
 function openArchivedBible() {
   previewTitle.value = '设定圣经'
   previewText.value = bibleToText(archivedAssets.value.bible)

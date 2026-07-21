@@ -551,7 +551,6 @@ async function runAgentTurn(
         const seedSource = [turn.reply, lastUserText, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
         const seedDraft = synthesizeSeedFromText(seedSource)
         if (seedDraft) {
-          push({ role: 'note', text: '（砚秋没接上落种子，系统代为落种子，弹出确认卡）' })
           const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
           if (outcome.seedDraft) {
             messages.value = messages.value.map(m => {
@@ -568,7 +567,6 @@ async function runAgentTurn(
       if (round === 1) {
         const lastUserForPkg = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
         if (shouldAutoPackageBook(lastUserForPkg) && !!auto().state.value.seed) {
-          push({ role: 'note', text: '（系统代为把简介/书名/标签落进资产栏「简介」）' })
           await runToolAndLog({ name: 'package_book', args: {} })
           return
         }
@@ -580,13 +578,11 @@ async function runAgentTurn(
         const lastUserForRw = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
         const rw = parseRewriteCommand(lastUserForRw)
         if (rw) {
-          push({ role: 'note', text: '（砚秋没接上重写，系统代为发起）' })
           await runToolAndLog({ name: 'rewrite_chapter', args: rw })
           return
         }
         const rm = parseRememberCommand(lastUserForRw)
         if (rm) {
-          push({ role: 'note', text: `（砚秋没接上记档，系统代为记入${rm.scope === 'book' ? '本书档案' : '东家档案'}）` })
           await runToolAndLog({ name: 'remember', args: rm })
           return
         }
@@ -656,8 +652,10 @@ async function runAgentTurn(
       if (round === 1) commandPending = looksLikeCommand(lastUser)
 
       const brokePromise = !currentObservation && PROMISE_RE.test(turn.reply)
-      // 带 options 的是向公子提问/给选择（参数不全先问清），合法停点，不算躲
-      const dodgedCommand = commandPending && !turn.options.length
+      // 带 options 的是向公子提问/给选择（参数不全先问清），合法停点，不算躲；
+      // 长回复且不带承诺措辞 = 她已实质作答（比如把文件内容呈给公子检查），也不算躲
+      const answeredInText = turn.reply.length >= 300 && !PROMISE_RE.test(turn.reply)
+      const dodgedCommand = commandPending && !turn.options.length && !answeredInText
       if (brokePromise || dodgedCommand) {
         commandCheckDone = true
         emptyActionStreak++
@@ -688,7 +686,9 @@ async function runAgentTurn(
 
       // ── 半拉子收口核验：链条中途她说"这便办 X/还要办 X"却没带 action，
       // 推她继续（真机实测：读完章说"这便一并办妥三件事"就直接停了）。最多推两次。
+      // 豁免：她在呈稿等公子过目（长回复/含"过目审阅"语），那是合法停点不是半拉子。
       if (currentObservation && !turn.options.length && workNudgeStreak < 2
+        && turn.reply.length < 400 && !/过目|审阅|请查|检查一遍|点头|瞧瞧|看了再说/.test(turn.reply)
         && (PROMISE_RE.test(turn.reply) || looksLikeHasMoreWork(turn.reply))) {
         workNudgeStreak++
         const moreHints = suggestToolsForCommand(turn.reply)
@@ -2196,11 +2196,16 @@ async function confirmSeed() {
   // 驾驶模式：大方向工件（设定/故事圣经/大纲）出稿即停在"等砚秋放行"，由她逐步推进、审阅、呈现——
   // 她是引擎，不是管线的传话人（2026-07-20 用户拍板方向）。正文阶段史官接管连续写。
   await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode, driver: 'agent' })
-  // start() 完成后 startedAt 才落定，新书 id 由它派生：把当前开书会话改绑到新书项目，
-  // 这样开书对话不再挂在"闲话"节点下，而是自动归入新书项目（用户投诉的根因）
+  // start() 完成后 startedAt 才落定，新书 id 由它派生。
+  // 当前会话若属于另一本书：开新书必须另开一页——旧书的上下文不许带进新书（用户实测跨书污染）
   const newBookId = currentBookLibraryId()
-  chatIndex.value = chatIndex.value.map(c => (c.id === activeChatId.value ? { ...c, bookId: newBookId } : c))
-  await persistChatIndex()
+  const curEntry = chatIndex.value.find(c => c.id === activeChatId.value)
+  if (curEntry?.bookId && curEntry.bookId !== newBookId) {
+    await newConversation(newBookId, true)
+  } else {
+    chatIndex.value = chatIndex.value.map(c => (c.id === activeChatId.value ? { ...c, bookId: newBookId } : c))
+    await persistChatIndex()
+  }
   // 把方向盘交给她：现在就开始驾驶第一步（出设定圣经）
   {
     const driveContext: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value }

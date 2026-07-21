@@ -175,6 +175,8 @@ const mobileNavOpen = ref(false)
 function startNewBook() {
   if (chat.busy.value) return
   mobileNavOpen.value = false
+  // 开新书先另起一页干净会话（不挂靠任何书），别在旧书项目里开——防跨书上下文污染
+  void chat.newConversation(null)
   router.push('/')
   window.dispatchEvent(new CustomEvent('novgen:new-book'))
 }
