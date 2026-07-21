@@ -16,6 +16,7 @@ import {
   buildRevisionVerificationRequest,
   buildReviewRequest,
   buildRoleSimulationRequest,
+  buildTerminalClaimRepairRequest,
   buildTerminalStyleRepairRequest,
   type SpikePriorChapter
 } from './spikePrompts'
@@ -661,6 +662,38 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('直接陈述观察、动作或判断')
     expect(prompt).toContain('未点名的句子逐字照录，一字不改')
     expect(prompt).toContain('不得出现"不是……而是……"')
+    // 清污不是返修：不得携带砚秋裁决块，输出结构不含 revisionReceipts
+    expect(prompt).not.toContain('【砚秋裁决】')
+    expect(prompt.split('【输出结构】')[1]).not.toContain('revisionReceipts')
+  })
+
+  it('终末对账清污给出三条处置出路并要求其余逐字保留', () => {
+    const chapter = SPIKE_SAMPLE_BOOK.chapters[0]
+    const request = buildTerminalClaimRepairRequest(chapter.index, {
+      chapterIndex: chapter.index,
+      title: chapter.title,
+      chapter: '完整正文。'.repeat(400),
+      summary: '留下锈样',
+      changes: ['保存锈样'],
+      claims: []
+    }, [{
+      severity: 'high',
+      code: 'UNDECLARED_UNSOURCED_CLAIM',
+      evidence: '旧客运站停运三年了',
+      message: '正文包含未申报且无权威来源的具体主张（权威来源中没有该细节）',
+      fix: '删除该主张、改为当场可观察事实，或由写作方显式申报为新发明交砚秋裁决'
+    }], buildChapterAuthorityIndex(chapter.index, [], []), primary)
+    const prompt = request.messages[0].content
+
+    expect(request.system).toContain('终末对账清污')
+    expect(prompt).toContain('【未决无来源主张】')
+    expect(prompt).toContain('UNDECLARED_UNSOURCED_CLAIM')
+    expect(prompt).toContain('旧客运站停运三年了')
+    // 三条出路：删除 / 改写为有来源表述 / 显式申报新发明
+    expect(prompt).toContain('优先删除 evidence 点名的句子')
+    expect(prompt).toContain('newInvention: true')
+    expect(prompt).toContain('【可引用事实来源（封闭集合）】')
+    expect(prompt).toContain('未点名的句子逐字照录，一字不改')
     // 清污不是返修：不得携带砚秋裁决块，输出结构不含 revisionReceipts
     expect(prompt).not.toContain('【砚秋裁决】')
     expect(prompt.split('【输出结构】')[1]).not.toContain('revisionReceipts')

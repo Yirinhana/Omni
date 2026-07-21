@@ -40,6 +40,8 @@ function originalRevisionCodes(prompt: string): string[] {
 
 const INVENTION_QUOTE = '窗外的早点摊刚掀开蒸笼'
 const UNSOURCED_QUOTE = '钥匙齿间还留着潮气'
+const TERMINAL_CLAIM_SENTENCE = '旧客运站停运三年了，雨棚下的站牌还挂着。'
+const TERMINAL_CLAIM_QUOTE = '旧客运站停运三年了'
 
 function responseFor(
   request: SubagentStreamRequest,
@@ -64,7 +66,10 @@ function responseFor(
   writerDeclaresInvention: boolean,
   inventionRulingRemove: boolean,
   terminalIntroducesContrast: boolean,
-  styleRepairStaysDirty: boolean
+  styleRepairStaysDirty: boolean,
+  terminalIntroducesClaim: boolean,
+  claimRepairStaysDirty: boolean,
+  claimRepairDeclaresInvention: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -72,16 +77,18 @@ function responseFor(
   if (system.includes('听雪庐凭证官')) {
     groundingCalls.value += 1
     const unsourced = groundingUnsourcedOnce && groundingCalls.value === 1
+    // 终末凭证提取（本场景第 4 次凭证调用）从终末返修稿新句中提取到无来源主张
+    const terminalUnsourced = terminalIntroducesClaim && groundingCalls.value === 4
     return {
       chapterIndex: 1,
-      extractedClaims: unsourced ? [{
-        quote: UNSOURCED_QUOTE,
+      extractedClaims: unsourced || terminalUnsourced ? [{
+        quote: terminalUnsourced ? TERMINAL_CLAIM_QUOTE : UNSOURCED_QUOTE,
         category: 'object-origin',
         verdict: 'unsourced',
         sourceRefs: [],
         note: '权威来源中没有该细节'
       }] : [],
-      summary: unsourced ? '发现一处无来源主张' : '正文具体主张均有权威来源'
+      summary: unsourced || terminalUnsourced ? '发现一处无来源主张' : '正文具体主张均有权威来源'
     }
   }
   if (system.includes('谋篇师')) {
@@ -140,25 +147,39 @@ function responseFor(
   }
   if (system.includes('听雪庐史官') || system.includes('听雪庐校书')) {
     const isStyleRepair = system.includes('听雪庐史官') && prompt.includes('【硬闸违例句】')
+    const isClaimRepair = system.includes('听雪庐史官') && prompt.includes('【未决无来源主张】')
     const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
     if (isRevision) revisionCalls.value += 1
     // 终末返修（本场景第 2 次返修调用）新引入"不是……而是……"硬闸句式；
     // 清污 stub 默认逐字保留其余正文、只删违例句，styleRepairStaysDirty 时故意清不干净。
     const contrastText = `${prose()}\n\n他不是命运的旁观者，而是亲手记下锈色的人。`
-    const chapterText = isStyleRepair
-      ? (styleRepairStaysDirty ? contrastText : prose())
-      : isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
-        ? `${prose()}\n\n他像处理器一样精确计算锈层。`
-        : isRevision && terminalIntroducesContrast && revisionCalls.value === 2
-          ? contrastText
-          : prose()
+    // 终末返修（同为第 2 次返修调用）新引入无来源主张句，供终末对账清污回路处置。
+    const claimText = `${prose()}\n\n${TERMINAL_CLAIM_SENTENCE}`
+    const chapterText = isClaimRepair
+      // 对账清污 stub：默认删除点名句；claimRepairStaysDirty 故意原样保留（未申报），
+      // claimRepairDeclaresInvention 保留该句并在下方 claims 中显式申报为新发明。
+      ? (claimRepairStaysDirty || claimRepairDeclaresInvention ? claimText : prose())
+      : isStyleRepair
+        ? (styleRepairStaysDirty ? contrastText : prose())
+        : isRevision && revisionTextMechanicalFailure && revisionCalls.value === 1
+          ? `${prose()}\n\n他像处理器一样精确计算锈层。`
+          : isRevision && terminalIntroducesContrast && revisionCalls.value === 2
+            ? contrastText
+            : isRevision && terminalIntroducesClaim && revisionCalls.value === 2
+              ? claimText
+              : prose()
     return {
       chapterIndex: 1,
       title: chapter.title,
       chapter: chapterText,
       summary: '林砚确认钥匙在一夜之间重新生锈，并留下可复查的锈样。',
       changes: ['保存锈样', '决定核对旧照片'],
-      claims: (writerDeclaresInvention && system.includes('听雪庐校书')) ? [{
+      claims: isClaimRepair && claimRepairDeclaresInvention ? [{
+        quote: TERMINAL_CLAIM_QUOTE,
+        category: 'object-origin',
+        sourceRefs: [],
+        newInvention: true
+      }] : (writerDeclaresInvention && system.includes('听雪庐校书')) ? [{
         quote: INVENTION_QUOTE,
         category: 'object-origin',
         sourceRefs: [],
@@ -261,7 +282,10 @@ async function setup(
   writerDeclaresInvention = false,
   inventionRulingRemove = false,
   terminalIntroducesContrast = false,
-  styleRepairStaysDirty = false
+  styleRepairStaysDirty = false,
+  terminalIntroducesClaim = false,
+  claimRepairStaysDirty = false,
+  claimRepairDeclaresInvention = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -317,7 +341,10 @@ async function setup(
             writerDeclaresInvention,
             inventionRulingRemove,
             terminalIntroducesContrast,
-            styleRepairStaysDirty
+            styleRepairStaysDirty,
+            terminalIntroducesClaim,
+            claimRepairStaysDirty,
+            claimRepairDeclaresInvention
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -543,6 +570,77 @@ describe('runSpikeChapter', () => {
     expect(gate?.status).toBe('failed')
     expect(gate?.error).toContain('final mechanical gate rejected chapter 1')
     expect(gate?.error).toContain('AI_CONTRAST_FRAME')
+    expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
+    expect(state?.snapshot.version).toBe(0)
+    expect(state?.assets).toBeNull()
+  })
+
+  it('终末对账检出无来源主张时触发一次对账清污，对账过后放行提交', async () => {
+    const { result, state, invocations } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // terminal-grounding-reconcile 检出未决无来源主张后，清污回路恰好调用一次模型
+    expect(result.report.artifacts['terminal-grounding-reconcile']).toMatchObject({
+      review: { approved: false }
+    })
+    expect(result.report.stages.find(item => item.id === 'terminal-claim-repair')?.attemptCount).toBe(1)
+    const repairs = invocations.filter(request => request.messages[0].content.includes('【未决无来源主张】'))
+    expect(repairs).toHaveLength(1)
+    expect(repairs[0].messages[0].content).toContain('UNDECLARED_UNSOURCED_CLAIM')
+    expect(repairs[0].messages[0].content).toContain(TERMINAL_CLAIM_QUOTE)
+    // 清污稿重对账通过，下游消费清污后正文
+    expect(result.report.artifacts['terminal-claim-recheck']).toMatchObject({
+      review: { approved: true }
+    })
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(TERMINAL_CLAIM_QUOTE)
+    expect(state?.assets?.approvedInventions).toEqual([])
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('终末对账清污显式申报新发明时登记 adopt 进本书事实', async () => {
+    const { result, state } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, true, false, true
+    )
+
+    expect(result.report.status).toBe('completed')
+    expect(result.report.artifacts['terminal-claim-recheck']).toMatchObject({
+      review: { approved: true },
+      pendingInventions: [{ quote: TERMINAL_CLAIM_QUOTE }]
+    })
+    expect(result.report.stages.find(item => item.id === 'quality-gate')?.status).toBe('completed')
+    // 申报的新发明保留在终稿，并按"申报即登记"adopt 进 approvedInventions 供后续章节引用
+    expect(state?.assets?.chapters[0].finalText.chapter).toContain(TERMINAL_CLAIM_QUOTE)
+    expect(state?.assets?.approvedInventions).toEqual([{
+      id: 'invention:1:terminal-1',
+      chapterIndex: 1,
+      quote: TERMINAL_CLAIM_QUOTE,
+      reason: '终末对账清污显式申报：写作方申报的新发明'
+    }])
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('终末对账清污后仍有未决无来源主张时由 quality-gate 判死且不提交', async () => {
+    const { result, state, invocations } = await setup(
+      true, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, true, true
+    )
+
+    expect(result.report.status).toBe('failed')
+    // 清污一次为限：模型只被调用一次，重对账仍脏即交 quality-gate 判死
+    expect(result.report.stages.find(item => item.id === 'terminal-claim-repair')?.attemptCount).toBe(1)
+    expect(invocations.filter(request => request.messages[0].content.includes('【未决无来源主张】'))).toHaveLength(1)
+    const gate = result.report.stages.find(item => item.id === 'quality-gate')
+    expect(gate?.status).toBe('failed')
+    expect(gate?.error).toContain('terminal claim ledger rejected chapter 1')
+    expect(gate?.error).toContain('无来源主张')
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()

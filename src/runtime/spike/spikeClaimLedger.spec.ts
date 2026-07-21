@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildChapterAuthorityIndex,
+  claimsStillPresent,
   reconcileChapterClaims,
   validateChapterClaims,
   withInventionRemovals,
@@ -228,5 +229,23 @@ describe('withInventionRemovals', () => {
     const result = withInventionRemovals(decision, [{ quote: '门口的旧风铃', category: 'object-origin', note: '' }])
     expect(result.decision.approved).toBe(true)
     expect(result.removedQuotes).toEqual([])
+  })
+})
+
+describe('claimsStillPresent', () => {
+  const extracted: GroundingExtractedClaim[] = [
+    { quote: '旧客运站停运三年了', category: 'object-origin', verdict: 'unsourced', sourceRefs: [], note: '权威来源中没有该细节' },
+    { quote: '林砚留下锈样', category: 'past-event', verdict: 'unsourced', sourceRefs: [], note: '无来源' }
+  ]
+
+  it('只保留引证仍逐字留在当前正文的提取条目（已删除/改写的不再追责）', () => {
+    const kept = claimsStillPresent(extracted, '林砚留下锈样，决定核对旧照片。')
+    expect(kept.map(item => item.quote)).toEqual(['林砚留下锈样'])
+    expect(claimsStillPresent(extracted, '全部改写后的正文。')).toEqual([])
+  })
+
+  it('引证匹配按归一化规则忽略空白与标点', () => {
+    const kept = claimsStillPresent(extracted, '旧客运站，停运三年了。雨还在下。')
+    expect(kept.map(item => item.quote)).toEqual(['旧客运站停运三年了'])
   })
 })

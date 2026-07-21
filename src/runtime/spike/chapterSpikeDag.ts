@@ -236,6 +236,8 @@ export interface ChapterSpikeWorkers {
   terminalVerification: ChapterDagNode['run']
   terminalGrounding: ChapterDagNode['run']
   terminalGroundingReconcile: ChapterDagNode['run']
+  terminalClaimRepair: ChapterDagNode['run']
+  terminalClaimRecheck: ChapterDagNode['run']
   qualityGate: ChapterDagNode['run']
   commit: ChapterDagNode['run']
 }
@@ -304,7 +306,9 @@ export function createChapterSpikeDag(roleIds: string[], workers: ChapterSpikeWo
     node('terminal-verification', '终末返修合规核验', ['terminal-style-repair'], workers.terminalVerification),
     node('terminal-grounding', '终末凭证复核', ['terminal-verification'], workers.terminalGrounding),
     node('terminal-grounding-reconcile', '终末程序对账', ['terminal-grounding'], workers.terminalGroundingReconcile),
-    node('quality-gate', '末轮确定性质量门禁', ['terminal-grounding-reconcile'], workers.qualityGate),
+    node('terminal-claim-repair', '终末对账清污', ['terminal-grounding-reconcile'], workers.terminalClaimRepair),
+    node('terminal-claim-recheck', '终末对账清污复检', ['terminal-claim-repair'], workers.terminalClaimRecheck),
+    node('quality-gate', '末轮确定性质量门禁', ['terminal-claim-recheck'], workers.qualityGate),
     node('commit', '实验章节提交', ['quality-gate'], workers.commit)
   ]
 }

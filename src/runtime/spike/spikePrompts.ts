@@ -11,6 +11,7 @@ import type {
   ReviewMergeArtifact,
   RevisionTextArtifact,
   RoleSimulationArtifact,
+  SpikeFinding,
   SpikeReviewArtifact,
   SpikeReviewDimension
 } from './spikeStageSchemas'
@@ -554,6 +555,37 @@ export function buildTerminalStyleRepairRequest(
       `【硬闸违例句】\n${json(findings.map(item => ({ code: item.code, evidence: item.evidence, message: item.message, fix: item.fix })))}`,
       `【当前正文】\n${json(text)}`,
       `【完整交付要求】\n必须返回全文，不得只返回修改片段。逐条处理【硬闸违例句】：按 fix 把 evidence 点名的句子改写为直接陈述，消除违例句式；未点名的句子逐字照录，一字不改。当前正文去除空白后 ${currentCharacters} 字符；清污稿去除空白后不得少于 ${minimumCharacters} 字符。不得借清污新增解释、真相或作者全知信息。`,
+      CLAIM_INSTRUCTION,
+      CONTRAST_FRAME_BAN,
+      `【输出结构】\n${json(chapterTextShape(chapter))}`,
+      repairBlock(attempt)
+    ].filter(Boolean).join('\n\n'),
+    attempt,
+    Math.max(16_384, chapter.targetCharacters * 4)
+  )
+}
+
+// 终末对账清污：程序对账点名的未决无来源主张（UNDECLARED_UNSOURCED_CLAIM 等），
+// 逐条给出处置——删除该句、改写为有来源或当场可观察的表述，或确属创作需要时
+// 在 claims 中显式申报为新发明（申报即登记，提交时 adopt 进本书事实）；
+// 未点名内容逐字保留，不把已裁决正文再交给一次自由重写。
+export function buildTerminalClaimRepairRequest(
+  chapterIndex: number,
+  text: ChapterTextArtifact,
+  findings: SpikeFinding[],
+  index: AuthorityIndex,
+  attempt: TaskRequestContext
+): SubagentStreamRequest {
+  const chapter = requireChapter(chapterIndex)
+  const currentCharacters = effectiveCharacters(text.chapter)
+  const minimumCharacters = minimumPublishableChapterCharacters(chapter.targetCharacters)
+  return request(
+    `你是听雪庐史官，执行终末对账清污。终末返修稿已通过砚秋末轮裁决与程序机械闸，只有程序对账点名的无来源主张必须处置；其余内容逐字保留，不重述、不润色、不增删任何事件、设定与人物动机。全局文风规则：${SPIKE_SAMPLE_BOOK.styleRules.join('')}`,
+    [
+      `【未决无来源主张】\n${json(findings.map(item => ({ code: item.code, evidence: item.evidence, message: item.message, fix: item.fix })))}`,
+      `【可引用事实来源（封闭集合）】\n${json(index.sources)}`,
+      `【当前正文】\n${json(text)}`,
+      `【完整交付要求】\n必须返回全文，不得只返回修改片段。逐条处置【未决无来源主张】：优先删除 evidence 点名的句子，或改写为当场可观察、能由【可引用事实来源】直接支撑的表述；确属创作需要保留的，必须在 claims 中逐字申报该表述并设 newInvention: true、sourceRefs: []（申报即登记为本书事实，后续章节可引用，申报内容必须真实出现在正文中）。未点名的句子逐字照录，一字不改。当前正文去除空白后 ${currentCharacters} 字符；清污稿去除空白后不得少于 ${minimumCharacters} 字符。不得借清污新增解释、真相或作者全知信息。`,
       CLAIM_INSTRUCTION,
       CONTRAST_FRAME_BAN,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,

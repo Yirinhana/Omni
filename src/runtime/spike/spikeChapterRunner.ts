@@ -22,6 +22,7 @@ import {
 } from './chapterSpikeDag'
 import {
   buildChapterAuthorityIndex,
+  claimsStillPresent,
   normalizeForMatch,
   reconcileChapterClaims,
   withInventionRemovals,
@@ -48,6 +49,7 @@ import {
   buildRevisionVerificationRequest,
   buildReviewRequest,
   buildRoleSimulationRequest,
+  buildTerminalClaimRepairRequest,
   buildTerminalStyleRepairRequest,
   type SpikeMechanicalArtifact,
   type SpikePriorChapter
@@ -1194,6 +1196,63 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         })
       }
     },
+    // 终末对账清污：终末对账检出的未决无来源主张（UNDECLARED_UNSOURCED_CLAIM 等），
+    // 检得出也要修得了——给一次定向 LLM 清污，逐条删除、改写为有来源表述，
+    // 或显式申报为新发明登记；未点名内容逐字保留。清污稿由 terminal-claim-recheck
+    // 确定性重对账，仍判不过才交 quality-gate 判死（清污一次为限，防死循环）。
+    // 末轮直通或对账已过原样透传，行为不变。
+    terminalClaimRepair: async (context: SpikeStageContext) => {
+      const text = context.get<ChapterTextArtifact>('terminal-style-repair')
+      if (context.get<ReviewMergeArtifact>('last-merge').approved) return { artifact: text }
+      const reconciliation = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
+      const unresolved = reconciliation.review.findings
+        .filter(item => item.severity === 'blocker' || item.severity === 'high')
+      if (reconciliation.review.approved || unresolved.length === 0) return { artifact: text }
+      return runStructured({
+        stageId: 'terminal-claim-repair',
+        objective: '逐条处置终末对账点名的无来源主张，其余逐字保留',
+        modelRole: 'chronicler',
+        validate: chapterTextValidator(
+          chapter.index,
+          chapter.title,
+          minimumPublishableChapterCharacters(chapter.targetCharacters),
+          authority
+        ),
+        buildRequest: attempt => buildTerminalClaimRepairRequest(
+          chapter.index,
+          text,
+          unresolved,
+          authority,
+          attempt
+        )
+      })
+    },
+    // 终末对账清污复检（纯程序，无模型调用）：清污稿 + 既有提取中引证仍留在正文的
+    // 条目重对账——已删除/改写的点名句不再追责，写作方在清污稿 claims 中显式申报的
+    // 新发明进入 pendingInventions，提交时按"申报即登记"adopt 进本书事实。
+    terminalClaimRecheck: async (context: SpikeStageContext) => {
+      const priorAudit = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
+      if (context.get<ReviewMergeArtifact>('last-merge').approved || priorAudit.review.approved) {
+        return { artifact: priorAudit }
+      }
+      const upstream = context.get<ChapterTextArtifact>('terminal-style-repair')
+      const source = context.get<ChapterTextArtifact>('terminal-claim-repair')
+      return {
+        artifact: reconcileChapterClaims({
+          chapterIndex: chapter.index,
+          writerClaims: source.claims ?? [],
+          extracted: claimsStillPresent(
+            context.get<GroundingAuditArtifact>('terminal-grounding').extractedClaims,
+            source.chapter
+          ),
+          index: authority,
+          previousText: [
+            context.get<ChapterTextArtifact>('second-revision-compliance-repair').chapter,
+            ...(upstream.revisionReceipts ?? []).map(receipt => receipt.evidence)
+          ].join('\n')
+        })
+      }
+    },
     qualityGate: async (context: SpikeStageContext) => {
       // 造假/泄露/逻辑矛盾类，以及用户明令必须消除的 AI 句式（"不是……而是……"），终末硬拦、
       // 绝不放行——磨不掉宁可章节失败也不带病提交（spec 18.3 + 用户务必避免要求）。
@@ -1217,7 +1276,9 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       if (!verification.approved) {
         throw new Error(`terminal compliance rejected chapter ${chapter.index}: ${verification.summary}`)
       }
-      const reconciliation = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
+      // 对账以清污复检（terminal-claim-recheck）的结论为准：未决无来源主张已给一次
+      // 定向清污机会，重对账仍判不过才在此判死。
+      const reconciliation = context.get<ClaimReconciliation>('terminal-claim-recheck')
       if (!reconciliation.review.approved) {
         throw new Error(`terminal claim ledger rejected chapter ${chapter.index}: ${reconciliation.review.summary}`)
       }
@@ -1245,7 +1306,7 @@ async function commitChapter(
   const state = await options.store.readBookState(options.identity.bookId)
   if (!state) throw new Error('spike book is not initialized')
   const currentAssets = normalizeSpikeAssets(state.assets) ?? emptyAssets()
-  const lastAudit = context.get<ClaimReconciliation>('terminal-grounding-reconcile')
+  const lastAudit = context.get<ClaimReconciliation>('terminal-claim-recheck')
   const finalDecision = context.get<ReviewMergeArtifact>('last-merge')
   const committedChapter: SpikeCommittedChapter = {
     chapterIndex: chapter.index,
@@ -1265,7 +1326,7 @@ async function commitChapter(
     initialDecision: context.get('review-decision-reconciliation'),
     firstRevision: context.get('revision-compliance-repair'),
     secondDecision: context.get('final-decision-reconciliation'),
-    finalText: context.get('terminal-style-repair'),
+    finalText: context.get('terminal-claim-repair'),
     finalMechanical: context.get('terminal-mechanical'),
     finalReviews: [
       context.get('last-continuity'),
@@ -1290,6 +1351,19 @@ async function commitChapter(
       quote: item.quote,
       reason: item.reason
     }))
+  // 终末对账清污中写作方显式申报、复检登记的新发明：终末之后已无砚秋裁决轮次，
+  // 按对账约定（申报即登记）直接 adopt 进本书事实，供后续章节引用；
+  // 仅在终末对账曾判不过、清污回路真正运行时启用，其余路径行为不变。
+  const terminalRepairRan = !finalDecision.approved
+    && !context.get<ClaimReconciliation>('terminal-grounding-reconcile').review.approved
+  const terminalAdopted: ApprovedInvention[] = terminalRepairRan
+    ? lastAudit.pendingInventions.map((item, position) => ({
+      id: `invention:${chapter.index}:terminal-${position + 1}`,
+      chapterIndex: chapter.index,
+      quote: item.quote,
+      reason: `终末对账清污显式申报：${item.note}`
+    }))
+    : []
   const request: BookCommitRequest<SpikeBookAssets> = {
     idempotencyKey: `${options.identity.bookId}/${options.identity.runId}/chapter-${chapter.index}/v${options.identity.taskVersion}`,
     bookId: options.identity.bookId,
@@ -1303,7 +1377,7 @@ async function commitChapter(
       ...currentAssets,
       schemaVersion: 2,
       chapters,
-      approvedInventions: [...existingInventions, ...adopted]
+      approvedInventions: [...existingInventions, ...adopted, ...terminalAdopted]
     },
     createdAt
   }

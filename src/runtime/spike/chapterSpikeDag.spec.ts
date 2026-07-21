@@ -71,6 +71,8 @@ function workers(overrides: Partial<ChapterSpikeWorkers> = {}): ChapterSpikeWork
     terminalVerification: immediate,
     terminalGrounding: immediate,
     terminalGroundingReconcile: immediate,
+    terminalClaimRepair: immediate,
+    terminalClaimRecheck: immediate,
     qualityGate: immediate,
     commit: immediate,
     ...overrides
@@ -192,14 +194,14 @@ describe('chapter spike DAG', () => {
 
     const report = await executeChapterDag(dag)
 
-    expect(report.totals.stages).toBe(53)
-    expect(report.totals.attemptCount).toBe(54)
+    expect(report.totals.stages).toBe(55)
+    expect(report.totals.attemptCount).toBe(56)
     expect(report.totals.structuredTaskCount).toBe(1)
     expect(report.totals.firstPassSuccessCount).toBe(0)
     expect(report.totals.semanticRetryCount).toBe(1)
     expect(report.totals.fallbackCount).toBe(1)
-    expect(report.totals.inputTokens).toBe(72)
-    expect(report.totals.outputTokens).toBe(114)
+    expect(report.totals.inputTokens).toBe(74)
+    expect(report.totals.outputTokens).toBe(118)
     expect(report.totals.costCny).toBeCloseTo(0.03)
   })
 

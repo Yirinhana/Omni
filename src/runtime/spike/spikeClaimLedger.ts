@@ -231,6 +231,20 @@ export function reconcileChapterClaims(input: {
   }
 }
 
+// 终末对账清污后重对账用的提取清单过滤：既有提取中只有引证仍逐字留在当前正文的
+// 条目才继续追责；已被清污删除或改写的句子不再追（改写出的新句若为无来源主张，
+// 由写作方 claims 申报义务与后续门禁把关，不为省一次提取而全量重提）。
+export function claimsStillPresent(
+  extracted: GroundingExtractedClaim[],
+  chapterText: string
+): GroundingExtractedClaim[] {
+  const normalizedText = normalizeForMatch(chapterText)
+  return extracted.filter(claim => {
+    const quote = normalizeForMatch(claim.quote)
+    return quote.length > 0 && normalizedText.includes(quote)
+  })
+}
+
 export function withInventionRemovals(
   decision: ReviewMergeArtifact,
   pendingInventions: PendingInvention[]
