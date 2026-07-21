@@ -636,7 +636,7 @@ function inventionsBlock(pendingInventions: PendingInvention[]): string {
   if (pendingInventions.length === 0) {
     return '本轮没有待裁新发明，不得输出 inventionRulings。'
   }
-  return `【待裁新发明】\n${json(pendingInventions)}\n每一处必须在 inventionRulings 中给出 adopt（采纳为本书事实，此后可被引用）或 remove（责令删除）及理由；裁决数量必须与清单一致，不得多裁、漏裁或重复。`
+  return `【待裁新发明】\n${json(pendingInventions)}\n每一处必须在 inventionRulings 中给出 adopt（采纳为本书事实，此后可被引用）或 remove（责令删除）及理由；裁决数量必须与清单一致，不得多裁、漏裁或重复。你就是砚秋本人，本轮即终裁：不得用"由写作方显式申报为新发明交砚秋裁决""交砚秋裁决"等话术把清单条目踢回——写作方的申报已在上面清单里，逐条给出 adopt 或 remove 是唯一出路。`
 }
 
 function effectiveCharacters(text: string): number {

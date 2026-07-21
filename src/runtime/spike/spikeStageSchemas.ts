@@ -704,7 +704,7 @@ export function mergeWithInventionsValidator(
         && typeof ruling?.quote === 'string'
         && normalizedOverlap(ruling.quote, invention.quote))
       if (hit === -1) {
-        issue(issues, '$.inventionRulings', `缺少对该新发明的裁决：${invention.quote}`)
+        issue(issues, '$.inventionRulings', `缺少对该新发明的裁决：${invention.quote}；不得用"交写作方申报/交砚秋裁决"踢回，必须在 inventionRulings 中逐条给出 adopt 或 remove`)
       } else {
         matched.add(hit)
       }

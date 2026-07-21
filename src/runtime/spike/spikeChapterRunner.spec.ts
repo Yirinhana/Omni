@@ -83,7 +83,9 @@ function responseFor(
   revisionTextLeakOnce: boolean,
   draftTextLeakOnce: boolean,
   draftCalls: { value: number },
-  mergeDeliberationLeak: boolean
+  mergeDeliberationLeak: boolean,
+  reconciliationDodgesRulingsOnce: boolean,
+  reconciliationCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -254,6 +256,10 @@ function responseFor(
       }
     }
     mergeCalls.value += 1
+    // 裁决重议（review-decision-reconciliation）调用：与首轮汇合用同一 stub 分支，
+    // 以 prompt 中的【裁决核验意见】区分
+    const isDecisionReconciliation = prompt.includes('【裁决核验意见】')
+    if (isDecisionReconciliation) reconciliationCalls.value += 1
     // 砚秋把自己的全局知识写进返修指令（真机泄露通道：裁决层注入）
     const instructionLeaks = mergeInstructionLeakOnce && mergeCalls.value === 1
     const approved = !instructionLeaks
@@ -277,11 +283,14 @@ function responseFor(
       }],
       retainedStrengths: ['物证链清楚'],
       ...(prompt.includes('【待裁新发明】') ? {
-        inventionRulings: [{
-          quote: INVENTION_QUOTE,
-          ruling: inventionRulingRemove ? 'remove' : 'adopt',
-          reason: inventionRulingRemove ? '反向固化布景细节' : '无害且有生活质感'
-        }]
+        inventionRulings: reconciliationDodgesRulingsOnce && isDecisionReconciliation && reconciliationCalls.value === 1
+          // 踢皮球：pendingInventions 非空却一条都不裁（真机 review-decision-reconciliation 全灭形态）
+          ? []
+          : [{
+            quote: INVENTION_QUOTE,
+            ruling: inventionRulingRemove ? 'remove' : 'adopt',
+            reason: inventionRulingRemove ? '反向固化布景细节' : '无害且有生活质感'
+          }]
       } : {})
     }
   }
@@ -336,7 +345,8 @@ async function setup(
   mergeInstructionLeakOnce = false,
   revisionTextLeakOnce = false,
   draftTextLeakOnce = false,
-  mergeDeliberationLeak = false
+  mergeDeliberationLeak = false,
+  reconciliationDodgesRulingsOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -365,6 +375,7 @@ async function setup(
   const groundingCalls = { value: 0 }
   const claimRepairCalls = { value: 0 }
   const draftCalls = { value: 0 }
+  const reconciliationCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -404,7 +415,9 @@ async function setup(
             revisionTextLeakOnce,
             draftTextLeakOnce,
             draftCalls,
-            mergeDeliberationLeak
+            mergeDeliberationLeak,
+            reconciliationDodgesRulingsOnce,
+            reconciliationCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -807,6 +820,36 @@ describe('runSpikeChapter', () => {
     expect(state?.assets?.chapters[0].initialDecision.deliberation).toContain(LOCKED_FACT_MARKER)
     // 但谜底不会因此进入正文
     expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(LOCKED_FACT_MARKER)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('重议时把待裁新发明踢回给写作方被结构校验打回，逐条补裁后放行', async () => {
+    const { result, state, invocations } = await setup(
+      false, false, false, false, false, false, false, false, false, true,
+      false, true, false, false, false, false, false, false, false, false,
+      false, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 第一次重议 pendingInventions 非空却 rulings 为空 → 结构校验打回 →
+    // 第二次逐条给出 adopt/remove → 放行
+    expect(result.report.stages.find(item => item.id === 'review-decision-reconciliation')?.attemptCount).toBe(2)
+    const reconciliations = invocations.filter(request => (
+      request.messages[0].content.includes('【裁决核验意见】')
+      && request.messages[0].content.includes('【待裁新发明】')
+    ))
+    expect(reconciliations).toHaveLength(2)
+    // prompt 明确禁止"交砚秋裁决"踢皮球话术
+    expect(reconciliations[0].messages[0].content).toContain('你就是砚秋本人，本轮即终裁')
+    expect(state?.assets?.approvedInventions).toEqual([{
+      id: 'invention:1:1',
+      chapterIndex: 1,
+      quote: INVENTION_QUOTE,
+      reason: '无害且有生活质感'
+    }])
     expect(state?.snapshot.version).toBe(1)
   })
 
