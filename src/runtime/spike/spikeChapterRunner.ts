@@ -350,6 +350,21 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
     .filter(item => /^REMOVE_INVENTION_\d+$/.test(item.code))
     .map(item => item.evidence)
 
+  // 返修文本泄露闸：即使裁决本身干净，返修模型也可能自己把本章不可公开内容
+  // （含未登场角色名）写进正文——返修稿确定性过同一套标记闸，命中判该 attempt
+  // 失败重出，不让泄露进入下游合规核验、机械闸与对账。
+  const guardedRevisionValidator = (decision: ReviewMergeArtifact) => withLeakMarkerGuard(
+    createSpikeRevisionValidator(
+      chapter.index,
+      decision,
+      options.prior,
+      authority,
+      removedQuotesFor(decision),
+      approvedInventionQuotes
+    ),
+    leakMarkers
+  )
+
   const mergeStage = (
     stageId: string,
     sourceStage: 'edit' | 'revision-compliance-repair' | 'second-revision-compliance-repair',
@@ -372,7 +387,13 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId,
       objective: finalPass ? '砚秋执行章节最终门禁' : '砚秋汇合独立审查',
       modelRole: 'concierge',
-      validate: mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+      // 裁决泄露闸：砚秋持有全局真相，而她的返修指令会被史官逐字执行——裁决文本
+      // （含 requiredRevisions 的 instruction）确定性不得含本章不可公开标记
+      // （含未登场角色名），命中即打回该 attempt 重出，不让泄露从裁决层注入正文。
+      validate: withLeakMarkerGuard(
+        mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+        leakMarkers
+      ),
       buildRequest: attempt => buildMergeRequest(
         chapter.index,
         effectiveBrief(context),
@@ -656,7 +677,12 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'draft',
       objective: '依据章纲与角色推演生成完整初稿',
       modelRole: 'chronicler',
-      validate: chapterTextValidator(chapter.index, chapter.title, minimumPublishableChapterCharacters(chapter.targetCharacters), authority),
+      // 泄露闸拦在最早处：初稿即不得含本章不可公开标记（含未登场角色名），
+      // 命中判 attempt 失败重出，不再让泄露走到 final-grounding 才贵死
+      validate: withLeakMarkerGuard(
+        chapterTextValidator(chapter.index, chapter.title, minimumPublishableChapterCharacters(chapter.targetCharacters), authority),
+        leakMarkers
+      ),
       buildRequest: attempt => buildDraftRequest(
         chapter.index,
         effectiveBrief(context),
@@ -678,12 +704,16 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId: 'edit',
       objective: '修订语言、节奏、重复和 AI 痕迹',
       modelRole: 'editor',
-      validate: createSpikeEditedChapterValidator(
-        chapter.index,
-        options.prior,
-        authority,
-        approvedInventionQuotes,
-        context.get<ChapterTextArtifact>('draft').chapter.replace(/\s/g, '').length
+      // 与返修文本同一道泄露闸：校书稿同样不得含本章不可公开标记（含未登场角色名）
+      validate: withLeakMarkerGuard(
+        createSpikeEditedChapterValidator(
+          chapter.index,
+          options.prior,
+          authority,
+          approvedInventionQuotes,
+          context.get<ChapterTextArtifact>('draft').chapter.replace(/\s/g, '').length
+        ),
+        leakMarkers
       ),
       buildRequest: attempt => buildEditRequest(
         chapter.index,
@@ -730,7 +760,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'review-decision-reconciliation',
         objective: '重议存在冲突或遗漏的首轮裁决',
         modelRole: 'concierge',
-        validate: mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致。
+        validate: withLeakMarkerGuard(
+          mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+          leakMarkers
+        ),
         buildRequest: attempt => buildDecisionReconciliationRequest(
           chapter.index,
           effectiveBrief(context),
@@ -766,14 +800,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision',
         objective: '执行砚秋裁定的定向返修',
         modelRole: 'chronicler',
-        validate: createSpikeRevisionValidator(
-          chapter.index,
-          decision,
-          options.prior,
-          authority,
-          removedQuotesFor(decision),
-          approvedInventionQuotes
-        ),
+        validate: guardedRevisionValidator(decision),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -835,14 +862,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'revision-compliance-repair',
         objective: '在首轮内补齐未真实落实的砚秋返修指令',
         modelRole: 'chronicler',
-        validate: createSpikeRevisionValidator(
-          chapter.index,
-          decision,
-          options.prior,
-          authority,
-          removedQuotesFor(decision),
-          approvedInventionQuotes
-        ),
+        validate: guardedRevisionValidator(decision),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -914,7 +934,11 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'final-decision-reconciliation',
         objective: '重议存在冲突或遗漏的第二轮裁决',
         modelRole: 'concierge',
-        validate: mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致。
+        validate: withLeakMarkerGuard(
+          mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
+          leakMarkers
+        ),
         buildRequest: attempt => buildDecisionReconciliationRequest(
           chapter.index,
           effectiveBrief(context),
@@ -947,14 +971,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision',
         objective: '执行砚秋第二轮裁定的有限返修',
         modelRole: 'chronicler',
-        validate: createSpikeRevisionValidator(
-          chapter.index,
-          decision,
-          options.prior,
-          authority,
-          removedQuotesFor(decision),
-          approvedInventionQuotes
-        ),
+        validate: guardedRevisionValidator(decision),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -1016,14 +1033,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'second-revision-compliance-repair',
         objective: '在末轮内补齐未真实落实的砚秋返修指令',
         modelRole: 'chronicler',
-        validate: createSpikeRevisionValidator(
-          chapter.index,
-          decision,
-          options.prior,
-          authority,
-          removedQuotesFor(decision),
-          approvedInventionQuotes
-        ),
+        validate: guardedRevisionValidator(decision),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),
@@ -1100,14 +1110,7 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'terminal-revision',
         objective: '终末执行砚秋末轮裁决的定向返修',
         modelRole: 'chronicler',
-        validate: createSpikeRevisionValidator(
-          chapter.index,
-          decision,
-          options.prior,
-          authority,
-          removedQuotesFor(decision),
-          approvedInventionQuotes
-        ),
+        validate: guardedRevisionValidator(decision),
         buildRequest: attempt => buildRevisionRequest(
           chapter.index,
           effectiveBrief(context),

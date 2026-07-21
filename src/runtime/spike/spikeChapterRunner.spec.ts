@@ -3,7 +3,7 @@ import { BookCommitQueue } from '@/runtime/books/bookCommitQueue'
 import { SubagentTaskRuntime } from '@/runtime/subagents/taskRuntime'
 import type { SubagentStreamRequest } from '@/runtime/subagents/vueStreamClient'
 import { runSpikeChapter, spikeAttemptsFor, type SpikeBookAssets } from './spikeChapterRunner'
-import { SPIKE_SAMPLE_BOOK, buildChapterCharacterBoundaries, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
+import { SPIKE_SAMPLE_BOOK, briefForbiddenMarkers, buildChapterCharacterBoundaries, buildRoleKnowledgePacket, requireChapter } from './spikeSample'
 import { SpikeBookCommitStore, type SpikeFileStorage } from './spikeBookCommitStore'
 
 class MemoryFiles implements SpikeFileStorage {
@@ -42,6 +42,10 @@ const INVENTION_QUOTE = '窗外的早点摊刚掀开蒸笼'
 const UNSOURCED_QUOTE = '钥匙齿间还留着潮气'
 const TERMINAL_CLAIM_SENTENCE = '旧客运站停运三年了，雨棚下的站牌还挂着。'
 const TERMINAL_CLAIM_QUOTE = '旧客运站停运三年了'
+// 数据驱动的未登场角色名（不写死具体人物）：样书中首个登场章晚于第 1 章的角色
+const LATER_ROLE_NAME = SPIKE_SAMPLE_BOOK.characters
+  .map(character => character.name)
+  .find(name => briefForbiddenMarkers(1).includes(name))!
 
 function responseFor(
   request: SubagentStreamRequest,
@@ -71,7 +75,11 @@ function responseFor(
   claimRepairStaysDirty: boolean,
   claimRepairDeclaresInvention: boolean,
   claimRepairBadSourceOnce: boolean,
-  claimRepairCalls: { value: number }
+  claimRepairCalls: { value: number },
+  mergeInstructionLeakOnce: boolean,
+  revisionTextLeakOnce: boolean,
+  draftTextLeakOnce: boolean,
+  draftCalls: { value: number }
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -153,12 +161,17 @@ function responseFor(
     if (isClaimRepair) claimRepairCalls.value += 1
     const isRevision = system.includes('听雪庐史官') && prompt.includes('【砚秋裁决】')
     if (isRevision) revisionCalls.value += 1
+    const isDraft = system.includes('听雪庐史官') && !isRevision && !isStyleRepair && !isClaimRepair
+    if (isDraft) draftCalls.value += 1
     // 终末返修（本场景第 2 次返修调用）新引入"不是……而是……"硬闸句式；
     // 清污 stub 默认逐字保留其余正文、只删违例句，styleRepairStaysDirty 时故意清不干净。
     const contrastText = `${prose()}\n\n他不是命运的旁观者，而是亲手记下锈色的人。`
     // 终末返修（同为第 2 次返修调用）新引入无来源主张句，供终末对账清污回路处置。
     const claimText = `${prose()}\n\n${TERMINAL_CLAIM_SENTENCE}`
-    const chapterText = isClaimRepair
+    const chapterText = isDraft && draftTextLeakOnce && draftCalls.value === 1
+      // 初稿模型自己把未登场角色写进正文
+      ? `${prose()}\n\n他出门前给${LATER_ROLE_NAME}打了电话，问客运站现状。`
+      : isClaimRepair
       // 对账清污 stub：默认删除点名句；claimRepairStaysDirty 故意原样保留（未申报），
       // claimRepairDeclaresInvention 保留该句并在下方 claims 中显式申报为新发明，
       // claimRepairBadSourceOnce 第一次误挂相近来源、被内部复检打回后第二次改为申报。
@@ -171,7 +184,10 @@ function responseFor(
             ? contrastText
             : isRevision && terminalIntroducesClaim && revisionCalls.value === 2
               ? claimText
-              : prose()
+              : isRevision && revisionTextLeakOnce && revisionCalls.value === 1
+                // 返修模型自己把未登场角色写进正文（裁决本身干净）
+                ? `${prose()}\n\n他出门前给${LATER_ROLE_NAME}打了电话，问客运站现状。`
+                : prose()
     return {
       chapterIndex: 1,
       title: chapter.title,
@@ -234,7 +250,10 @@ function responseFor(
       }
     }
     mergeCalls.value += 1
-    const approved = !(initialRejected && mergeCalls.value === 1)
+    // 砚秋把自己的全局知识写进返修指令（真机泄露通道：裁决层注入）
+    const instructionLeaks = mergeInstructionLeakOnce && mergeCalls.value === 1
+    const approved = !instructionLeaks
+      && !(initialRejected && mergeCalls.value === 1)
       && !(finalRejected && mergeCalls.value >= 2)
     return {
       chapterIndex: 1,
@@ -244,7 +263,9 @@ function responseFor(
         code: 'KNOWLEDGE_BOUNDARY',
         target: '异常解释',
         evidence: '解释超出本章证据',
-        instruction: '只保留锈迹表象'
+        instruction: instructionLeaks
+          ? `例如林砚在出门前给${LATER_ROLE_NAME}打电话询问客运站现状`
+          : '只保留锈迹表象'
       }],
       retainedStrengths: ['物证链清楚'],
       ...(prompt.includes('【待裁新发明】') ? {
@@ -303,7 +324,10 @@ async function setup(
   terminalIntroducesClaim = false,
   claimRepairStaysDirty = false,
   claimRepairDeclaresInvention = false,
-  claimRepairBadSourceOnce = false
+  claimRepairBadSourceOnce = false,
+  mergeInstructionLeakOnce = false,
+  revisionTextLeakOnce = false,
+  draftTextLeakOnce = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -331,6 +355,7 @@ async function setup(
   const decisionVerificationCalls = { value: 0 }
   const groundingCalls = { value: 0 }
   const claimRepairCalls = { value: 0 }
+  const draftCalls = { value: 0 }
   const runtime = new SubagentTaskRuntime<SubagentStreamRequest>({
     createStreamClient: () => ({
       invoke: async (_role, request) => {
@@ -365,7 +390,11 @@ async function setup(
             claimRepairStaysDirty,
             claimRepairDeclaresInvention,
             claimRepairBadSourceOnce,
-            claimRepairCalls
+            claimRepairCalls,
+            mergeInstructionLeakOnce,
+            revisionTextLeakOnce,
+            draftTextLeakOnce,
+            draftCalls
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -698,6 +727,58 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()
+  })
+
+  it('砚秋裁决含未登场角色名时被裁决泄露闸打回重出，泄露不进入返修指令链', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, false, false, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 第一次裁决把全局知识写进返修指令 → 确定性打回 → 语义重试重出干净裁决
+    expect(result.report.stages.find(item => item.id === 'review-merge')?.attemptCount).toBe(2)
+    expect(state?.assets?.chapters[0].finalDecision.approved).toBe(true)
+    expect(JSON.stringify(state?.assets?.chapters[0])).not.toContain(LATER_ROLE_NAME)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('返修稿自行引入未登场角色名时被返修泄露闸打回重出，不进入下游核验', async () => {
+    const { result, state } = await setup(
+      false, false, false, true, false, false, false, false, false, false,
+      false, false, false, false, false, false, false, false, false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 第一次返修稿含未登场角色 → 确定性打回 → 第二次干净放行，下游只见干净稿
+    expect(result.report.stages.find(item => item.id === 'revision')?.attemptCount).toBe(2)
+    expect(state?.assets?.chapters[0].firstRevision.chapter).not.toContain(LATER_ROLE_NAME)
+    expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(LATER_ROLE_NAME)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('初稿引入未登场角色名时被泄露闸当场打回重出，不走到凭证提取才死', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, false, false, false, false, false,
+      false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 第一次初稿含未登场角色 → 确定性打回 → 第二次干净，后续全线只见干净稿
+    expect(result.report.stages.find(item => item.id === 'draft')?.attemptCount).toBe(2)
+    expect(state?.assets?.chapters[0].draft.chapter).not.toContain(LATER_ROLE_NAME)
+    expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(LATER_ROLE_NAME)
+    expect(state?.snapshot.version).toBe(1)
   })
 
   it('返修漏掉裁决回执时在同一轮触发语义修复后再进入复审', async () => {
