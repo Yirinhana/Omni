@@ -29,6 +29,7 @@ import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegmen
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import { stripContrastFrames } from '@/utils/aiTell'
+import { buildHiddenLineBlock, findEarlyLeaks } from '@/utils/hiddenLine'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -122,6 +123,8 @@ export interface LongVolume {
   midpoint: string
   climax: string
   hook_to_next: string
+  /** 本卷暗线任务（埋哪条伏笔/揭哪层谜/为终局铺垫什么）——结局反推架构的暗线层 */
+  hiddenBeat?: string
   key_characters: string[]
   key_conflicts: string[]
   chapters?: AutoOutlineChapter[]   // 未展开时为 undefined
@@ -805,6 +808,7 @@ async function callVolumeArchitectOnce(
     midpoint: String(v.midpoint || ''),
     climax: String(v.climax || ''),
     hook_to_next: String(v.hook_to_next || ''),
+    hiddenBeat: typeof v.hiddenBeat === 'string' && v.hiddenBeat.trim() ? v.hiddenBeat.trim() : undefined,
     key_characters: Array.isArray(v.key_characters) ? v.key_characters.map(String) : [],
     key_conflicts: Array.isArray(v.key_conflicts) ? v.key_conflicts.map(String) : []
   }))
@@ -842,6 +846,7 @@ async function callVolumeExpansion(
         volumeMidpoint: target.midpoint,
         volumeClimax: target.climax,
         volumeHookToNext: target.hook_to_next,
+        volumeHiddenBeat: target.hiddenBeat,
         keyCharacters: target.key_characters.join('、') || '(自由发挥)',
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
@@ -1198,7 +1203,12 @@ async function callChronicler(
   const vpBlock = formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], state.value.currentVolumeIndex, false))
   // 伏笔台账：open 条目随每章注入（临近兑现的置顶），模式同小观点
   const fsBlock = await foreshadowPromptBlock(chapter.number)
-  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  // 暗线状态：本卷暗线任务 + 可写谜底 + 未到期禁写清单（结局反推架构的暗线层）
+  const hlBlock = (() => {
+    const block = buildHiddenLineBlock(state.value.canon, state.value.volumes, state.value.currentVolumeIndex)
+    return block ? `\n\n${block}` : ''
+  })()
+  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + hlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
@@ -1307,6 +1317,24 @@ async function callChronicler(
     } else {
       pushLog(`AI 腔返修后仍剩 ${tells.length} 处，按最少的一稿收下（可用"重写本章"再洗）`)
     }
+  }
+
+  // 暗线泄露闸：未到期谜底不许点破（结局反推架构的确定性底线，防"剧情无脑"）
+  const leaks = findEarlyLeaks(out.body, state.value.canon, state.value.currentVolumeIndex)
+  if (leaks.length) {
+    pushLog(`暗线泄露闸：检出 ${leaks.length} 处未到期暗线（${leaks.slice(0, 2).join('、')}），返工一次`)
+    try {
+      const redone = await invokeOnce(
+        `【暗线返工】稿子里点破了未到期的暗线真相：${leaks.join('、')}——这些是后文才揭的谜底，本章只许埋不许点破。把涉及处改成暗示、侧写或欲言又止（读者只觉得"哪里不对"，不给答案），其余剧情与分段不动。只输出正文和最后一行【摘要】。`
+      )
+      const redoneLeaks = findEarlyLeaks(redone.body, state.value.canon, state.value.currentVolumeIndex)
+      if (redoneLeaks.length < leaks.length) {
+        out = redone
+        if (redoneLeaks.length) pushLog(`暗线返工后仍剩 ${redoneLeaks.length} 处，按稿收下观察`)
+      } else {
+        pushLog('暗线返工未改善，按原稿收下观察')
+      }
+    } catch { /* 返工失败用当前稿 */ }
   }
   return out
 }

@@ -20,6 +20,7 @@ JSON schema（严格遵守，不要 markdown 代码块）：
   "title": "作品名",
   "premise": "核心创意（含主角金手指/系统）",
   "power_system": "力量体系说明（可选）",
+  "final_convergence": "全书终局画面：核心谜底的答案 + 主角最终状态 + 暗线如何收束（先定它，再倒推每卷）",
   "total_target_chapters": 400,
   "volumes": [
     {
@@ -30,6 +31,7 @@ JSON schema（严格遵守，不要 markdown 代码块）：
       "midpoint": "本卷中段转折点",
       "climax": "本卷高潮",
       "hook_to_next": "卷末钩子/引向下一卷的悬念",
+      "hiddenBeat": "本卷在暗线上推进什么：埋哪条伏笔、揭哪层谜、为终局铺垫什么（明线之下必有暗线）",
       "key_characters": ["本卷登场重要角色名"],
       "key_conflicts": ["本卷核心冲突"]
     }
@@ -39,6 +41,8 @@ JSON schema（严格遵守，不要 markdown 代码块）：
 要求：
 - volumes 数量根据总章数决定：<100 章 = 3-5 卷；100-300 章 = 5-10 卷；>300 章 = 10-15 卷
 - 每卷 chapters_target 之和必须等于 total_target_chapters
+- ★ 结局反推：先写 final_convergence，再倒推每卷——每卷必须回答"本卷为终局贡献了什么"，
+  hiddenBeat 必填；暗线揭示按揭示窗口排布，前期卷只埋不揭（读者只觉"哪里不对"，不给答案）
 - 卷与卷之间必须有明确因果连锁（不是彼此独立的短篇集）
 - 每卷都要有金手指相关的成长/突破节点
 - 前 1-2 卷要用金手指觉醒 + 首次装逼建立读者黏性
@@ -102,6 +106,8 @@ JSON schema：
 - 中段章要覆盖 midpoint（转折）和 climax（高潮）
 - 每章标题 3-8 字，冲突/悬念/爽点导向，忌文艺
 - 每章 hook 和 cool_point 都不能空
+- ★ 明线之下必有暗线：每章 summary 里只写明线事件，但排章时要让 hiddenBeat 在暗处推进——
+  前期只埋（读者觉得"哪里不对"）、到揭示窗口才揭；未到期谜底一个都不许在章纲里点破
 - 尊重 key_characters 名单，不要凭空引入新的关键角色（次要 NPC 可以）
 
 严禁：
@@ -119,6 +125,7 @@ export function buildVolumeChapterExpansionUserPrompt(opts: {
   volumeMidpoint: string
   volumeClimax: string
   volumeHookToNext: string
+  volumeHiddenBeat?: string
   keyCharacters: string
   keyConflicts: string
   previousVolumeEnding?: string  // 上一卷末章摘要 + 结尾原文
@@ -146,7 +153,7 @@ ${opts.volumeAllOutlines}
 - 高潮：${opts.volumeClimax}
 - 卷末钩子：${opts.volumeHookToNext}
 - 关键角色：${opts.keyCharacters}
-- 核心冲突：${opts.keyConflicts}
+- 核心冲突：${opts.keyConflicts}${opts.volumeHiddenBeat ? `\n- 本卷暗线任务（hiddenBeat，排章时在暗处推进，前期只埋不揭）：${opts.volumeHiddenBeat}` : ''}
 ${previousBlock}${usedTitlesBlock}${bibleBlock}
 
 请直接输出符合 schema 的 ${opts.volumeChaptersTarget} 章细纲 JSON 数组。`
