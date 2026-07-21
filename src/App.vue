@@ -42,7 +42,7 @@
 
         <div class="project-tree">
           <div class="project-node" v-for="p in projectTree" :key="p.id ?? '__current__'">
-            <div class="project-row" @click="toggleProject(p.id)">
+            <div class="project-row" :class="{ 'project-active': p.chats.some(c => c.id === chat.activeChatId.value) }" @click="toggleProject(p.id)">
               <svg class="collapse-icon" :class="{ collapsed: !expandedProjects.has(projectKey(p.id)) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               <svg class="project-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
               <input
@@ -605,7 +605,10 @@ code, pre, .mono { font-family: var(--font-mono); }
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.14em;
-  padding: 16px 16px 6px;
+  /* 分组标题下加一道界格，像书页分栏的栏线 */
+  margin: 0 16px 4px;
+  padding: 16px 0 6px;
+  border-bottom: 1px solid var(--border);
   user-select: none;
 }
 
@@ -700,15 +703,23 @@ code, pre, .mono { font-family: var(--font-mono); }
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 7px 16px;
+  padding: 7px 16px 7px 14px;
   cursor: pointer;
   user-select: none;
   color: var(--text-secondary);
   font-family: var(--font-sans);
   font-size: 13px;
-  transition: background 0.15s ease, color 0.15s ease;
+  border-left: 2px solid transparent;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .project-row:hover { background: var(--accent-subtle); color: var(--text); }
+/* 当前项目：左侧一道朱砂指示条 */
+.project-row.project-active {
+  border-left-color: var(--accent);
+  color: var(--text);
+  font-weight: 500;
+}
+.project-row.project-active .project-icon { opacity: 1; color: var(--accent); }
 .project-row .collapse-icon { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.2s; opacity: 0.7; }
 .project-row .collapse-icon.collapsed { transform: rotate(-90deg); }
 .project-row .project-icon { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.7; }
@@ -753,23 +764,28 @@ code, pre, .mono { font-family: var(--font-mono); }
 .project-add-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--accent); }
 .project-add-btn:disabled { cursor: default; pointer-events: none; }
 
-.chat-list { display: flex; flex-direction: column; padding-left: 8px; }
+/* 会话列表：一道竖界格从项目名下垂下来，层级一眼可辨 */
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  margin-left: 22px;
+  border-left: 1px solid var(--border);
+}
 .chat-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 16px 6px 32px;
+  padding: 6px 12px 6px 14px;
   cursor: pointer;
   font-size: 12px;
   color: var(--text-muted);
-  border-left: 2px solid transparent;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .chat-row:hover { background: var(--accent-subtle); color: var(--text); }
 .chat-row.locked { cursor: default; opacity: 0.65; }
 .chat-row.active {
   background: var(--accent-subtle);
-  border-left-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
   color: var(--accent);
   font-weight: 500;
 }
@@ -801,7 +817,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .chat-row:hover .chat-delete-btn { opacity: 0.6; }
 .chat-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
 .chat-delete-btn:disabled { cursor: default; pointer-events: none; }
-.chat-row-empty { padding: 6px 16px 6px 32px; font-size: 12px; color: var(--text-muted); font-style: italic; }
+.chat-row-empty { padding: 6px 12px 6px 14px; font-size: 12px; color: var(--text-muted); font-style: italic; }
 
 .sidebar-cost {
   padding: 8px 16px;

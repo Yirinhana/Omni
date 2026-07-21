@@ -976,9 +976,9 @@ onUnmounted(() => {
 .task-header-info { flex: 1; min-width: 0; }
 .task-title {
   font-family: var(--font-serif);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   color: var(--text);
   line-height: 1.3;
   white-space: nowrap;
@@ -987,6 +987,7 @@ onUnmounted(() => {
 }
 .task-subtitle {
   font-size: 12px;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
   margin-top: 3px;
   display: flex;
@@ -996,15 +997,17 @@ onUnmounted(() => {
 }
 .progress-inline { display: inline-flex; align-items: center; gap: 6px; }
 .mini-progress-bar {
-  width: 80px;
-  height: 4px;
+  width: 96px;
+  height: 5px;
   background: var(--bg-tertiary);
+  box-shadow: inset 0 0 0 1px var(--border);
   border-radius: var(--radius-full);
   overflow: hidden;
 }
+/* 朱砂渐变进度：从印章红过渡到朱砂，像一笔晕开的印泥 */
 .mini-progress-fill {
   height: 100%;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
   border-radius: var(--radius-full);
   transition: width 0.3s;
 }
@@ -1018,6 +1021,8 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 .pa-pulse { display: inline-flex; gap: 3px; align-items: center; flex-shrink: 0; }
+/* 活动条脉冲点用朱砂，和对话区里的墨色打字点区分开 */
+.pa-pulse .typing-dot { background: var(--accent); }
 .pa-phase { color: var(--accent); font-weight: 600; white-space: nowrap; letter-spacing: 0.06em; flex-shrink: 0; }
 .pa-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .pa-spacer { flex: 1; }
@@ -1100,7 +1105,7 @@ onUnmounted(() => {
   padding: 24px 24px 36px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 22px;
 }
 /* 细墨条滚动条：平时界格色，hover 显墨 */
 .chat-area::-webkit-scrollbar { width: 5px; }
@@ -1113,7 +1118,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   width: fit-content;
-  max-width: min(720px, 100%);
+  /* 网文阅读行长收敛在 42em 左右，不再满铺 */
+  max-width: min(42em, 100%);
   box-sizing: border-box;
   animation: msg-appear 0.2s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
@@ -1158,19 +1164,22 @@ onUnmounted(() => {
 .msg-delete-btn svg { width: 12px; height: 12px; }
 .msg-bubble:hover .msg-delete-btn { opacity: 0.6; }
 .msg-delete-btn:hover { opacity: 1 !important; background: var(--accent-subtle); color: var(--danger); }
+/* 用户气泡：朱砂渐变 + 大圆角小尾巴，现代聊天气泡 */
 .msg--user .msg-bubble {
-  background: var(--chat-user-bg);
+  background: linear-gradient(150deg, var(--accent-hover), var(--accent) 60%);
   color: var(--chat-user-text);
-  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border-radius: 16px 16px 4px 16px;
+  box-shadow: var(--shadow-md);
 }
-/* 砚秋的话用 serif 正文、行高放宽到接近阅读体，与用户气泡拉开气质差 */
+/* 砚秋的信笺：宣纸底 + 界格 + 左侧 2px 朱砂栏，serif 正文行高放宽到 1.9 */
 .msg--agent .msg-bubble {
-  background: var(--chat-agent-bg);
+  background: var(--paper);
   color: var(--text);
-  border: 1px solid var(--chat-agent-border);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 3px var(--radius-lg) var(--radius-lg) 3px;
   box-shadow: var(--shadow-sm);
+  padding: 14px 20px 14px 18px;
   font-family: var(--font-serif);
   line-height: 1.9;
 }
@@ -1463,19 +1472,20 @@ onUnmounted(() => {
 .slash-item-desc { color: var(--text-muted); font-size: 12px; }
 .slash-item-empty { padding: 10px 14px; color: var(--text-muted); font-size: 12px; font-family: var(--font-sans); }
 
-/* 书案：细界格围边，聚焦时界格转朱砂并晕开一层淡印泥 */
+/* 书案：细界格围边，聚焦时整卡微微浮起、界格转朱砂并晕开一层淡印泥 */
 .input-card {
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   padding: 12px 14px 10px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 .input-card:hover { border-color: var(--border-strong); }
 .input-card:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--shadow-md), 0 0 0 3px var(--accent-subtle);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-lg), 0 0 0 3px var(--accent-subtle);
 }
 .input-card:hover:focus-within { border-color: var(--accent); }
 .input-textarea {
@@ -1533,13 +1543,25 @@ onUnmounted(() => {
 .approval-pill {
   display: inline-flex; align-items: center; gap: 4px;
   font-size: 11px; padding: 4px 10px; margin-right: 6px;
-  border: 1px solid var(--border); border-radius: var(--radius-full);
-  background: transparent; color: var(--text-muted); cursor: pointer;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-full);
+  background: transparent; color: var(--text-secondary); cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease; white-space: nowrap;
 }
 .approval-pill:hover { border-color: var(--accent); color: var(--text); }
 .approval-pill.auto { border-color: var(--warning); color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, transparent); }
-.model-tag { border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+/* 模型标签描边化：胶囊界格，hover 描边转朱砂 */
+.model-tag {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  padding: 4px 10px;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.model-tag:hover { border-color: var(--accent); }
 .model-picker { position: relative; }
 .model-menu {
   position: absolute;

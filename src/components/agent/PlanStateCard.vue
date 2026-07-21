@@ -49,13 +49,16 @@ const stateText = computed(() => ({
 .plan-card {
   margin: 6px 0 6px 18px;
   padding: 10px 12px;
-  /* 纸感：左侧极浅朱砂晕染 + 界格边框 */
+  /* 纸感：左侧极浅朱砂晕染 + 界格边框 + 细影 */
   background: linear-gradient(90deg, var(--accent-subtle), transparent 24%), var(--paper);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
   max-width: 88%;
   font-size: 12px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
+.plan-card:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .plan-card--done { border-left: 2px solid var(--success); }
 .plan-card--active { border-left: 2px solid var(--accent); }
 .plan-card--closed { border-left: 2px solid var(--border-strong); }

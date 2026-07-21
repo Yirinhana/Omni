@@ -1252,9 +1252,33 @@ async function callChronicler(
     pushLog(`重写后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
   }
 
+  // 开头复述检测：本章开头原样复读上一章结尾（衔接铁律的机械兜底——prompt 明禁仍屡犯，
+  // 真机实例：第二章开头逐字复制第一章末句"脚步声消失在走廊尽头"）。
+  // 归一化去空白后，上一章结尾 80 字内任何 ≥12 字片段出现在本章开头 100 字即判复读。
+  const prevTail = (previousChapters[previousChapters.length - 1]?.content || '').replace(/\s+/g, '').slice(-80)
+  if (prevTail.length >= 12) {
+    const head = out.body.slice(0, 100).replace(/\s+/g, '')
+    let dupFrag = ''
+    for (let len = Math.min(40, prevTail.length); len >= 12 && !dupFrag; len--) {
+      for (let i = 0; i + len <= prevTail.length && !dupFrag; i++) {
+        if (head.includes(prevTail.slice(i, i + len))) dupFrag = prevTail.slice(i, i + len)
+      }
+    }
+    if (dupFrag) {
+      pushLog('检出章首复述上一章结尾，返工重写开头')
+      try {
+        const redone = await invokeOnce(
+          `【衔接返工】你这一稿的开头复述了上一章的结尾原文（"…${dupFrag}…"）——读者刚读过上一章，禁止重播。重写全章开头：直接从上一章结尾之后的下一个动作/画面接着写（承接事件与情绪，不承接文字），不许出现上一章末段的任何原句。正文其余部分保持。只输出正文和最后一行【摘要】。`
+        )
+        const redoneHead = redone.body.slice(0, 100).replace(/\s+/g, '')
+        if (!redoneHead.includes(dupFrag.slice(0, 12))) out = redone
+      } catch { /* 返工失败用当前稿 */ }
+    }
+  }
+
   // 去AI腔硬闸门：★★★★ prompt 禁令实测摁不住（实跑 20 章 77 处「不是A。是B。」），
   // 与字数同款——机械检测 + 引用原句返工重写（最多 2 次），取命中最少的稿
-  const AI_TELL_RE = /不是[^。！？\n，]{1,30}[。！？\n]\s*(?:而?是|那是)[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，\s*而?是[^。！？\n]{1,30}/g
+  const AI_TELL_RE = /不是[^。！？\n，]{1,30}[。！？\n]\s*(?:而?是|那是)[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，\s*而?是[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，也不是[^。！？\n]{1,30}/g
   const tellsOf = (t: string) => t.match(AI_TELL_RE) || []
   let tells = tellsOf(out.body)
   for (let ta = 1; tells.length > 0 && ta <= 2; ta++) {

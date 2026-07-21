@@ -1777,11 +1777,15 @@ function startPhaseWatcher() {
     const isAuto = s.approvalMode === 'auto'
     // ── 产物里程碑（auto 模式）：圣经/canon/大纲/卷展开 ──
     if (isAuto && prev === 'building-world' && p === 'building-canon') {
-      milestone('设定师成稿', '设定圣经已出稿，总设定师接着定故事圣经。', ['studio_bible.json', 'authored_setting.md'])
+      milestone('设定师成稿', '设定圣经已出稿，总设定师接着定故事圣经。全文在右侧资产栏「设定圣经」，可直接编辑。', ['studio_bible.json', 'authored_setting.md'])
     } else if (isAuto && prev === 'building-canon' && p === 'planning-outline') {
-      milestone('总设定师成稿', '故事圣经已定稿，编剧接着编大纲。', ['story_canon.json'])
+      const c = s.canon
+      milestone('总设定师成稿', `故事圣经已定稿，编剧接着编大纲：\n${c ? buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) }) : '（无 canon 详情）'}\n要改哪里直接跟小女子说。`, ['story_canon.json'])
     } else if (isAuto && prev === 'planning-outline' && (p === 'writing-chapters' || p === 'expanding-volume')) {
-      milestone('编剧成稿', `大纲已出稿，共 ${s.totalChapters} 章，史官开写。`, ['auto_novel_state.json'])
+      const outlineDigest = s.volumes.length
+        ? s.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）：${(v.opening || '').slice(0, 40)}`).join('\n')
+        : (s.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('\n')
+      milestone('编剧成稿', `大纲已出稿，共 ${s.totalChapters} 章，史官开写：\n${outlineDigest}\n要调整直接说；没问题史官就开写了。`, ['auto_novel_state.json'])
     } else if (isAuto && prev === 'expanding-volume' && p === 'writing-chapters') {
       const vol = s.volumes[s.currentVolumeIndex]
       if (vol) milestone('卷纲展开', `第 ${s.currentVolumeIndex + 1} 卷《${vol.title}》章纲已展开，继续写。`, ['auto_novel_state.json'])

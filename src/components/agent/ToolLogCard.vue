@@ -82,26 +82,30 @@ function deltaClass(f: ToolFileChange): string {
   border: 1px solid var(--border);
   border-left: 2px solid var(--border-strong);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
   font-size: 12px;
   max-width: 88%;
   position: relative;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
+.tool-card:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .tool-card--running { border-left-color: var(--accent); }
 .tool-card--ok { border-left-color: var(--success); }
 .tool-card--error { border-left-color: var(--danger); }
 .tool-card--rejected { border-left-color: var(--warning); }
 
-/* 状态印章：方寸之间见状态，字居中加重，略留印泥呼吸 */
+/* 状态印章：方寸之间见状态，22px 方章 + 同色描边，字居中加重 */
 .tool-seal {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 3px;
+  border: 1px solid transparent;
   font-family: var(--font-serif);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
   text-align: center;
@@ -109,10 +113,10 @@ function deltaClass(f: ToolFileChange): string {
   margin-top: 1px;
   user-select: none;
 }
-.tool-seal--running { background: var(--accent); animation: seal-pulse 1.2s ease-in-out infinite; }
-.tool-seal--ok { background: var(--success); }
-.tool-seal--error { background: var(--danger); }
-.tool-seal--rejected { background: var(--warning); }
+.tool-seal--running { background: var(--accent); border-color: var(--accent); animation: seal-pulse 1.2s ease-in-out infinite; }
+.tool-seal--ok { background: var(--success); border-color: var(--success); }
+.tool-seal--error { background: var(--danger); border-color: var(--danger); }
+.tool-seal--rejected { background: var(--warning); border-color: var(--warning); }
 @keyframes seal-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }

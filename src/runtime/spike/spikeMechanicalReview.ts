@@ -165,6 +165,13 @@ const AI_PATTERNS: Array<{
     fix: '直接陈述观察、动作或判断，不使用否定再转折的解释框架'
   },
   {
+    regex: /(?:不是|并非)[^。！？\n]{1,30}，也不是/,
+    severity: 'high',
+    code: 'AI_CONTRAST_FRAME',
+    message: '出现连排否定式 AI 腔（"不是A，也不是B"定义式排比）',
+    fix: '不做定义式排比，把对象的现象或特征直接当事实写'
+  },
+  {
     regex: /(?:不是|并非)[^。！？\n]{0,120}[。！？]\s*(?:而?是|(?:(?:那|这|它)(?:才)?是)|(?:那|这|它)?只是)/,
     severity: 'high',
     code: 'AI_CONTRAST_FRAME',
