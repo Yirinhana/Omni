@@ -1277,10 +1277,16 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         throw new Error(`terminal compliance rejected chapter ${chapter.index}: ${verification.summary}`)
       }
       // 对账以清污复检（terminal-claim-recheck）的结论为准：未决无来源主张已给一次
-      // 定向清污机会，重对账仍判不过才在此判死。
+      // 定向清污机会，重对账仍判不过才在此判死。判死消息附未决主张引证（前 40 字），
+      // 真机诊断不必再翻 attempts artifact。
       const reconciliation = context.get<ClaimReconciliation>('terminal-claim-recheck')
       if (!reconciliation.review.approved) {
-        throw new Error(`terminal claim ledger rejected chapter ${chapter.index}: ${reconciliation.review.summary}`)
+        const unresolvedQuotes = reconciliation.review.findings
+          .filter(item => item.severity === 'blocker' || item.severity === 'high')
+          .map(item => item.evidence.replace(/\s/g, '').slice(0, 40))
+          .filter(quote => quote.length > 0)
+        const detail = unresolvedQuotes.length > 0 ? `；未决主张：${unresolvedQuotes.join(' ｜ ')}` : ''
+        throw new Error(`terminal claim ledger rejected chapter ${chapter.index}: ${reconciliation.review.summary}${detail}`)
       }
       return { artifact: { approved: true } }
     },

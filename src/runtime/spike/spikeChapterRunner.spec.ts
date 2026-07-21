@@ -641,6 +641,8 @@ describe('runSpikeChapter', () => {
     expect(gate?.status).toBe('failed')
     expect(gate?.error).toContain('terminal claim ledger rejected chapter 1')
     expect(gate?.error).toContain('无来源主张')
+    // 判死消息附未决主张引证，真机诊断不必翻 attempts artifact
+    expect(gate?.error).toContain(TERMINAL_CLAIM_QUOTE)
     expect(result.report.stages.find(item => item.id === 'commit')?.status).toBe('skipped')
     expect(state?.snapshot.version).toBe(0)
     expect(state?.assets).toBeNull()

@@ -694,6 +694,10 @@ describe('spike prompt isolation', () => {
     expect(prompt).toContain('newInvention: true')
     expect(prompt).toContain('【可引用事实来源（封闭集合）】')
     expect(prompt).toContain('未点名的句子逐字照录，一字不改')
+    // sourceRef 挂靠铁律：逐字核对、禁止挂靠相近来源，并给泛化正误对照例
+    expect(prompt).toContain('程序对账逐字核对来源，相近不算数')
+    expect(prompt).toContain('禁止挂靠相近来源')
+    expect(prompt).toContain('巷口有一家修表铺')
     // 清污不是返修：不得携带砚秋裁决块，输出结构不含 revisionReceipts
     expect(prompt).not.toContain('【砚秋裁决】')
     expect(prompt.split('【输出结构】')[1]).not.toContain('revisionReceipts')

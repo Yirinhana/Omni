@@ -586,6 +586,7 @@ export function buildTerminalClaimRepairRequest(
       `【可引用事实来源（封闭集合）】\n${json(index.sources)}`,
       `【当前正文】\n${json(text)}`,
       `【完整交付要求】\n必须返回全文，不得只返回修改片段。逐条处置【未决无来源主张】：优先删除 evidence 点名的句子，或改写为当场可观察、能由【可引用事实来源】直接支撑的表述；确属创作需要保留的，必须在 claims 中逐字申报该表述并设 newInvention: true、sourceRefs: []（申报即登记为本书事实，后续章节可引用，申报内容必须真实出现在正文中）。未点名的句子逐字照录，一字不改。当前正文去除空白后 ${currentCharacters} 字符；清污稿去除空白后不得少于 ${minimumCharacters} 字符。不得借清污新增解释、真相或作者全知信息。`,
+      'sourceRef 挂靠铁律：程序对账逐字核对来源，相近不算数——sourceRefs 引用的来源文本必须逐字支撑对应主张的每个细节；来源里没有的细节，禁止挂靠相近来源，要么改写为当场可观察的表述，要么 newInvention: true 申报，要么删除。正误对照：来源"巷口有一家修表铺"不能支撑主张"修表铺的铜铃挂了十年"（来源只说有铺子，铜铃与十年都无出处）；这句应删去、改写为"他路过巷口那家修表铺"式的有来源表述，或把铜铃句原样申报为新发明。',
       CLAIM_INSTRUCTION,
       CONTRAST_FRAME_BAN,
       `【输出结构】\n${json(chapterTextShape(chapter))}`,
