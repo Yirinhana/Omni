@@ -1344,9 +1344,8 @@ async function importStyleFromContent(raw: string): Promise<ActionOutcome> {
   return { observation: `文风样本共 ${sample.length} 字，已归纳并启用。要点节选：\n${preview}${doc.length > 200 ? '…' : ''}\n此后史官写章都会带上这份文风。`, followUp: true }
 }
 
-/** import_style（路径版）：读样本文件 → 归纳。 */
+/** import_style（路径版）：读样本文件 → 归纳。进行中状态由工具卡承担，不垫静态 note。 */
 async function importStyle(path: string): Promise<ActionOutcome> {
-  push({ role: 'note', text: '研墨中，小女子细读公子这份文稿……' })
   let raw: string
   try {
     raw = await readUserFile(path)
@@ -1392,7 +1391,7 @@ async function importSkillFile(path: string, name?: string): Promise<ActionOutco
   return { observation: `技能已纳：${skillName}（${body.length} 字${truncated ? `，原文 ${content.length} 字已截断` : ''}）。此后每轮都会带上这条规矩` }
 }
 
-/** draw_chapter：并行抽 N 稿供公子挑选，不落盘。长操作（1-2 分钟）先垫一条 note 再等结果。 */
+/** draw_chapter：并行抽 N 稿供公子挑选，不落盘。进行中状态由工具卡承担。 */
 async function drawChapter(number: number, count?: number): Promise<ActionOutcome> {
   const ctl = auto()
   const index = number - 1
@@ -1400,7 +1399,6 @@ async function drawChapter(number: number, count?: number): Promise<ActionOutcom
   if (!s.chapters.find(c => c.index === index)) {
     return { observation: `没有第 ${number} 章可抽（当前共 ${s.chapters.length} 章）` }
   }
-  push({ role: 'note', text: `抽卡中，三位史官同时开笔，替公子把第 ${number} 章各写一稿…` })
   try {
     const candidates = await ctl.draftChapterCandidates(index, count ?? 3)
     drawResult.value = { chapterIndex: index, candidates }
@@ -1410,11 +1408,10 @@ async function drawChapter(number: number, count?: number): Promise<ActionOutcom
   }
 }
 
-/** package_book：生成简介/书名候选/标签，落 book_meta.json。长操作，先垫 note。 */
+/** package_book：生成简介/书名候选/标签，落 book_meta.json。进行中状态由工具卡承担。 */
 async function packageBook(): Promise<ActionOutcome> {
   const ctl = auto()
   if (!ctl.state.value.seed) return { observation: '还没有书可打包——先开书、写点内容再来' }
-  push({ role: 'note', text: '正在给这本书写简介、取书名、配标签…' })
   try {
     const meta = await ctl.packageBook()
     const titles = meta.titles.length ? `\n书名候选：${meta.titles.join(' / ')}` : ''
@@ -1434,7 +1431,6 @@ async function kbPushToGithub(): Promise<ActionOutcome> {
   const ctl = auto()
   const s = ctl.state.value
   if (!s.seed) return { observation: '还没有在写的书，无物可同步——先开书写点内容再来' }
-  push({ role: 'note', text: '正在把这本书导出成规范目录，同步到 GitHub 私有仓库…' })
   try {
     const exported = await exportCurrentBookToKbMirror()
     const ensureText = await githubEnsureRepo()
@@ -1589,7 +1585,6 @@ async function rewriteChapter(number: number, instruction?: string): Promise<Act
       return { observation: `管线收笔超时，第 ${number} 章这次没能重写——请稍后再吩咐一次` }
     }
   }
-  push({ role: 'note', text: `重写第 ${number} 章中${instruction ? `（按公子的意思：${instruction}）` : ''}，史官带着全书设定重新落笔…` })
   const ok = await ctl.regenerateChapter(index, instruction)
   if (!ok) {
     if (wasWriting) await ctl.resume()
