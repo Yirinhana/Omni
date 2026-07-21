@@ -422,6 +422,7 @@ async fn call_minimax_stream(
     futures_util::pin_mut!(stream);
 
     let mut full_content = String::new();
+    let mut full_reasoning = String::new(); // ★ 推理内容累积（思考过程展示用，不进正文）
     let mut stream_aborted = false; // ★ 标记流是否异常中断
     let mut line_buffer = String::new(); // ★ 行缓冲：处理 TCP 分包导致的 SSE 行截断
     // ★ 字节缓冲：TCP 分包会把多字节 UTF-8 字符（中文 3 字节）切在 chunk 边界上，
@@ -468,19 +469,29 @@ async fn call_minimax_stream(
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
                             write_stream_log(&format!("[SSE DATA] has_content={} has_reasoning={} delta_len={}", has_content, has_reasoning, delta_content.len()));
-                            if has_reasoning && delta_content.is_empty() {
-                                // ★ reasoning-only chunk：发心跳事件 + 空chunk事件，双保险重置前端静默计时器
+                            if has_reasoning {
+                                // ★ reasoning chunk：推理内容透传给前端（思考过程展示），同时当心跳重置计时器
+                                let delta_reasoning = json.pointer("/choices/0/delta/reasoning_content")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                if !delta_reasoning.is_empty() {
+                                    full_reasoning.push_str(delta_reasoning);
+                                }
                                 let _ = app.emit("llm-reasoning", serde_json::json!({
                                     "taskId": task_id,
                                     "streamId": effective_id,
+                                    "content": delta_reasoning,
+                                    "fullReasoning": &full_reasoning,
                                 }));
-                                // 同时发一个空 content 的 chunk，确保前端 llm-chunk 监听器也重置
-                                let _ = app.emit("llm-chunk", serde_json::json!({
-                                    "taskId": task_id,
-                                    "streamId": effective_id,
-                                    "content": "",
-                                    "fullContent": clean_minimax_content(&full_content),
-                                }));
+                                if delta_content.is_empty() {
+                                    // 无正文只有推理时，补一个空 content 的 chunk，确保前端 llm-chunk 监听器也重置
+                                    let _ = app.emit("llm-chunk", serde_json::json!({
+                                        "taskId": task_id,
+                                        "streamId": effective_id,
+                                        "content": "",
+                                        "fullContent": clean_minimax_content(&full_content),
+                                    }));
+                                }
                             }
                             if !delta_content.is_empty() {
                                 full_content.push_str(delta_content);
@@ -616,9 +627,20 @@ async fn call_minimax_stream(
                                     let delta_content = json.pointer("/choices/0/delta/content")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("");
-                                    let has_reasoning = json.pointer("/choices/0/delta/reasoning_content").is_some();
-                                    if has_reasoning && delta_content.is_empty() {
-                                        let _ = app.emit("llm-reasoning", serde_json::json!({ "taskId": task_id, "streamId": effective_id }));
+                                    let delta_reasoning = json.pointer("/choices/0/delta/reasoning_content")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("");
+                                    if !delta_reasoning.is_empty() {
+                                        // 推理内容透传（思考过程展示）+ 心跳
+                                        full_reasoning.push_str(delta_reasoning);
+                                        let _ = app.emit("llm-reasoning", serde_json::json!({
+                                            "taskId": task_id,
+                                            "streamId": effective_id,
+                                            "content": delta_reasoning,
+                                            "fullReasoning": &full_reasoning,
+                                        }));
+                                    }
+                                    if !delta_reasoning.is_empty() && delta_content.is_empty() {
                                         let _ = app.emit("llm-chunk", serde_json::json!({
                                             "taskId": task_id,
                                             "streamId": effective_id,

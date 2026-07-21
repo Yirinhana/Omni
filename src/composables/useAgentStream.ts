@@ -81,6 +81,7 @@ function generateStreamId(): string {
 
 export function useAgentStream() {
   const content = ref('')
+  const reasoning = ref('')  // 思考过程（reasoning_content 累积，展示用，不进正文）
   const isStreaming = ref(false)
   const error = ref<string | null>(null)
   const currentTaskId = ref<string | null>(null)
@@ -194,6 +195,7 @@ export function useAgentStream() {
 
     // 重置状态
     content.value = ''
+    reasoning.value = ''
     error.value = null
     isStreaming.value = true
     currentTaskId.value = null
@@ -273,12 +275,17 @@ export function useAgentStream() {
         }
       )
       // ★ 监听 reasoning 心跳，重置空闲计时器
-      unlistenReasoning = await listen<{ taskId: string; streamId?: string }>(
+      unlistenReasoning = await listen<{ taskId: string; streamId?: string; content?: string; fullReasoning?: string }>(
         'llm-reasoning',
         (event) => {
           if (isOurEvent(event.payload)) {
             markFirstSignal()
             resetIdleTimer()
+            if (typeof event.payload.fullReasoning === 'string') {
+              reasoning.value = event.payload.fullReasoning
+            } else if (event.payload.content) {
+              reasoning.value += event.payload.content
+            }
           }
         }
       )
@@ -370,5 +377,5 @@ export function useAgentStream() {
     firstSignalMs = null
   }
 
-  return { content, isStreaming, error, invokeStream, cleanup, cancel, reset, currentTaskId, currentStreamId }
+  return { content, reasoning, isStreaming, error, invokeStream, cleanup, cancel, reset, currentTaskId, currentStreamId }
 }

@@ -119,8 +119,12 @@
                   <span class="typing-dot"></span>
                 </span>
               </div>
+              <div class="busy-thinking" v-if="chat.reasoningText.value">
+                <div class="busy-thinking-label">思考过程</div>
+                <div class="busy-thinking-text">{{ thinkingPreview }}</div>
+              </div>
               <span class="msg-text" v-if="chat.streamingText.value" v-html="renderMdLite(chat.streamingText.value)"></span>
-              <template v-else-if="!chat.activeToolLabel.value">
+              <template v-else-if="!chat.activeToolLabel.value && !chat.reasoningText.value">
                 思考中
                 <span class="typing-indicator">
                   <span class="typing-dot"></span>
@@ -421,6 +425,12 @@ const costBreakdownText = computed(() => {
   const lines = Object.entries(byModel).map(([m, u]) =>
     `${m}：¥${u.cost.toFixed(3)}（${u.promptTokens + u.completionTokens} tok）`)
   return lines.length ? `本次累计 API 花费\n${lines.join('\n')}` : '本次累计 API 花费'
+})
+
+/** busy 气泡里的思考过程预览：推理流可能很长，只取末尾一屏。 */
+const thinkingPreview = computed(() => {
+  const r = chat.reasoningText.value || ''
+  return r.length > 600 ? '…' + r.slice(-600) : r
 })
 
 /** seed 确认卡的成本/时长预估（按当前模型单价）。 */
@@ -1355,6 +1365,29 @@ onUnmounted(() => {
   color: var(--accent);
   margin-bottom: 4px;
   font-family: var(--font-serif);
+}
+
+/* busy 气泡里的思考过程：墨色小字、细界格、可滚动一屏 */
+.busy-thinking {
+  margin: 2px 0 8px;
+  padding: 6px 10px;
+  border-left: 1px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.busy-thinking-label {
+  font-family: var(--font-serif);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--ink-muted);
+  margin-bottom: 3px;
+}
+.busy-thinking-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+  line-height: 1.7;
+  max-height: 140px;
+  overflow-y: auto;
 }
 
 /* 空对话居中问候 */

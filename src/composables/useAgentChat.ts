@@ -181,6 +181,9 @@ const streamingText = computed(() => {
   return extractReplySoFar(chatStream.content.value)
 })
 
+// 思考过程：模型的推理流（reasoning_content）实时展示，仅供观看，不进对话与正文
+const reasoningText = computed(() => (busy.value ? chatStream.reasoning.value : ''))
+
 async function persistChat() {
   const chatId = activeChatId.value
   if (!chatId) return
@@ -620,14 +623,15 @@ async function runAgentTurn(
       }
 
       // ── 动作译官兜底（第一轮·行动指令·前面的确定性兜底都没接住）──
-      // 提取成功就当她吐出了 action，跳过下面所有"无 action"判定，直接落分支 B 执行
-      if (round === 1) {
+      // 提取成功就当她吐出了 action，跳过下面所有"无 action"判定，直接落分支 B 执行。
+      // ★ 她给了 options（列方向让公子选）是合法的引导，不是失信——真机实例：公子只说
+      //   "游戏世界"四字，她给三条种子路子是对的，不许译官越权硬落种子。
+      if (round === 1 && !turn.options.length) {
         const lastUserCmd = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
         if (looksLikeCommand(lastUserCmd)) {
           const extracted = await extractActionFromReply(lastUserCmd, turn.reply, currentObservation)
           // 书已发了还提取出 set_seed = 误提取（她回复里提了"种子已落"把译官带偏），弃用
           if (extracted && !(extracted.name === 'set_seed' && !auto().canStart.value)) {
-            push({ role: 'note', text: '（砚秋嘴上没说清，译官替她接上了）' })
             turn.action = extracted
           }
         }
@@ -658,8 +662,8 @@ async function runAgentTurn(
         commandCheckDone = true
         emptyActionStreak++
         if (emptyActionStreak < 2) {
-          // 第一次空口：督促重试——并把"该用哪个工具、怎么填参数"直接告诉她
-          push({ role: 'note', text: '（上一轮未附带工具调用，实际没有执行任何操作）' })
+          // 第一次空口：督促重试（用户要求：失败叙述不进对话，督促只进她的上下文）——
+          // 并把"该用哪个工具、怎么填参数"直接告诉她
           const hints = suggestToolsForCommand(lastUser)
           const hintBlock = hints.length ? `这条指令对应的工具应该是：${hints.join('；')}。` : ''
           currentObservation = `你上一轮${brokePromise ? '宣称要执行操作' : '收到了公子的明确指令'}，但 action 字段是 null——工具并没有被调用，什么都没发生。${hintBlock}重新输出：这次必须在 action 里带上对应工具；确实不该动工具（比如只是答疑、或条件不具备）就在 reply 里向公子说明缘由，不要含糊，更不许在 reply 里虚构"已完成"。`
@@ -2060,7 +2064,7 @@ async function sendUserMessage(text: string) {
     const hints = looksLikeCommand(t) ? suggestToolsForCommand(t) : []
     const firstTool = hints.length ? (hints[0].match(/^([a-z_]+)/)?.[1] ?? '') : ''
     const hint = looksLikeCommand(t)
-      ? `公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）${hints.length ? `——对应工具：${hints.join('；')}` : ''}。输出形如 {"reply":"…","action":{"name":"${firstTool || '工具名'}","args":{…参数}},"options":[]}，reply 里只说不做而 action 为 null 等于失信。确实无需动工具就在 reply 里说明缘由。`
+      ? `公子这条是行动指令：本轮必须在 action 字段带上对应工具（与 reply 同轮给出）${hints.length ? `——对应工具：${hints.join('；')}` : ''}。输出形如 {"reply":"…","action":{"name":"${firstTool || '工具名'}","args":{…参数}},"options":[]}，reply 里只说不做而 action 为 null 等于失信。确实无需动工具就在 reply 里说明缘由。若公子给的信息还不足以执行（比如题材太泛没法定种子），就先给 2-4 个具体方向放 options 里引导，别硬凑 action。`
       : undefined
     await runAgentTurn(hint, context)
   } finally {
@@ -2298,6 +2302,7 @@ export function useAgentChat() {
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),
     streamingText: readonly(streamingText),
+    reasoningText: readonly(reasoningText),
     activeToolLabel: readonly(activeToolLabel),
     libraryCache: readonly(libraryCache),
     refreshLibraryCache,
