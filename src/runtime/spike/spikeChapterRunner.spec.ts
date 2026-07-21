@@ -46,6 +46,9 @@ const TERMINAL_CLAIM_QUOTE = '旧客运站停运三年了'
 const LATER_ROLE_NAME = SPIKE_SAMPLE_BOOK.characters
   .map(character => character.name)
   .find(name => briefForbiddenMarkers(1).includes(name))!
+// 数据驱动的锁定事实标记（永不向读者揭晓的谜底类）
+const LOCKED_FACT_MARKER = briefForbiddenMarkers(1)
+  .find(marker => !SPIKE_SAMPLE_BOOK.characters.some(character => character.name === marker))!
 
 function responseFor(
   request: SubagentStreamRequest,
@@ -79,7 +82,8 @@ function responseFor(
   mergeInstructionLeakOnce: boolean,
   revisionTextLeakOnce: boolean,
   draftTextLeakOnce: boolean,
-  draftCalls: { value: number }
+  draftCalls: { value: number },
+  mergeDeliberationLeak: boolean
 ) {
   const system = request.system
   const prompt = request.messages[0].content
@@ -259,6 +263,10 @@ function responseFor(
       chapterIndex: 1,
       approved,
       summary: approved ? '证据、人物行为和信息边界均可提交' : '返修后仍有信息边界风险',
+      // 她的思考触及锁定谜底（表达层）：按设计允许，只有指令/登记文本被闸
+      ...(mergeDeliberationLeak ? {
+        deliberation: `小女子心知这章绕不开${LOCKED_FACT_MARKER}，但写进指令的只能是本章能公开的话。`
+      } : {}),
       requiredRevisions: approved ? [] : [{
         code: 'KNOWLEDGE_BOUNDARY',
         target: '异常解释',
@@ -327,7 +335,8 @@ async function setup(
   claimRepairBadSourceOnce = false,
   mergeInstructionLeakOnce = false,
   revisionTextLeakOnce = false,
-  draftTextLeakOnce = false
+  draftTextLeakOnce = false,
+  mergeDeliberationLeak = false
 ) {
   const files = new MemoryFiles()
   const store = new SpikeBookCommitStore<SpikeBookAssets>(files)
@@ -394,7 +403,8 @@ async function setup(
             mergeInstructionLeakOnce,
             revisionTextLeakOnce,
             draftTextLeakOnce,
-            draftCalls
+            draftCalls,
+            mergeDeliberationLeak
           )),
           usage: { prompt_tokens: 10, completion_tokens: 5 },
           firstTokenMs: 25
@@ -778,6 +788,25 @@ describe('runSpikeChapter', () => {
     expect(result.report.stages.find(item => item.id === 'draft')?.attemptCount).toBe(2)
     expect(state?.assets?.chapters[0].draft.chapter).not.toContain(LATER_ROLE_NAME)
     expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(LATER_ROLE_NAME)
+    expect(state?.snapshot.version).toBe(1)
+  })
+
+  it('砚秋在 deliberation 思考中触及锁定谜底而指令干净时正常放行', async () => {
+    const { result, state } = await setup(
+      false, false, false, false, false, false, false, false, false, false,
+      false, false, false, false, false, false, false, false, false, false,
+      false, false, true
+    )
+
+    expect(
+      result.report.status,
+      JSON.stringify(result.report.stages.filter(stage => stage.status === 'failed'), null, 2)
+    ).toBe('completed')
+    // 思考字段不查：一次通过不被打回；她的 deliberation 原样保留在裁决工件里
+    expect(result.report.stages.find(item => item.id === 'review-merge')?.attemptCount).toBe(1)
+    expect(state?.assets?.chapters[0].initialDecision.deliberation).toContain(LOCKED_FACT_MARKER)
+    // 但谜底不会因此进入正文
+    expect(state?.assets?.chapters[0].finalText.chapter).not.toContain(LOCKED_FACT_MARKER)
     expect(state?.snapshot.version).toBe(1)
   })
 

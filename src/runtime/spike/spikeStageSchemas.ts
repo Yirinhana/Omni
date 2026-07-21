@@ -585,6 +585,36 @@ export function withLeakMarkerGuard<T>(
   }
 }
 
+// 裁决泄露闸（窄域）：砚秋按设计持有全局真相，deliberation、summary、retainedStrengths
+// 是她的思考，可以触及锁定谜底（她会想才能裁）；只有会流进正文或 canon 的字段——
+// requiredRevisions 的 instruction（史官逐字执行）与 inventionRulings 的 quote
+// （adopt 后登记为本书事实供未来章节引用）——确定性不得含本章不可公开标记。
+// 真机教训：全域闸把她在揭晓章的思考每次打回，review-merge 五次全灭整章判死。
+export function mergeInstructionLeakGuard(
+  validator: StructuredValidator<ReviewMergeArtifact>,
+  markers: string[]
+): StructuredValidator<ReviewMergeArtifact> {
+  return value => {
+    const result = validator(value)
+    if (!result.ok) return result
+    const leaked = new Set<string>()
+    const scan = (text: string) => {
+      for (const marker of markers) {
+        if (marker && text.includes(marker)) leaked.add(marker)
+      }
+    }
+    result.value.requiredRevisions.forEach(item => scan(item.instruction))
+    ;(result.value.inventionRulings ?? []).forEach(item => scan(item.quote))
+    if (leaked.size > 0) {
+      return failed([{
+        path: '$.requiredRevisions[*].instruction',
+        message: `返修指令或新发明登记文本中出现本章不可公开标记：${[...leaked].join('、')}；deliberation 等思考字段可以触及锁定真相，但写进指令与登记文本不行——改写这些字段，删除上述表述`
+      }])
+    }
+    return result
+  }
+}
+
 export function groundingAuditValidator(
   expectedChapter: number,
   index: AuthorityIndex,

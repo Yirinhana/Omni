@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { StructuredValidator } from '@/utils/structuredResultAdapter'
 import { buildChapterAuthorityIndex } from './spikeClaimLedger'
+import { SPIKE_SAMPLE_BOOK, briefForbiddenMarkers } from './spikeSample'
 import {
   chapterBriefValidator,
   chapterBriefPatchValidator,
   chapterTextValidator,
   decisionVerificationValidator,
   groundingAuditValidator,
+  mergeInstructionLeakGuard,
   mergeWithInventionsValidator,
   preflightReviewValidator,
   revisionTextValidator,
@@ -14,7 +16,8 @@ import {
   reviewMergeValidator,
   reviewValidator,
   roleSimulationValidator,
-  withLeakMarkerGuard
+  withLeakMarkerGuard,
+  type ReviewMergeArtifact
 } from './spikeStageSchemas'
 
 describe('spike stage schemas', () => {
@@ -605,5 +608,57 @@ describe('砚秋思考 deliberation 拟人化字段', () => {
   it('deliberation 为空串或非字符串时拒绝', () => {
     expect(reviewMergeValidator(3)({ ...base, deliberation: '   ' }).ok).toBe(false)
     expect(reviewMergeValidator(3)({ ...base, deliberation: 123 }).ok).toBe(false)
+  })
+})
+
+describe('mergeInstructionLeakGuard（裁决泄露闸窄域版）', () => {
+  // 数据驱动标记：样书中本章不可公开的事实标记与未登场角色名，不写死具体内容
+  const markers = briefForbiddenMarkers(1)
+  const lockedFactMarker = markers
+    .find(marker => !SPIKE_SAMPLE_BOOK.characters.some(character => character.name === marker))!
+  const guard = mergeInstructionLeakGuard(reviewMergeValidator(1), markers)
+  const decision = (overrides: Partial<ReviewMergeArtifact>): ReviewMergeArtifact => ({
+    chapterIndex: 1,
+    approved: false,
+    summary: '返修后仍有信息边界风险',
+    requiredRevisions: [{
+      code: 'KNOWLEDGE_BOUNDARY',
+      target: '异常解释',
+      evidence: '解释超出本章证据',
+      instruction: '只保留锈迹表象'
+    }],
+    retainedStrengths: ['物证链清楚'],
+    ...overrides
+  })
+
+  it('deliberation 与 summary 触及锁定标记不拦（她的思考可以触及谜底）', () => {
+    const result = guard(decision({
+      summary: `必须直面${lockedFactMarker}的含义才能裁断`,
+      deliberation: `小女子心知这章绕不开${lockedFactMarker}，但指令里只字不能提。`
+    }))
+    expect(result.ok).toBe(true)
+  })
+
+  it('返修指令 instruction 含锁定标记时打回，并指明改的是指令字段', () => {
+    const result = guard(decision({
+      requiredRevisions: [{
+        code: 'KNOWLEDGE_BOUNDARY',
+        target: '异常解释',
+        evidence: '解释超出本章证据',
+        instruction: `直接写出${lockedFactMarker}的来历`
+      }]
+    }))
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.issues[0].message).toContain('返修指令或新发明登记文本中出现本章不可公开标记')
+      expect(result.issues[0].message).toContain(lockedFactMarker)
+    }
+  })
+
+  it('新发明登记 quote 含锁定标记时打回（adopt 后会进 canon）', () => {
+    const result = guard(decision({
+      inventionRulings: [{ quote: `关于${lockedFactMarker}的设定`, ruling: 'adopt', reason: '无害' }]
+    }))
+    expect(result.ok).toBe(false)
   })
 })

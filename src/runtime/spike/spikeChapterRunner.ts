@@ -67,6 +67,7 @@ import {
   chapterTextValidator,
   decisionVerificationValidator,
   groundingAuditValidator,
+  mergeInstructionLeakGuard,
   mergeWithInventionsValidator,
   minimumPublishableChapterCharacters,
   preflightReviewValidator,
@@ -387,10 +388,10 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
       stageId,
       objective: finalPass ? '砚秋执行章节最终门禁' : '砚秋汇合独立审查',
       modelRole: 'concierge',
-      // 裁决泄露闸：砚秋持有全局真相，而她的返修指令会被史官逐字执行——裁决文本
-      // （含 requiredRevisions 的 instruction）确定性不得含本章不可公开标记
-      // （含未登场角色名），命中即打回该 attempt 重出，不让泄露从裁决层注入正文。
-      validate: withLeakMarkerGuard(
+      // 裁决泄露闸（窄域）：砚秋持有全局真相，deliberation/summary 等思考字段可以
+      // 触及锁定谜底；只有会流进正文的 requiredRevisions instruction 与登记进
+      // canon 的 inventionRulings quote 确定性不得含本章不可公开标记，命中打回重出。
+      validate: mergeInstructionLeakGuard(
         mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
         leakMarkers
       ),
@@ -760,8 +761,8 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'review-decision-reconciliation',
         objective: '重议存在冲突或遗漏的首轮裁决',
         modelRole: 'concierge',
-        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致。
-        validate: withLeakMarkerGuard(
+        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致（窄域，只查指令与登记文本）。
+        validate: mergeInstructionLeakGuard(
           mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
           leakMarkers
         ),
@@ -934,8 +935,8 @@ export async function runSpikeChapter(options: RunSpikeChapterOptions): Promise<
         stageId: 'final-decision-reconciliation',
         objective: '重议存在冲突或遗漏的第二轮裁决',
         modelRole: 'concierge',
-        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致。
-        validate: withLeakMarkerGuard(
+        // 重议后的裁决同样会被执行，泄露闸与 mergeStage 一致（窄域，只查指令与登记文本）。
+        validate: mergeInstructionLeakGuard(
           mergeWithInventionsValidator(chapter.index, reconciliation.pendingInventions),
           leakMarkers
         ),
