@@ -467,9 +467,27 @@ function isCurrentTurn(context: TurnContext): boolean {
  * present_options 是纯呈现工具：校验后的 options 进 turn.options，action 置 null（不进 executeAction）。
  */
 function resolveTurn(content: string, toolCalls?: Array<{ id?: string; name: string; arguments: string }>): ParsedAgentTurn {
-  const call = toolCalls?.find(c => c && c.name)
-  if (!call) return parseAgentTurn(content)
   const reply = filterThinkingContent(content)
+  // 多调用合并：present_options 全部收集（选择卡），第一个非 present_options 调用作 action
+  // （真机实例：她一轮里先摆选项又想推进——选项必须呈现，但不能替她替公子做决定）
+  const optionsCalls = (toolCalls || []).filter(c => c && c.name === 'present_options')
+  const options: ParsedAgentTurn['options'] = []
+  for (const c of optionsCalls) {
+    try {
+      const args = JSON.parse(c.arguments || '{}')
+      const raw = Array.isArray(args.options) ? args.options as Array<Record<string, unknown>> : []
+      for (const o of raw) {
+        if (o && typeof o.label === 'string' && typeof o.send === 'string' && o.label.trim() && o.send.trim() && options.length < 4) {
+          options.push({ label: o.label.trim(), send: o.send.trim() })
+        }
+      }
+    } catch { /* 单个 options 调用坏了不拖累其余 */ }
+  }
+  const call = (toolCalls || []).find(c => c && c.name && c.name !== 'present_options')
+  if (!call) {
+    if (options.length) return { reply, action: null, options, problems: [] }
+    return parseAgentTurn(content)
+  }
   let args: Record<string, unknown>
   try {
     args = JSON.parse(call.arguments || '{}')
@@ -477,25 +495,17 @@ function resolveTurn(content: string, toolCalls?: Array<{ id?: string; name: str
     try {
       args = JSON.parse(escapeControlCharsInJsonStrings(call.arguments || '{}'))
     } catch {
-      return { reply, action: null, options: [], problems: [`tool_calls 参数解析失败：${call.name}`] }
+      return { reply, action: null, options, problems: [`tool_calls 参数解析失败：${call.name}`] }
     }
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) args = {}
-  if (call.name === 'present_options') {
-    const raw = Array.isArray(args.options) ? args.options as Array<Record<string, unknown>> : []
-    const options = raw
-      .filter(o => o && typeof o.label === 'string' && typeof o.send === 'string' && (o.label as string).trim() && (o.send as string).trim())
-      .slice(0, 4)
-      .map(o => ({ label: (o.label as string).trim(), send: (o.send as string).trim() }))
-    return { reply, action: null, options, problems: [] }
-  }
   // set_seed 扁平归一（与 parseAgentTurn 同款宽容，也适用于 tool_calls 的 arguments）
   if (call.name === 'set_seed' && !args.seed && typeof args.seedSentence === 'string') {
     const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } = args
     args = { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } }
   }
   const problem = validateAction(call.name, args)
-  const turn: ParsedAgentTurn = { reply, action: null, options: [], problems: [] }
+  const turn: ParsedAgentTurn = { reply, action: null, options, problems: [] }
   if (problem) turn.problems.push(`tool_calls ${problem}`)
   else turn.action = { name: call.name as AgentAction['name'], args }
   return turn
@@ -816,6 +826,10 @@ async function runAgentTurn(
     }
 
     // ── 判断是否继续循环 ──
+    // 她这轮摆了选择卡（present_options）：链条必须停下等公子选——
+    // 不能给了选项又替公子做主往下跑（真机实测她给三条路然后自己开着走）
+    if (turn.options.length) return
+
     // agent 主循环：只要有 action 就继续，直到 LLM 不再调用工具
     // followUp 类工具：用结果作为下轮 observation 继续
     if (outcome.followUp && outcome.observation) {
@@ -2192,6 +2206,9 @@ async function sendUserMessage(text: string) {
     await refreshForeshadowCache()
     if (!isCurrentTurn(context)) return
     push({ role: 'user', text: t })
+    // 公子开口 = 旧选择卡一律收起（他用打字代替了点选，留着会误点——用户实测投诉）
+    messages.value = messages.value.map(m => (m.options?.length ? { ...m, options: [] } : m))
+    void persistChat()
     // 事前提醒优于事后督促：检测到行动指令就先压一句（并点名该用哪个工具+字面 JSON 形），
     // 砍掉"先空承诺再被督促"的那轮浪费
     const hints = looksLikeCommand(t) ? suggestToolsForCommand(t) : []

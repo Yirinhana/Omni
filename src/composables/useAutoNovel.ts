@@ -28,6 +28,7 @@ import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
+import { stripContrastFrames } from '@/utils/aiTell'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -1297,7 +1298,15 @@ async function callChronicler(
     } catch { break /* 返工失败用当前稿 */ }
   }
   if (tells.length > 0) {
-    pushLog(`AI 腔返工后仍剩 ${tells.length} 处，按最少的一稿收下（可用"重写本章"再洗）`)
+    // 模型两轮返修仍摁不住的，机械切除兜底（收敛律：该句式不许带病提交）。
+    // 拆段形删「不是X。」段与段首系词；同段形删"不是X，而是"，保留后半句事实。
+    const stripped = stripContrastFrames(out.body)
+    if (stripped.count > 0) {
+      pushLog(`AI 腔返修后仍剩 ${tells.length} 处，机械切除 ${stripped.count} 处兜底`)
+      out = { ...out, body: stripped.text }
+    } else {
+      pushLog(`AI 腔返修后仍剩 ${tells.length} 处，按最少的一稿收下（可用"重写本章"再洗）`)
+    }
   }
   return out
 }
