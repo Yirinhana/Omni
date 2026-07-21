@@ -592,6 +592,11 @@ code, pre, .mono { font-family: var(--font-mono); }
   overflow-y: auto;
   padding: 8px 0;
 }
+/* 细墨条滚动条，与对话区同款 */
+.sidebar-nav::-webkit-scrollbar { width: 4px; }
+.sidebar-nav::-webkit-scrollbar-track { background: transparent; }
+.sidebar-nav::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-full); }
+.sidebar-nav::-webkit-scrollbar-thumb:hover { background: var(--ink-muted); }
 
 .nav-section-label {
   font-family: var(--font-sans);
@@ -599,7 +604,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.14em;
   padding: 16px 16px 6px;
   user-select: none;
 }
@@ -619,7 +624,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   margin: 0;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   border: none;
   border-left: 3px solid transparent;
   background: transparent;
@@ -701,7 +706,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   color: var(--text-secondary);
   font-family: var(--font-sans);
   font-size: 13px;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 .project-row:hover { background: var(--accent-subtle); color: var(--text); }
 .project-row .collapse-icon { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.2s; opacity: 0.7; }
@@ -758,7 +763,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   font-size: 12px;
   color: var(--text-muted);
   border-left: 2px solid transparent;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .chat-row:hover { background: var(--accent-subtle); color: var(--text); }
 .chat-row.locked { cursor: default; opacity: 0.65; }

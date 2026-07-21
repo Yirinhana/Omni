@@ -49,7 +49,8 @@ const stateText = computed(() => ({
 .plan-card {
   margin: 6px 0 6px 18px;
   padding: 10px 12px;
-  background: var(--paper);
+  /* 纸感：左侧极浅朱砂晕染 + 界格边框 */
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 24%), var(--paper);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   max-width: 88%;
@@ -61,13 +62,18 @@ const stateText = computed(() => ({
 .plan-card--abandoned { border-left: 2px solid var(--danger); opacity: 0.85; }
 
 .plan-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+/* 「工作单」小墨印：字距拉开、居中加重，像一方名章 */
 .plan-title {
   font-family: var(--font-serif);
   color: var(--paper);
   background: var(--ink);
   border-radius: 3px;
-  padding: 1px 6px;
+  padding: 2px 7px 2px 9px;
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.5;
+  text-align: center;
   flex-shrink: 0;
 }
 .plan-goal { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -108,7 +114,7 @@ const stateText = computed(() => ({
   50% { box-shadow: 0 0 0 4px var(--accent-subtle); }
 }
 
-.plan-foot { margin-top: 8px; font-family: var(--font-serif); font-size: 11px; color: var(--ink-muted); }
+.plan-foot { margin-top: 8px; font-family: var(--font-serif); font-size: 11px; letter-spacing: 0.04em; color: var(--ink-muted); }
 .plan-card--done .plan-foot { color: var(--success); }
 .plan-card--abandoned .plan-foot { color: var(--danger); }
 </style>

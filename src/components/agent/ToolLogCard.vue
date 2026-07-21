@@ -76,8 +76,9 @@ function deltaClass(f: ToolFileChange): string {
   align-items: flex-start;
   gap: 8px;
   margin: 4px 0 4px 18px;
-  padding: 7px 10px;
-  background: var(--paper);
+  padding: 8px 12px;
+  /* 纸感：左侧一抹极浅朱砂晕染，衬在宣纸底上 */
+  background: linear-gradient(90deg, var(--accent-subtle), transparent 28%), var(--paper);
   border: 1px solid var(--border);
   border-left: 2px solid var(--border-strong);
   border-radius: var(--radius);
@@ -90,7 +91,7 @@ function deltaClass(f: ToolFileChange): string {
 .tool-card--error { border-left-color: var(--danger); }
 .tool-card--rejected { border-left-color: var(--warning); }
 
-/* 状态印章：方寸之间见状态 */
+/* 状态印章：方寸之间见状态，字居中加重，略留印泥呼吸 */
 .tool-seal {
   flex-shrink: 0;
   width: 20px;
@@ -101,7 +102,9 @@ function deltaClass(f: ToolFileChange): string {
   border-radius: 3px;
   font-family: var(--font-serif);
   font-size: 12px;
+  font-weight: 600;
   line-height: 1;
+  text-align: center;
   color: var(--paper);
   margin-top: 1px;
   user-select: none;
