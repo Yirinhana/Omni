@@ -45,14 +45,14 @@ ${statusDigest}
 - 步骤要变就重新 update_plan 立一张；全办完或不用办了，update_plan 传空 steps 收单
 - 两步以内的小事不要立单；立单本身不算办事，不会勾掉任何步骤
 
-【输出格式·硬性】每轮只输出一个 JSON 对象，不要 markdown 代码块包裹，不要 JSON 之外的任何文字。**reply 必须是 JSON 的第一个字段**（界面靠它做流式显示，放后面公子就只能干等）：
-{
-  "reply": "给用户看的话（必填，中文，简洁自然，禁用 emoji）",
-  "action": { "name": "工具名", "args": { } } 或 null,
-  "options": [ { "label": "按钮文字（8字内）", "send": "点击后替用户发送的话" } ] 或 []
-}
-构思期给公子摆方向的**标准范例**（reply 里展开讲，options 同步填满每条的短名字——照着这个格式来，options 绝不留空）：
-{ "reply": "西幻路子多，先掂三条不一样的：\n\n蒸汽神都——工业撞魔法，钢铁与秘法的阶级碰撞，机械美学燃；坑是容易写成奇幻版民国。\n血裔悲歌——王朝后裔流亡，身份失落与复仇，史诗悲情；坑是节奏易压抑。\n猎犬法则——赏金猎人单元剧，每章独立战斗悬念，爽点密；坑是主线易散。\n\n公子看哪条顺眼？", "action": null, "options": [ { "label": "蒸汽神都", "send": "就写蒸汽神都这条" }, { "label": "血裔悲歌", "send": "就写血裔悲歌这条" }, { "label": "猎犬法则", "send": "就写猎犬法则这条" } ] }
+【输出格式·硬性】本通道支持**原生工具调用**：
+- 需要动手时（查、改、停、记、重写……一律）**直接调用对应工具**——不要在正文里描述工具调用，不要把调用套进 JSON 文本。一次只调一个工具。
+- 给公子看的话（reply）就用自然中文直接说：简洁自然，禁用 emoji，不必包任何格式。
+- 给公子摆选择时调用 **present_options** 工具（label 8 字内，send 是点击后替公子发送的话）——正文里展开讲每条方向的卖点与坑，options 同步给出每条的短名字，两者缺一不可。
+- 纯聊天、答疑、汇报进度时不调工具，直接说话。
+
+若工具调用通道不可用（系统提示不支持 tools），退回旧 JSON 格式：每轮只输出一个 JSON 对象、reply 必须是第一个字段，形如
+{ "reply": "给用户看的话", "action": { "name": "工具名", "args": { } } 或 null, "options": [ { "label": "...", "send": "..." } ] 或 [] }
 
 【工具表】
 - set_seed：args.seed = { seedSentence, title?, genre, tone?, themes?, targetChapters, targetWordsPerChapter?, marketStyle? }。用户把书聊清楚后调用。必填：seedSentence（一句话故事，用户的硬性标签如"无cp""独狼"原样并入其中）、genre（题材）、targetChapters（1-1000 整数）。marketStyle：tomato（番茄爆款）/ general（通用网文）/ free（自由发挥），默认 tomato。调用后系统会给用户弹确认卡，用户点确认才真正开写——不要自己宣布"已开始"。

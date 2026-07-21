@@ -12,7 +12,7 @@
 import { ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { invokeAgentStream } from '@/api/llm'
-import { cancelLlmStream } from '@/api/ipc'
+import { cancelLlmStream, type LlmToolCall } from '@/api/ipc'
 import { useProjectStore } from '@/stores/project'
 import { useFactoryConfigStore, type FactoryRoleKey } from '@/stores/factoryConfig'
 
@@ -24,6 +24,8 @@ export interface AgentStreamResult {
   partial?: boolean
   finishReason?: string
   firstTokenMs?: number
+  /** 原生 function calling：聚合完成的工具调用（arguments 为完整 JSON 字符串） */
+  toolCalls?: LlmToolCall[]
 }
 
 // ★★★ 过滤 thinking 内容 — 白名单方式 ★★★
@@ -136,6 +138,7 @@ export function useAgentStream() {
       temperature?: number
       maxTokens?: number
       thinking?: { type: string }  // DeepSeek thinking mode control
+      tools?: unknown[]  // OpenAI 兼容 function calling（原样透传）
     },
     timeoutMs?: number,  // ★ 不再使用固定总超时，仅作为绝对最大时长（默认2小时）
     workspace?: string,
@@ -144,11 +147,21 @@ export function useAgentStream() {
     explicitlyCancelled = false
     let lastResult: AgentStreamResult = { success: false, content: '', error: 'no attempt made' }
     const retryLimit = Math.max(1, Math.floor(maxRetries))
+    let toolsDropped = false
 
     for (let attempt = 1; attempt <= retryLimit; attempt++) {
-      const result = await _invokeStreamOnce(role, request, timeoutMs, workspace)
+      // ★ tools 降级：provider 报不支持 function calling 后，后续 attempt 去掉 tools 重试
+      const effectiveRequest = toolsDropped ? { ...request, tools: undefined } : request
+      const result = await _invokeStreamOnce(role, effectiveRequest, timeoutMs, workspace)
       if (explicitlyCancelled) return { success: false, content: result.content, error: 'cancelled by user' }
       if (result.success) return result
+
+      if (!toolsDropped && effectiveRequest.tools?.length &&
+          /tool_calls|tools|function.*not.*support|unknown.*field|Invalid.*param/i.test(result.error || '')) {
+        toolsDropped = true
+        console.warn(`[useAgentStream] provider 不支持 tools（${result.error}），后续 attempt 去掉 tools 降级重试`)
+        if (attempt < retryLimit) continue
+      }
 
       // ★ 保留已生成的最长内容（防止重试清零）
       if (result.content.length > lastResult.content.length) {
@@ -182,6 +195,7 @@ export function useAgentStream() {
       temperature?: number
       maxTokens?: number
       thinking?: { type: string }  // DeepSeek thinking mode control
+      tools?: unknown[]  // OpenAI 兼容 function calling（原样透传）
     },
     timeoutMs?: number,
     workspace?: string
@@ -229,7 +243,7 @@ export function useAgentStream() {
           }
         }
       )
-      unlistenDone = await listen<{ taskId: string; streamId?: string; content: string; partial?: boolean; error?: string; usage?: any; finishReason?: string }>(
+      unlistenDone = await listen<{ taskId: string; streamId?: string; content: string; partial?: boolean; error?: string; usage?: any; finishReason?: string; toolCalls?: LlmToolCall[] }>(
         'llm-done',
         (event) => {
           if (isOurEvent(event.payload)) {
@@ -250,9 +264,9 @@ export function useAgentStream() {
             }
             if (resolveHandle) {
               if (event.payload.partial) {
-                resolveHandle({ success: false, content: filteredContent, usage: event.payload.usage, error: event.payload.error || `stream truncated (${filteredContent.length} chars)`, partial: true, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs() })
+                resolveHandle({ success: false, content: filteredContent, usage: event.payload.usage, error: event.payload.error || `stream truncated (${filteredContent.length} chars)`, partial: true, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs(), toolCalls: event.payload.toolCalls })
               } else {
-                resolveHandle({ success: true, content: filteredContent, usage: event.payload.usage, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs() })
+                resolveHandle({ success: true, content: filteredContent, usage: event.payload.usage, finishReason: event.payload.finishReason, firstTokenMs: currentFirstTokenMs(), toolCalls: event.payload.toolCalls })
               }
               resolveHandle = null
             }

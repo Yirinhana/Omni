@@ -7,7 +7,8 @@ import { useAgentStream } from './useAgentStream'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
-import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, type AgentAction, type AgentQuickOption } from '@/utils/agentActions'
+import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
+import { buildToolsParam } from '@/utils/agentToolSchemas'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
@@ -456,6 +457,46 @@ function isCurrentTurn(context: TurnContext): boolean {
   return context.id === activeTurnId && context.chatId === activeChatId.value
 }
 
+/**
+ * 原生 function calling 结果 → ParsedAgentTurn（tool_calls 优先，旧 JSON 协议 fallback 不动）。
+ * 取第一个调用：arguments 先直解、失败修裸控制字符再解 → validateAction 校验 → turn.action。
+ * present_options 是纯呈现工具：校验后的 options 进 turn.options，action 置 null（不进 executeAction）。
+ */
+function resolveTurn(content: string, toolCalls?: Array<{ id?: string; name: string; arguments: string }>): ParsedAgentTurn {
+  const call = toolCalls?.find(c => c && c.name)
+  if (!call) return parseAgentTurn(content)
+  const reply = filterThinkingContent(content)
+  let args: Record<string, unknown>
+  try {
+    args = JSON.parse(call.arguments || '{}')
+  } catch {
+    try {
+      args = JSON.parse(escapeControlCharsInJsonStrings(call.arguments || '{}'))
+    } catch {
+      return { reply, action: null, options: [], problems: [`tool_calls 参数解析失败：${call.name}`] }
+    }
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) args = {}
+  if (call.name === 'present_options') {
+    const raw = Array.isArray(args.options) ? args.options as Array<Record<string, unknown>> : []
+    const options = raw
+      .filter(o => o && typeof o.label === 'string' && typeof o.send === 'string' && (o.label as string).trim() && (o.send as string).trim())
+      .slice(0, 4)
+      .map(o => ({ label: (o.label as string).trim(), send: (o.send as string).trim() }))
+    return { reply, action: null, options, problems: [] }
+  }
+  // set_seed 扁平归一（与 parseAgentTurn 同款宽容，也适用于 tool_calls 的 arguments）
+  if (call.name === 'set_seed' && !args.seed && typeof args.seedSentence === 'string') {
+    const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } = args
+    args = { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } }
+  }
+  const problem = validateAction(call.name, args)
+  const turn: ParsedAgentTurn = { reply, action: null, options: [], problems: [] }
+  if (problem) turn.problems.push(`tool_calls ${problem}`)
+  else turn.action = { name: call.name as AgentAction['name'], args }
+  return turn
+}
+
 async function runAgentTurn(
   observation?: string,
   context: TurnContext = { id: ++activeTurnId, chatId: activeChatId.value },
@@ -517,13 +558,14 @@ async function runAgentTurn(
       history.push({ role: 'user', content: `${prefix}${currentObservation}${closing}` })
     }
 
-    // ── LLM 调用 ──
+    // ── LLM 调用（原生 function calling：tools 随请求透传，provider 不支持时通道层自动降级）──
     chatStream.reset()
     const result = await chatStream.invokeStream('concierge', {
       system: buildConciergeSystemPrompt(currentDigest()),
       messages: history,
       temperature: 0.4,
-      maxTokens: 16384
+      maxTokens: 16384,
+      tools: buildToolsParam()
     }, 300_000, 'concierge')
 
     if (!isCurrentTurn(context)) return
@@ -540,8 +582,8 @@ async function runAgentTurn(
       return
     }
 
-    // ── 解析 ──
-    const turn = parseAgentTurn(result.content)
+    // ── 解析：原生 tool_calls 优先，否则走旧 JSON 协议 fallback ──
+    const turn = resolveTurn(result.content, result.toolCalls)
     if (turn.problems.length) console.warn('[useAgentChat] turn problems:', turn.problems)
 
     // ══════════════════════════════════════════════════
@@ -727,7 +769,9 @@ async function runAgentTurn(
         text: '外部资料试图引导额外操作，已拦截。本轮只允许读取刚才搜索结果中的公开网页；本地文件、项目写入和其他工具均未执行。',
         tool: { name: humanizeToolName(turn.action.name, turn.action.args), status: 'rejected', detail: '外部不可信内容无权发起该操作' }
       })
-      return
+      // 拦截后让她收口而不是干断——用户需要看到基于已有材料的总结，不是一串卡片没下文
+      currentObservation = '外部资料引导的额外操作已被拦截，不要再调用任何工具。基于已经拿到的材料，直接给公子一个综合收口。'
+      continue
     }
 
     // 自旋熔断：同一工具同一参数连续第 3 次 = 在打转（M3 卡壳的典型形态），先停下

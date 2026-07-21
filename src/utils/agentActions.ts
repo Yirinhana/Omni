@@ -50,7 +50,8 @@ export type AgentActionName =
   | 'foreshadow_payoff'
   | 'foreshadow_drop'
 
-const ACTION_NAMES: readonly string[] = [
+// 导出给 agentToolSchemas（原生 function calling 的 schema 表）做覆盖对齐校验。
+export const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'author_setting', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',

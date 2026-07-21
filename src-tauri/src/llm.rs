@@ -78,11 +78,11 @@ pub fn invoke_llm(
         let pending_map = app.state::<PendingMap>();
         let mut map = pending_map.lock().unwrap();
 
-        let (success, content, err_msg, usage) = match result {
-            Ok((c, u)) => (true, Some(c), None, u),
+        let (success, content, err_msg, usage, tool_calls) = match result {
+            Ok((c, u, t)) => (true, Some(c), None, u, t),
             Err(e) => {
                 log_append(&logs_clone, &format!("[CALL ERROR] {}", e));
-                (false, None, Some(e), None)
+                (false, None, Some(e), None, Vec::new())
             }
         };
 
@@ -102,6 +102,7 @@ pub fn invoke_llm(
             "content": content,
             "error": err_msg,
             "usage": usage,
+            "toolCalls": tool_calls,
         });
 
         if let Err(e) = app.emit("llm-result", payload) {
@@ -141,6 +142,86 @@ fn drain_valid_utf8(buf: &mut Vec<u8>) -> String {
         }
     }
     decoded
+}
+
+/// 聚合完成的一次工具调用（OpenAI 兼容 function calling）。
+/// arguments 是聚合后的完整 JSON 字符串（流式分片累加/非流式原样取）。
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct LlmToolCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// 流式 SSE delta 里的 tool_calls 分片聚合器（OpenAI 增量格式：
+/// index/id/function.name/function.arguments 分片到达；id/name 取首片，arguments 累加）。
+#[derive(Default)]
+struct ToolCallAggregator {
+    calls: Vec<LlmToolCall>,
+}
+
+impl ToolCallAggregator {
+    fn feed_delta(&mut self, delta: &serde_json::Value) {
+        let Some(arr) = delta.get("tool_calls").and_then(|v| v.as_array()) else { return };
+        for tc in arr {
+            let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            while self.calls.len() <= idx {
+                self.calls.push(LlmToolCall::default());
+            }
+            let entry = &mut self.calls[idx];
+            if entry.id.is_none() {
+                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                    entry.id = Some(id.to_string());
+                }
+            }
+            if let Some(f) = tc.get("function") {
+                if entry.name.is_empty() {
+                    if let Some(n) = f.get("name").and_then(|v| v.as_str()) {
+                        entry.name = n.to_string();
+                    }
+                }
+                if let Some(a) = f.get("arguments").and_then(|v| v.as_str()) {
+                    entry.arguments.push_str(a);
+                }
+            }
+        }
+    }
+
+    fn into_calls(self) -> Vec<LlmToolCall> {
+        self.calls.into_iter().filter(|c| !c.name.is_empty()).collect()
+    }
+
+    /// 不消费的快照（llm-done 有多个提前返回的 emit 分支，各自取一份）。
+    fn snapshot(&self) -> Vec<LlmToolCall> {
+        self.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect()
+    }
+}
+
+/// 非流式响应：从 choices[0].message.tool_calls 提取完整工具调用。
+fn extract_tool_calls_from_message(message: &serde_json::Value) -> Vec<LlmToolCall> {
+    message
+        .get("tool_calls")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|tc| {
+                    let f = tc.get("function")?;
+                    let name = f.get("name").and_then(|v| v.as_str())?.to_string();
+                    let arguments = f
+                        .get("arguments")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    Some(LlmToolCall {
+                        id: tc.get("id").and_then(|v| v.as_str()).map(String::from),
+                        name,
+                        arguments,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Clean MiniMax/DeepSeek structured output: extract only type=="text" blocks from JSON array.
@@ -430,6 +511,7 @@ async fn call_minimax_stream(
     // 只解码到最后一个完整字符，残尾字节留给下一个 chunk。
     let mut byte_buffer: Vec<u8> = Vec::new();
     let mut usage: Option<serde_json::Value> = None; // ★ 解析流式 usage
+    let mut tool_calls = ToolCallAggregator::default(); // ★ 原生 function calling 分片聚合
 
     // ★ 每个 chunk 的读取超时：600秒无新数据则判定连接断开
     // DeepSeek thinking 可能持续数分钟无 content 输出，但 reasoning chunk 会持续到来
@@ -461,6 +543,10 @@ async fn call_minimax_stream(
                             // ★ 提取流式 usage（部分 provider 在最后一个 chunk 中返回）
                             if let Some(u) = json.get("usage") {
                                 usage = Some(u.clone());
+                            }
+                            // ★ tool_calls 分片聚合（OpenAI 增量格式，index/id/name/arguments 分片到达）
+                            if let Some(d) = json.pointer("/choices/0/delta") {
+                                tool_calls.feed_delta(d);
                             }
                             // ★ 调试：记录原始 SSE data 的 choices 结构
                             let has_content = json.pointer("/choices/0/delta/content").is_some();
@@ -566,7 +652,7 @@ async fn call_minimax_stream(
                 Err(e) => {
                     write_stream_log(&format!("[RECONNECT JSON ERROR] {}", e));
                     // fallback to partial
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage, "toolCalls": tool_calls.snapshot() }));
                     return;
                 }
             };
@@ -585,13 +671,13 @@ async fn call_minimax_stream(
                     let err_text = String::from_utf8_lossy(&err_body);
                     write_stream_log(&format!("[RECONNECT HTTP ERROR] {} {}", status, &err_text[..err_text.len().min(200)]));
                     // fallback to partial
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect HTTP {}", status), "usage": &usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect HTTP {}", status), "usage": &usage, "toolCalls": tool_calls.snapshot() }));
                     return;
                 }
                 Err(e) => {
                     write_stream_log(&format!("[RECONNECT CONNECT ERROR] {}", e));
                     // fallback to partial
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &cleaned_partial, "partial": true, "error": format!("reconnect failed: {}", e), "usage": &usage, "toolCalls": tool_calls.snapshot() }));
                     return;
                 }
             };
@@ -623,6 +709,9 @@ async fn call_minimax_stream(
                                 Ok(json) => {
                                     if let Some(u) = json.get("usage") {
                                         usage = Some(u.clone());
+                                    }
+                                    if let Some(d) = json.pointer("/choices/0/delta") {
+                                        tool_calls.feed_delta(d);
                                     }
                                     let delta_content = json.pointer("/choices/0/delta/content")
                                         .and_then(|v| v.as_str())
@@ -688,14 +777,14 @@ async fn call_minimax_stream(
 
             if continue_aborted && continue_content.is_empty() {
                 // 续写也失败了且没有新内容，发 partial
-                let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "partial": true, "error": format!("stream truncated at {} chars, reconnect also failed", final_content.len()), "usage": &usage }));
+                let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "partial": true, "error": format!("stream truncated at {} chars, reconnect also failed", final_content.len()), "usage": &usage, "toolCalls": tool_calls.snapshot() }));
             } else {
                 // 续写有内容（无论续写流是否也中断了），发最终结果
                 // 如果续写也中断了，标记 partial 让前端知道可能不完整
                 if continue_aborted {
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "partial": true, "error": format!("reconnected stream also truncated at {} total chars", final_content.len()), "usage": &usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "partial": true, "error": format!("reconnected stream also truncated at {} total chars", final_content.len()), "usage": &usage, "toolCalls": tool_calls.snapshot() }));
                 } else {
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "usage": &usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &final_cleaned, "usage": &usage, "toolCalls": tool_calls.snapshot() }));
                 }
             }
             return;
@@ -715,6 +804,7 @@ async fn call_minimax_stream(
                 "partial": true,
                 "error": format!("stream truncated at {} chars", full_content.len()),
                 "usage": &usage,
+                "toolCalls": tool_calls.snapshot(),
             }));
             return;
         } else {
@@ -722,12 +812,12 @@ async fn call_minimax_stream(
             let mut nonstream_req = request.clone();
             nonstream_req["stream"] = serde_json::Value::Bool(false);
             match call_minimax_curl(&nonstream_req, base_url, api_key).await {
-                Ok((full, fallback_usage)) if full.len() > 5 => {
+                Ok((full, fallback_usage, fallback_tool_calls)) if full.len() > 5 => {
                     write_stream_log(&format!("[FALLBACK OK] len={}", full.len()));
                     let _ = app.emit("llm-chunk", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &full, "fullContent": &full }));
-                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &full, "usage": fallback_usage }));
+                    let _ = app.emit("llm-done", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &full, "usage": fallback_usage, "toolCalls": fallback_tool_calls }));
                 }
-                Ok((full, _)) => {
+                Ok((full, _, _)) => {
                     write_stream_log(&format!("[FALLBACK EMPTY] curl returned {} bytes, treating as error", full.len()));
                     let _ = app.emit("llm-error", serde_json::json!({ "taskId": task_id, "streamId": effective_id, "error": format!("stream truncated; fallback returned empty content ({} bytes)", full.len()) }));
                 }
@@ -751,7 +841,7 @@ async fn call_minimax_stream(
 
     let done_result = app.emit(
         "llm-done",
-        serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &clean_content, "usage": &usage }),
+        serde_json::json!({ "taskId": task_id, "streamId": effective_id, "content": &clean_content, "usage": &usage, "toolCalls": tool_calls.into_calls() }),
     );
     write_stream_log(&format!("[EMIT DONE] raw={} clean={} status={}", full_content.len(), clean_content.len(), if done_result.is_ok() { "ok" } else { "err" }));
 }
@@ -761,7 +851,7 @@ async fn call_minimax_curl(
     request: &serde_json::Value,
     base_url: &str,
     api_key: &str,
-) -> Result<(String, Option<serde_json::Value>), String> {
+) -> Result<(String, Option<serde_json::Value>, Vec<LlmToolCall>), String> {
     let body = serde_json::to_string(request).map_err(|e| e.to_string())?;
     let req_file = std::env::temp_dir().join(format!("omni_req_ns_{}.json", uuid::Uuid::new_v4()));
     std::fs::write(&req_file, &body).map_err(|e| format!("write req file failed: {}", e))?;
@@ -819,8 +909,12 @@ async fn call_minimax_curl(
             .unwrap_or_default();
 
         let usage = json.get("usage").cloned();
+        let tool_calls = json
+            .pointer("/choices/0/message")
+            .map(extract_tool_calls_from_message)
+            .unwrap_or_default();
         let _ = std::fs::remove_file(&req_file);
-        return Ok((content, usage));
+        return Ok((content, usage, tool_calls));
     }
 
     let _ = std::fs::remove_file(&req_file);
@@ -832,7 +926,7 @@ async fn call_minimax_internal(
     request: &serde_json::Value,
     base_url: &str,
     api_key: &str,
-) -> Result<(String, Option<serde_json::Value>), String> {
+) -> Result<(String, Option<serde_json::Value>, Vec<LlmToolCall>), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()
@@ -880,7 +974,11 @@ async fn call_minimax_internal(
             .unwrap_or_default();
 
         let usage = json.get("usage").cloned();
-        return Ok((content, usage));
+        let tool_calls = json
+            .pointer("/choices/0/message")
+            .map(extract_tool_calls_from_message)
+            .unwrap_or_default();
+        return Ok((content, usage, tool_calls));
     }
 
     Err("max retries exceeded".to_string())
@@ -1056,7 +1154,7 @@ async fn call_agent_with_retry(
             "stream": false
         });
         match call_minimax_internal(&request, &agent_base_url, &agent_api_key).await {
-            Ok((raw, _)) => {
+            Ok((raw, _, _)) => {
                 let clean = clean_minimax_response(&raw);
                 let echo = is_prompt_echo(&clean);
                 if !echo {
@@ -1272,7 +1370,90 @@ pub async fn orchestrate_production(
 
 #[cfg(test)]
 mod tests {
-    use super::drain_valid_utf8;
+    use super::{drain_valid_utf8, extract_tool_calls_from_message, ToolCallAggregator};
+
+    #[test]
+    fn tool_calls_arguments_shards_merge_by_index() {
+        // 同一 index 的 arguments 分两片到达：应累加成完整 JSON 字符串，id/name 取首片
+        let mut agg = ToolCallAggregator::default();
+        agg.feed_delta(&serde_json::json!({
+            "tool_calls": [{
+                "index": 0,
+                "id": "call_abc",
+                "function": { "name": "web_search", "arguments": "{\"qu" }
+            }]
+        }));
+        agg.feed_delta(&serde_json::json!({
+            "tool_calls": [{
+                "index": 0,
+                "function": { "arguments": "ery\":\"黄金三章\"}" }
+            }]
+        }));
+        let calls = agg.into_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id.as_deref(), Some("call_abc"));
+        assert_eq!(calls[0].name, "web_search");
+        assert_eq!(calls[0].arguments, "{\"query\":\"黄金三章\"}");
+        // 聚合结果是合法 JSON
+        let parsed: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
+        assert_eq!(parsed["query"], "黄金三章");
+    }
+
+    #[test]
+    fn tool_calls_multiple_indexes_aggregate_in_parallel() {
+        // 两个 index 交错到达：各自独立聚合，互不串扰
+        let mut agg = ToolCallAggregator::default();
+        agg.feed_delta(&serde_json::json!({
+            "tool_calls": [
+                { "index": 0, "id": "c0", "function": { "name": "remember", "arguments": "{\"text\":\"无" } },
+                { "index": 1, "id": "c1", "function": { "name": "read_chapter", "arguments": "{\"num" } }
+            ]
+        }));
+        agg.feed_delta(&serde_json::json!({
+            "tool_calls": [
+                { "index": 1, "function": { "arguments": "ber\":3}" } },
+                { "index": 0, "function": { "arguments": "cp\"}" } }
+            ]
+        }));
+        let calls = agg.into_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].name, "remember");
+        assert_eq!(calls[0].arguments, "{\"text\":\"无cp\"}");
+        assert_eq!(calls[1].name, "read_chapter");
+        assert_eq!(calls[1].arguments, "{\"number\":3}");
+    }
+
+    #[test]
+    fn tool_calls_absent_yields_empty() {
+        // 无 tool_calls 的 delta：结果为空
+        let mut agg = ToolCallAggregator::default();
+        agg.feed_delta(&serde_json::json!({ "content": "你好" }));
+        agg.feed_delta(&serde_json::json!({}));
+        assert!(agg.into_calls().is_empty());
+
+        // 非流式 message 无 tool_calls：同样为空
+        let msg = serde_json::json!({ "role": "assistant", "content": "你好" });
+        assert!(extract_tool_calls_from_message(&msg).is_empty());
+    }
+
+    #[test]
+    fn nonstream_tool_calls_extracted_from_message() {
+        let msg = serde_json::json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "call_x",
+                "type": "function",
+                "function": { "name": "rewrite_chapter", "arguments": "{\"number\":3,\"instruction\":\"打斗激烈些\"}" }
+            }]
+        });
+        let calls = extract_tool_calls_from_message(&msg);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id.as_deref(), Some("call_x"));
+        assert_eq!(calls[0].name, "rewrite_chapter");
+        let args: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
+        assert_eq!(args["number"], 3);
+    }
 
     #[test]
     fn chinese_char_split_across_chunks_reassembles() {

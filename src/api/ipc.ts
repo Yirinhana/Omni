@@ -31,6 +31,13 @@ export interface LlmMessage {
   content: string
 }
 
+/** 一次聚合完成的原生工具调用（OpenAI function calling）。arguments 是完整 JSON 字符串。 */
+export interface LlmToolCall {
+  id?: string
+  name: string
+  arguments: string
+}
+
 export interface LlmRequest {
   system: string
   messages: LlmMessage[]
@@ -38,6 +45,8 @@ export interface LlmRequest {
   max_tokens?: number
   /** DeepSeek thinking mode control */
   thinking?: { type: string }
+  /** OpenAI 兼容 tools（function calling），原样透传给 provider */
+  tools?: unknown[]
 }
 
 export interface LlmResult {
@@ -45,6 +54,7 @@ export interface LlmResult {
   content: string
   error?: string
   usage?: LlmUsage
+  toolCalls?: LlmToolCall[]
 }
 
 export async function invokeLlm(agentWorkspace: string, request: LlmRequest): Promise<LlmResult> {

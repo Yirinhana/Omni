@@ -57,6 +57,8 @@ export async function invokeAgent(role: string, request: InvokeAgentRequest): Pr
 
 export interface InvokeAgentStreamRequest extends InvokeAgentRequest {
   thinking?: { type: string }
+  /** OpenAI 兼容 tools（function calling），原样透传进 request */
+  tools?: unknown[]
 }
 
 export async function invokeAgentStream(
@@ -75,7 +77,8 @@ export async function invokeAgentStream(
     messages: request.messages as LlmMessage[],
     temperature: request.temperature ?? 0.7,
     max_tokens: request.maxTokens ?? 16000,
-    thinking: request.thinking || undefined
+    thinking: request.thinking || undefined,
+    tools: request.tools || undefined
   }, streamId ?? null)
   return Promise.race([invokePromise, timeoutPromise])
 }
