@@ -58,6 +58,36 @@ describe('buildVolumeReport', () => {
     const bare = buildVolumeReport({ volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [] })
     expect(bare).not.toContain('未兑现伏笔')
   })
+  it('卷间对账：弧状态/终局条件进度（近似注明）/不可逆变量/校验警告', () => {
+    const t = buildVolumeReport({
+      volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [],
+      arcCheck: { promisedArcState: '她取得议会席位', irreversible: '兄长之死' },
+      endingConditionProgress: { gatheredApprox: 2, total: 5, approximate: true },
+      paceWarnings: ['第4卷节奏超限：连续 3 卷 fast（快），超过 2 卷上限']
+    })
+    expect(t).toContain('弧状态对账')
+    expect(t).toContain('她取得议会席位')
+    expect(t).toContain('终局条件进度：已集约 2/5')
+    expect(t).toContain('近似估算')
+    expect(t).toContain('不可逆变量落地')
+    expect(t).toContain('兄长之死')
+    expect(t).toContain('卷纲校验警告')
+    expect(t).toContain('连续 3 卷')
+  })
+  it('对账字段缺省时一个对账段都不出现', () => {
+    const t = buildVolumeReport({ volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [] })
+    expect(t).not.toContain('弧状态对账')
+    expect(t).not.toContain('终局条件进度')
+    expect(t).not.toContain('不可逆变量落地')
+    expect(t).not.toContain('卷纲校验警告')
+  })
+  it('终局条件 total 为 0 时不渲染进度行', () => {
+    const t = buildVolumeReport({
+      volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [],
+      endingConditionProgress: { gatheredApprox: 0, total: 0, approximate: true }
+    })
+    expect(t).not.toContain('终局条件进度')
+  })
 })
 
 describe('buildCanonDigest', () => {

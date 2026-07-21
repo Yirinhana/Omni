@@ -18,9 +18,9 @@ export function buildStructorSystemPrompt(): string {
 
 export function buildStructorUserPrompt(args: { prose: string; segment: StructorSegment }): string {
   const shape: Record<StructorSegment, string> = {
-    protagonist: '只输出：{ "protagonist": "主角正式名", "cards": [ 主角与所有 major 角色卡 ] }。每张卡字段：name, aliases[], role("major"), gender?, race?, appearance?, background?, attributes{}, personality?, speechStyle?, relationships[{who,as}], motivation{core,root,throughLine,redLine,evolution}, secret?。',
+    protagonist: '只输出：{ "protagonist": "主角正式名", "cards": [ 主角与所有 major 角色卡 ] }。每张卡字段：name, aliases[], role("major"), gender?, race?, appearance?, background?, attributes{}, personality?, speechStyle?, relationships[{who,as}], motivation{core,root,throughLine,redLine,evolution}, secret?, arc?(结局画面), want?(表层想要), need?(深层动机), fear?(最怕失去)。散文没写的可选字段留空，宁缺毋杜撰。',
     secondary: '只输出：{ "cards": [ 所有 secondary（次要）角色卡，字段同上但 role="secondary" ] }。散文里没有次要角色就输出 {"cards":[]}。',
-    meta: '只输出：{ "villainPlan": {who,truePlan,publicCover?}, "mysteries": [{question,answer,revealBy?}], "endingDirection": "结局走向" }。散文没写的项留空字符串或空数组。',
+    meta: '只输出：{ "villainPlan": {who,truePlan,publicCover?}, "mysteries": [{question,answer,revealBy?}], "endingDirection": "结局走向", "endingPlan": {finalState,cost,conditionList[],pacingCurve?} }。散文没写的项留空字符串、空数组或整个省略。',
   }
   return [
     '【已定稿散文设定（唯一事实来源，逐字为准）】',

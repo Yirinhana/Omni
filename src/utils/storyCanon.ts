@@ -28,6 +28,11 @@ export interface CanonCard {
   relationships: Array<{ who: string; as: string }>
   motivation: CanonCardMotivation
   secret?: string
+  // ── 三层反推架构·书层（从性格+结局反推的动机四件套，全部可选，缺省不报错） ──
+  arc?: string    // 结局画面：他最终走到哪一步
+  want?: string   // 表层想要什么
+  need?: string   // 深层缺什么（真正的动机）
+  fear?: string   // 最怕失去什么
 }
 
 export interface RosterEntry {
@@ -43,6 +48,14 @@ export interface CanonMystery { question: string; answer: string; revealBy?: str
 export type LedgerEntryType = 'item' | 'event'   // v2：只记非人物事实
 export interface LedgerEntry { chapter: number; type: LedgerEntryType; subject: string; fact: string }
 
+/** 终局计划：书层宪法。终局画面 + 代价 + 终局条件清单（分配到卷去集齐）+ 全书节奏带 */
+export interface EndingPlan {
+  finalState: string        // 终局画面：主角结局状态（到哪一步/凭什么）
+  cost: string              // 代价：主角为结局付出了什么
+  conditionList: string[]   // 终局条件清单：大结局前必须集齐的条件（卷间汇报"已集 X/Y"的 Y）
+  pacingCurve?: string      // 全书节奏带，如"开局快-卷三蓄势慢-末卷爆发快"
+}
+
 export interface StoryCanon {
   version: number
   updatedAt: string
@@ -52,6 +65,7 @@ export interface StoryCanon {
   villainPlan?: CanonVillainPlan
   mysteries: CanonMystery[]
   endingDirection: string
+  endingPlan?: EndingPlan   // 三层反推架构·书层（可选，缺省不报错）
   ledger: LedgerEntry[]
 }
 

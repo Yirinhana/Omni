@@ -15,11 +15,21 @@ export function buildCanonSystemPrompt(): string {
     "personality": "性格", "speechStyle": "惯用语·说话习惯",
     "relationships": [ {"who":"另一角色名","as":"关系(如 兄长/母亲/宿敌)"} ],
     "motivation": { "core":"核心动机一句", "root":"动机根源", "throughLine":"贯穿纲领(大致会怎么做)", "redLine":"底线(绝不会做)", "evolution":"允许的合理转变" },
-    "secret": "幕后真相"
+    "secret": "幕后真相",
+    "arc": "结局画面：他最终走到哪一步",           // 从结局反推：先定终点，动机/伏笔都为它服务
+    "want": "表层想要什么（他自以为的目标）",       // 从性格+结局反推动机：表层想要
+    "need": "深层缺什么（真正驱动他的东西）",       // 从性格+结局反推动机：深层动机
+    "fear": "最怕失去什么"                          // 从性格+结局反推动机：恐惧锚点
   } ],
   "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
-  "endingDirection": "结局走向一段"
+  "endingDirection": "结局走向一段",
+  "endingPlan": {
+    "finalState": "终局画面：主角结局状态（到哪一步/凭什么）",
+    "cost": "代价：主角为结局付出了什么",
+    "conditionList": ["终局条件：大结局前必须集齐的条件，逐条列出（分配到各卷去集齐）"],
+    "pacingCurve": "全书节奏带，如：开局快-卷三蓄势慢-末卷爆发快"
+  }
 }
 硬规矩：
 - 每个角色只有一个 name；attributes 里的身份/力量标识全书唯一（同题材可共享类型，但同一角色不许多值）。

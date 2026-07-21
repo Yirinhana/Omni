@@ -64,6 +64,12 @@ export interface VolumeReportInput {
   lastSummaries: string[]
   nextVolume?: { number: number; title: string; opening: string; climax: string; hook_to_next: string }
   openForeshadows?: Array<{ plantedChapter: number; text: string; plannedPayoff?: string }>
+  /** 卷间对账（三层反推架构）：本卷承诺的弧状态与不可逆变量 */
+  arcCheck?: { promisedArcState?: string; irreversible?: string }
+  /** 终局条件进度：X 由 world_state 推断不出来时按"已写章节数/总章数"近似，需注明 */
+  endingConditionProgress?: { gatheredApprox: number; total: number; approximate: boolean }
+  /** 卷纲校验违规（弧状态相叠/不可逆变量/节奏带），来自 checkVolumeGuardrails */
+  paceWarnings?: string[]
 }
 
 export function buildVolumeReport(r: VolumeReportInput): string {
@@ -84,6 +90,20 @@ export function buildVolumeReport(r: VolumeReportInput): string {
   // 伏笔台账：卷末是天然的兑现检查点——未兑现清单随汇报附上，逐条定夺（兑现/延期/废弃），不许无声烂尾
   if (r.openForeshadows?.length) {
     lines.push(`未兑现伏笔 ${r.openForeshadows.length} 条（逐条定夺：兑现/延期/废弃，不许无声烂尾）：\n${r.openForeshadows.map(f => `- （埋于第 ${f.plantedChapter} 章）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}`).join('\n')}`)
+  }
+  // ── 卷间对账（三层反推架构）：弧状态 / 终局条件 / 不可逆变量 / 节奏带 ──
+  if (r.arcCheck?.promisedArcState) {
+    lines.push(`弧状态对账：本卷卷纲承诺的终点是「${r.arcCheck.promisedArcState}」——对照上面的卷末剧情落点，判断实际推进是否兑现；没兑现要明说，不许含糊带过。`)
+  }
+  if (r.endingConditionProgress && r.endingConditionProgress.total > 0) {
+    const p = r.endingConditionProgress
+    lines.push(`终局条件进度：已集约 ${p.gatheredApprox}/${p.total}${p.approximate ? '（按已写章节数近似估算，非精确账本，供参考）' : ''}`)
+  }
+  if (r.arcCheck?.irreversible) {
+    lines.push(`不可逆变量落地：本卷承诺的不可逆改变是「${r.arcCheck.irreversible}」——核对正文是否真的落地；没落地的卷等于原地踏步，下卷开篇前要先补。`)
+  }
+  if (r.paceWarnings?.length) {
+    lines.push(`卷纲校验警告（先观察，不阻断）：\n${r.paceWarnings.map(w => `- ${w}`).join('\n')}`)
   }
   return lines.join('\n')
 }

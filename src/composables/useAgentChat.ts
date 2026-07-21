@@ -14,6 +14,7 @@ import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
 import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
+import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { createSkill, formatSkillsForPrompt, toggleSkill, removeSkill, type AgentSkill } from '@/utils/agentSkills'
@@ -1998,6 +1999,15 @@ function startPhaseWatcher() {
           nextVolume: next
             ? { number: s.currentVolumeIndex + 2, title: next.title, opening: next.opening, climax: next.climax, hook_to_next: next.hook_to_next }
             : undefined,
+          // 卷间对账（三层反推架构）：弧状态承诺 / 终局条件进度（近似）/ 不可逆变量 / 卷纲校验警告
+          arcCheck: vol ? { promisedArcState: vol.arcState, irreversible: vol.irreversible } : undefined,
+          endingConditionProgress: (() => {
+            const total = s.canon?.endingPlan?.conditionList?.length || 0
+            if (!total || !s.totalChapters) return undefined
+            // world_state 推不出精确进度，先按"已写章节数/总章数"近似并在汇报里注明
+            return { gatheredApprox: Math.min(total, Math.round(total * s.chapters.length / s.totalChapters)), total, approximate: true }
+          })(),
+          paceWarnings: checkVolumeGuardrails(s.volumes),
           openForeshadows: fsCur
             ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
             : undefined

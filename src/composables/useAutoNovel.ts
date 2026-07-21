@@ -30,6 +30,8 @@ import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/ag
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import { stripContrastFrames } from '@/utils/aiTell'
 import { buildHiddenLineBlock, findEarlyLeaks } from '@/utils/hiddenLine'
+import { buildMotivationBlock } from '@/utils/motivationCard'
+import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -115,6 +117,7 @@ export function classifyErrorKind(msg: string): 'insufficient-balance' | 'auth' 
 }
 
 // 长篇路径：卷 → 章
+export type VolumePace = 'fast' | 'slow' | 'mixed'
 export interface LongVolume {
   number: number
   title: string
@@ -125,6 +128,12 @@ export interface LongVolume {
   hook_to_next: string
   /** 本卷暗线任务（埋哪条伏笔/揭哪层谜/为终局铺垫什么）——结局反推架构的暗线层 */
   hiddenBeat?: string
+  /** 本卷弧状态（明线）：本卷结束时主角走到哪一步（获得/失去/真相进度/关系变化）；第N卷开篇=第N-1卷弧状态 */
+  arcState?: string
+  /** 本卷节奏标注：fast=冲突密推进快 / slow=蓄势氛围 / mixed=张弛交替 */
+  pace?: VolumePace
+  /** 本卷不可逆变量（地位/关系/能力/真相四选一）——防中段塌陷铁律 */
+  irreversible?: string
   key_characters: string[]
   key_conflicts: string[]
   chapters?: AutoOutlineChapter[]   // 未展开时为 undefined
@@ -150,12 +159,17 @@ export interface AutoNovelChapter {
   previousContent?: string   // 上一版正文（重写/手改前的旧稿），供撤销/恢复
 }
 
+export type ChapterPace = 'fast' | 'slow' | 'breath'
 export interface AutoOutlineChapter {
   number: number
   title: string
   summary: string
   hook: string
   cool_point: string
+  /** 本章双边冲突卡：冲突双方各想要什么（各一句）；没有双边卡的章不许排进章纲 */
+  conflictSides?: { a: string; b: string }
+  /** 本章节奏标签：fast=快章 / slow=慢章 / breath=换气章（大战后沉淀过渡） */
+  pace?: ChapterPace
 }
 
 export interface AutoOutlineAct {
@@ -809,6 +823,10 @@ async function callVolumeArchitectOnce(
     climax: String(v.climax || ''),
     hook_to_next: String(v.hook_to_next || ''),
     hiddenBeat: typeof v.hiddenBeat === 'string' && v.hiddenBeat.trim() ? v.hiddenBeat.trim() : undefined,
+    // 三层反推架构·卷层：弧状态/节奏/不可逆变量——解析宽容，缺省不报错
+    arcState: typeof v.arcState === 'string' && v.arcState.trim() ? v.arcState.trim() : undefined,
+    pace: v.pace === 'fast' || v.pace === 'slow' || v.pace === 'mixed' ? v.pace as VolumePace : undefined,
+    irreversible: typeof v.irreversible === 'string' && v.irreversible.trim() ? v.irreversible.trim() : undefined,
     key_characters: Array.isArray(v.key_characters) ? v.key_characters.map(String) : [],
     key_conflicts: Array.isArray(v.key_conflicts) ? v.key_conflicts.map(String) : []
   }))
@@ -880,7 +898,12 @@ async function callVolumeExpansion(
       title,
       summary: String(c.summary || ''),
       hook: String(c.hook || ''),
-      cool_point: String(c.cool_point || '')
+      cool_point: String(c.cool_point || ''),
+      // 三层反推架构·章层：双边冲突卡 + 节奏标签——解析宽容，缺省不报错
+      conflictSides: c.conflictSides && typeof c.conflictSides === 'object' && (c.conflictSides.a || c.conflictSides.b)
+        ? { a: String(c.conflictSides.a || ''), b: String(c.conflictSides.b || '') }
+        : undefined,
+      pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined
     }
   })
 }
@@ -1008,6 +1031,7 @@ async function deriveCanonFromProse(prose: string, seed: AutoNovelSeed): Promise
     villainPlan: m.villainPlan,
     mysteries: m.mysteries,
     endingDirection: m.endingDirection,
+    endingPlan: m.endingPlan,
   }
   const canon = coerceCanon(merged, seed)
   const grounded = assertCanonGrounded(canon, prose)
@@ -1084,7 +1108,12 @@ function coerceCard(c: any): CanonCard {
     motivation: c.motivation && typeof c.motivation === 'object'
       ? { core: String(c.motivation.core || ''), root: String(c.motivation.root || ''), throughLine: String(c.motivation.throughLine || ''), redLine: String(c.motivation.redLine || ''), evolution: String(c.motivation.evolution || '') }
       : { ...emptyMotivation(), core: String(c.motivation || '') },
-    secret: c.secret ? String(c.secret) : undefined
+    secret: c.secret ? String(c.secret) : undefined,
+    // 三层反推架构·书层：从性格+结局反推的动机四件套——解析宽容，缺省不报错
+    arc: c.arc ? String(c.arc) : undefined,
+    want: c.want ? String(c.want) : undefined,
+    need: c.need ? String(c.need) : undefined,
+    fear: c.fear ? String(c.fear) : undefined
   }
 }
 
@@ -1101,6 +1130,16 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
     ? parsed.mysteries.map((m: any) => ({ question: String(m.question || ''), answer: String(m.answer || ''), revealBy: m.revealBy ? String(m.revealBy) : undefined })).filter((m: any) => m.question)
     : []
   canon.endingDirection = String(parsed.endingDirection || '')
+  // 终局计划（书层宪法）：终局画面+代价+条件清单+全书节奏带——缺省不报错
+  if (parsed.endingPlan && typeof parsed.endingPlan === 'object') {
+    const ep = parsed.endingPlan
+    canon.endingPlan = {
+      finalState: String(ep.finalState || ''),
+      cost: String(ep.cost || ''),
+      conditionList: Array.isArray(ep.conditionList) ? ep.conditionList.map(String).filter(Boolean) : [],
+      pacingCurve: ep.pacingCurve ? String(ep.pacingCurve) : undefined
+    }
+  }
   canon.updatedAt = new Date().toISOString()
   return canon
 }
@@ -1208,7 +1247,21 @@ async function callChronicler(
     const block = buildHiddenLineBlock(state.value.canon, state.value.volumes, state.value.currentVolumeIndex)
     return block ? `\n\n${block}` : ''
   })()
-  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + hlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  // 三层反推架构·章层注入：本卷弧状态（明线）+ 本章双边冲突卡 + 本章节奏规则 + 登场人物动机卡
+  const currentVol = state.value.volumes[state.value.currentVolumeIndex]
+  const PACE_RULES: Record<ChapterPace, string> = {
+    fast: '本章是【快章】：短段落、对话密、场景切换勤、章尾必须留强钩子（悬念/危机/反转直接顶到脸上）',
+    slow: '本章是【慢章】：段落可稍长，重氛围、关系与伏笔，情绪要沉淀下来，章尾用软钩或余韵（不用强冲突收尾）',
+    breath: '本章是【换气章】：大战/高潮后的过渡沉淀——收拾残局、人物消化情绪、埋下一段的引子，节奏介于快慢之间'
+  }
+  const threeLayerParts: string[] = []
+  if (currentVol?.arcState) threeLayerParts.push(`【本卷弧状态（明线，本章要把它往前推）】${currentVol.arcState}`)
+  if (chapter.conflictSides) threeLayerParts.push(`【本章双边冲突卡（冲突必须由双方的"想要"对撞生长，不许一方工具人化）】\n- 甲方想要：${chapter.conflictSides.a}\n- 乙方想要：${chapter.conflictSides.b}`)
+  if (chapter.pace) threeLayerParts.push(`【本章节奏】${PACE_RULES[chapter.pace]}`)
+  const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
+  if (motivationBlock) threeLayerParts.push(motivationBlock)
+  const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''
+  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + hlBlock + tlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
@@ -1556,6 +1609,8 @@ async function runPipeline() {
         pushLog('长篇模式：卷纲编剧起手…')
         const volResult = await callVolumeArchitect(seed, profileText, bibleText)
         state.value.volumes = volResult.volumes
+        // 卷层校验（弧状态相叠/不可逆变量/节奏带）：违规只进日志观察，不阻断出稿
+        for (const violation of checkVolumeGuardrails(volResult.volumes)) pushLog(`卷纲校验⚠ ${violation}`)
         state.value.outline = flattenLongOutline({
           title: volResult.title,
           premise: volResult.premise,
