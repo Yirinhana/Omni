@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// 版本号唯一源维护 + 语义化递增 + 提交 + 打标（全局硬规矩，见 CLAUDE.md §5.6）
+// 用法：node scripts/bump-version.mjs <major|minor|patch> ["提交说明"]
+//   major：破坏性/架构级改动（管线重构、协议不兼容）
+//   minor：新功能（新架构层、新工具、新界面能力）
+//   patch：修复（bug 修复、文案、小调整）
+// 版本号只存在于 src-tauri/Cargo.toml，本脚本是唯一被允许的改入口。
+import fs from 'node:fs'
+import { execSync } from 'node:child_process'
+
+const level = process.argv[2]
+const note = process.argv[3] || ''
+if (!['major', 'minor', 'patch'].includes(level)) {
+  console.error('用法：node scripts/bump-version.mjs <major|minor|patch> ["提交说明"]')
+  process.exit(1)
+}
+
+const FILE = 'src-tauri/Cargo.toml'
+const raw = fs.readFileSync(FILE, 'utf8')
+const m = raw.match(/^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"\s*$/m)
+if (!m) { console.error('Cargo.toml 里找不到 version = "x.y.z"'); process.exit(1) }
+let [maj, min, pat] = [Number(m[1]), Number(m[2]), Number(m[3])]
+if (level === 'major') { maj++; min = 0; pat = 0 }
+else if (level === 'minor') { min++; pat = 0 }
+else pat++
+const next = `${maj}.${min}.${pat}`
+fs.writeFileSync(FILE, raw.replace(/^version\s*=\s*"[\d.]+"\s*$/m, `version = "${next}"`))
+console.log(`版本：${m[1]}.${m[2]}.${m[3]} → ${next}（${level}）`)
+
+const run = (cmd) => execSync(cmd, { stdio: 'inherit' })
+run(`git add ${FILE}`)
+run(`git commit -m "chore(release): v${next}${note ? ` ${note}` : ''}"`)
+run(`git tag -a "v${next}" -m "v${next}${note ? ` ${note}` : ''}"`)
+console.log(`已提交并打标 v${next}（未 push——push 仍需公子明说）`)

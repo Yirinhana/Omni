@@ -767,6 +767,16 @@ Rust 端新加 pure 函数（不依赖 tokio runtime 或 Tauri state）就 `#[cf
 - 每次 release 打 annotated tag：`git tag -a v0.x.y -m "..."`
 - **绝不** `git push` 除非用户明说
 
+#### ★ 全局版本规矩（2026-07-22 公子拍板，任何会话/agent 必须遵守）
+
+1. **任何代码修改，前后都要 git 提交并标注版本号**——功能改动落地即提交，不许攒一堆裸奔的工作区。
+2. **语义化版本（major.minor.patch），按改动类型递增**：破坏性/架构级 → major；
+   新功能（新架构层/新工具/新界面能力）→ minor；修复（bug/文案/小调整）→ patch。
+3. **版本号唯一源 = `src-tauri/Cargo.toml` 的 `version` 字段**，tauri.conf/package.json 一律不放
+   版本号（防多处漂移）。改版本只许走 `node scripts/bump-version.mjs <major|minor|patch> ["说明"]`——
+   它会改版本号、提交 `chore(release): vX.Y.Z`、打 annotated tag `vX.Y.Z`，一气呵成。
+4. **每次版本提交必带 git tag（vX.Y.Z）**，任意版本可追溯可回滚；tag 不 push（push 仍需公子明说）。
+
 ---
 
 ## 6. 已经解决的东西（别再动）
