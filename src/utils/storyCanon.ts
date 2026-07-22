@@ -56,6 +56,45 @@ export interface EndingPlan {
   pacingCurve?: string      // 全书节奏带，如"开局快-卷三蓄势慢-末卷爆发快"
 }
 
+// ── 明暗线剧情架构·期 1（设计见 specs/2026-07-22-ming-an-lines-and-workbench-plan.md §1.3） ──
+
+/** 明线书·弧段：比卷细、比章粗（一段 3-8 章），读者可见的那条主线 */
+export interface BrightSegment {
+  id: string            // 段号 B1..Bn（解析缺省自动补）
+  volumeHint?: string   // 大致落在哪卷（如"约第1卷"）
+  goal: string          // 本段主角的目标（他自以为在追求什么）
+  actions: string       // 关键行动线（怎么一步步做）
+  result: string        // 本段结果（成了什么/败了什么）；第 N 段开局 = 第 N-1 段 result
+  stateDelta: {         // 四维硬结构：每段至少一维有实质变化，不许原地踏步
+    地位?: string
+    关系?: string
+    能力?: string
+    真相?: string
+  }
+  readerEvents: string[] // 读者真能看见的事件（不许把暗线真相写进来）
+}
+
+/** 暗线与明线的交汇点：暗线事件在哪段、以什么形式露头 */
+export interface DarkEventIntersection {
+  withSegment: string   // 引用的明线段 id（如 B2）
+  form: '直接碰撞' | '暗示' | '巧合伪装' | string
+  note: string          // 以什么具体形式露头（不许只写"在此交汇"）
+}
+
+/** 暗线书·事件：只写真相+事件，不写台词场景（扛漂移） */
+export interface DarkEvent {
+  id: string            // 事件号 D1..Dn（解析缺省自动补）
+  surface: string       // 表面发生了什么（明线可见的那层）
+  truth: string         // 底下的真相（规划层全知，史官受限）
+  intersections: DarkEventIntersection[]  // 至少一个交汇点（无交汇 = 暗线自嗨）
+  mask: {
+    readerSees: string  // 此点读者可见的内容（必填）
+    readerBlind: string // 此点读者不可见的内容（必填）
+  }
+  revealBy?: string     // 预计揭示窗口（如"约第3卷"）
+  servesCondition?: string  // 服务的终局条件（conditionList 条目原文，可空）
+}
+
 export interface StoryCanon {
   version: number
   updatedAt: string
@@ -66,6 +105,8 @@ export interface StoryCanon {
   mysteries: CanonMystery[]
   endingDirection: string
   endingPlan?: EndingPlan   // 三层反推架构·书层（可选，缺省不报错）
+  brightLine?: BrightSegment[]  // 明线书（可选，缺省不报错，向后兼容）
+  darkLine?: DarkEvent[]        // 暗线书（可选，缺省不报错，向后兼容）
   ledger: LedgerEntry[]
 }
 

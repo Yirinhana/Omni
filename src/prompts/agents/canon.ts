@@ -29,7 +29,24 @@ export function buildCanonSystemPrompt(): string {
     "cost": "代价：主角为结局付出了什么",
     "conditionList": ["终局条件：大结局前必须集齐的条件，逐条列出（分配到各卷去集齐）"],
     "pacingCurve": "全书节奏带（按卷分段，卷数与后续卷纲一致），如：开局快-卷三蓄势慢-末卷爆发快"
-  }
+  },
+  "brightLine": [ {
+    "id": "B1", "volumeHint": "约第1卷",
+    "goal": "本段主角的目标（他自以为在追求什么）",
+    "actions": "关键行动线（怎么一步步做）",
+    "result": "本段结果（成了什么/败了什么）",
+    "stateDelta": { "地位": "本段地位变化（可留空）", "关系": "……", "能力": "……", "真相": "……" },
+    "readerEvents": ["读者真能看见的事件1", "事件2"]
+  } ],
+  "darkLine": [ {
+    "id": "D1",
+    "surface": "表面发生了什么（明线可见的那层）",
+    "truth": "底下的真相（规划层全知，写正文的史官看不到）",
+    "intersections": [ {"withSegment": "B2", "form": "直接碰撞|暗示|巧合伪装", "note": "以什么具体形式露头"} ],
+    "mask": { "readerSees": "此点读者可见的内容", "readerBlind": "此点读者不可见的内容" },
+    "revealBy": "约第3卷",
+    "servesCondition": "服务的终局条件（conditionList 条目原文，可空）"
+  } ]
 }
 硬规矩：
 - 每个角色只有一个 name；attributes 里的身份/力量标识全书唯一（同题材可共享类型，但同一角色不许多值）。
@@ -39,7 +56,11 @@ export function buildCanonSystemPrompt(): string {
 - 反派非脸谱：want/need/fear 四件套必须能解释他为什么走上这条路（不许"天生坏种"）；
   whyNow 必填——时机动机答不上来的反派是定时炸弹不是人。
 - 配角非功能位：每个 secondary 的 want 必须脱离主角也能成立（"给主角当证人/送装备/当师父"是戏份不是动机）。
-- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。`
+- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
+- 明线弧段链相叠：第 N 段的开局局面 = 第 N-1 段的 result；每段 stateDelta 四维（地位/关系/能力/真相）至少一维有实质变化，不许原地踏步。
+- 暗线事件必须挂至少一个交汇点（withSegment 引用明线段 id，note 写清以什么具体形式露头）；mask.readerSees 与 readerBlind 都必填。
+- 每条终局条件（conditionList）至少有一个暗线事件的 servesCondition 指向它（闭环）。
+- 暗线只写真相+事件，不写台词场景（揭示时的说法留给正文）；暗线真相不许写进明线 readerEvents。`
 }
 
 export function buildCanonUserPrompt(opts: {

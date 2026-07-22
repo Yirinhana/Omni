@@ -40,6 +40,7 @@ import {
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
+import { checkPlotLines } from '@/utils/plotLines'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
 import { FORESHADOW_FILE, formatForeshadowsForPrompt, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
@@ -1155,6 +1156,34 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
       pacingCurve: ep.pacingCurve ? String(ep.pacingCurve) : undefined
     }
   }
+  // 明暗线剧情架构·期 1：明线书/暗线书——解析宽容，缺省不报错（向后兼容旧 canon）
+  if (Array.isArray(parsed.brightLine)) {
+    canon.brightLine = parsed.brightLine.map((b: any, i: number) => ({
+      id: b.id ? String(b.id) : `B${i + 1}`,
+      volumeHint: b.volumeHint ? String(b.volumeHint) : undefined,
+      goal: String(b.goal || ''),
+      actions: String(b.actions || ''),
+      result: String(b.result || ''),
+      stateDelta: (b.stateDelta && typeof b.stateDelta === 'object') ? b.stateDelta : {},
+      readerEvents: Array.isArray(b.readerEvents) ? b.readerEvents.map(String).filter(Boolean) : []
+    }))
+  }
+  if (Array.isArray(parsed.darkLine)) {
+    canon.darkLine = parsed.darkLine.map((d: any, i: number) => ({
+      id: d.id ? String(d.id) : `D${i + 1}`,
+      surface: String(d.surface || ''),
+      truth: String(d.truth || ''),
+      intersections: Array.isArray(d.intersections)
+        ? d.intersections.map((x: any) => ({ withSegment: String(x.withSegment || ''), form: String(x.form || ''), note: String(x.note || '') }))
+        : [],
+      mask: {
+        readerSees: String(d.mask?.readerSees || ''),
+        readerBlind: String(d.mask?.readerBlind || '')
+      },
+      revealBy: d.revealBy ? String(d.revealBy) : undefined,
+      servesCondition: d.servesCondition ? String(d.servesCondition) : undefined
+    }))
+  }
   canon.updatedAt = new Date().toISOString()
   return canon
 }
@@ -1666,6 +1695,8 @@ async function runPipeline() {
         }
         const relConflicts = checkRelationConsistency(canon)
         if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
+        // 明暗线校验（期 1 只进日志，不拦截、不触发修订轮——期 3 再定）
+        for (const v of checkPlotLines(canon)) pushLog(`明暗线校验⚠ ${v}`)
         const canonGrillIssues = await grillStoryCanon(canon, seed.targetChapters)
         // 漏洞4：拷问官高危发现 → 高危项作为修订意见让总设定师重修一轮（最多一轮，不循环）
         const canonGrillHighs = canonGrillIssues.filter((i: any) => i?.severity === '高')
