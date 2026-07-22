@@ -1983,6 +1983,19 @@ function startPhaseWatcher() {
     return { gatheredApprox: Math.min(total, Math.round(total * s.chapters.length / s.totalChapters)), total, approximate: true }
   }
 
+  function grillGateDetail(s: typeof ctl.state.value, scope: 'canon' | 'outline'): string {
+    const report = s.grillReports?.[scope]
+    if (!report) return ''
+    if (report.converged) return `\n拷问质量门：${report.rounds} 轮质疑、${report.repairs} 轮修订后闭环。`
+    if (report.unresolvedHigh > 0) {
+      const reason = report.stopReason === 'repair-failed'
+        ? '构建者修订失败'
+        : report.stopReason === 'critic-failed' ? '拷问复核失败' : '达到轮数上限'
+      return `\n【高危】拷问质量门${reason}：未闭环高危 ${report.unresolvedHigh} 处（共 ${report.unresolvedTotal} 处发现）。`
+    }
+    return `\n拷问质量门达到轮数上限：仍有 ${report.unresolvedTotal} 处非高危发现，报告已留档。`
+  }
+
   watch(() => ctl.state.value.phase, async (p, prev) => {
     if (p === prev) return
     const s = ctl.state.value
@@ -1992,12 +2005,12 @@ function startPhaseWatcher() {
       milestone('设定师成稿', '设定圣经已出稿，总设定师接着定故事圣经。全文在右侧资产栏「设定圣经」，可直接编辑。', ['studio_bible.json', 'authored_setting.md'])
     } else if (isAuto && prev === 'building-canon' && p === 'planning-outline') {
       const c = s.canon
-      milestone('总设定师成稿', `故事圣经已定稿，编剧接着编大纲：\n${c ? buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) }) : '（无 canon 详情）'}\n要改哪里直接跟小女子说。`, ['story_canon.json'])
+      milestone('总设定师成稿', `故事圣经已定稿，编剧接着编大纲：\n${c ? buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) }) : '（无 canon 详情）'}${grillGateDetail(s, 'canon')}\n完全访问已自动通过这一层质量门；要改哪里直接跟小女子说。`, ['story_canon.json', 'auto_novel_state.json'])
     } else if (isAuto && prev === 'planning-outline' && (p === 'writing-chapters' || p === 'expanding-volume')) {
       const outlineDigest = s.volumes.length
         ? s.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）：${(v.opening || '').slice(0, 40)}`).join('\n')
         : (s.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('\n')
-      milestone('编剧成稿', `大纲已出稿，共 ${s.totalChapters} 章，史官开写：\n${outlineDigest}\n要调整直接说；没问题史官就开写了。`, ['auto_novel_state.json'])
+      milestone('编剧成稿', `大纲已出稿，共 ${s.totalChapters} 章，史官开写：\n${outlineDigest}${grillGateDetail(s, 'outline')}\n完全访问已自动通过这一层质量门；要调整直接说。`, ['auto_novel_state.json'])
     } else if (isAuto && prev === 'expanding-volume' && p === 'writing-chapters') {
       const vol = s.volumes[s.currentVolumeIndex]
       if (vol) milestone('卷纲展开', `第 ${s.currentVolumeIndex + 1} 卷《${vol.title}》章纲已展开，继续写。`, ['auto_novel_state.json'])
@@ -2009,8 +2022,8 @@ function startPhaseWatcher() {
         role: 'assistant',
         fromSystem: true,
         text: c
-          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}\n要改哪里直接说；没问题就放行。`
-          : '故事圣经定稿了，停靠等你过目。没问题就放行。',
+          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}${grillGateDetail(s, 'canon')}\n要改哪里直接说；没问题就放行。`
+          : `故事圣经定稿了，停靠等你过目。${grillGateDetail(s, 'canon')}\n没问题就放行。`,
         options: [{ label: '通过，继续', send: '__approve_canon__' }]
       })
     } else if (p === 'awaiting-bible-review') {
@@ -2028,7 +2041,7 @@ function startPhaseWatcher() {
       push({
         role: 'assistant',
         fromSystem: true,
-        text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}\n要调整直接说；没问题就放行开写。`,
+        text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}${isLongMode ? grillGateDetail(s, 'outline') : ''}\n要调整直接说；没问题就放行开写。`,
         options: [{ label: '通过，开写', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
       })
     } else if (p === 'awaiting-chapter-review') {

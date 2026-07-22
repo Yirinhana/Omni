@@ -11,7 +11,25 @@
 > **⚡ 开工唯一入口：`GOAL.md`（2026-07-23 定稿）**——目标清单 G1-G8、硬规矩、
 > 验证基线、关键路径全在里面。Codex/agent 设目标直接引用该文件。
 
-## 0. 使命简报（新会话第一屏读这个）
+### ⚡ 2026-07-23 Codex 交接：G1 拷问对抗循环已落地（目标版本 v0.9.0）
+
+- **G1 已完成**：`src/utils/grillLoop.ts` 是通用的“质疑者 → 构建者修补 → 质疑者复核”驱动。
+  canon 最多 3 轮质疑/2 轮修订，卷纲最多 2 轮质疑/1 轮修订；干净才声明闭环。
+- **失败不再冒充通过**：拷问调用失败或 JSON 无法验证时保持原稿并重试；连续失败、构建修订失败、
+  轮尽仍有高危都会形成持久化高危项，不再返回空数组假装零问题。
+- **卷纲双闸合并**：`checkVolumeGuardrails` 的确定性违规与模型发现进入同一修订轮，修订稿仍执行
+  `assertOutlineCoverage`。既有 darkLine mask、`truth`/`mask.readerBlind` 与史官隔离没有改动。
+- **模式语义**：step/discuss 仍在 canon/卷纲闸硬停靠；auto 可按约继续，但
+  `auto_novel_state.json.grillReports`、主界面红色横幅、操作日志和砚秋里程碑会持续标明
+  “未闭环高危 N 处”。每轮完整修订说明也随报告持久化。
+- **兼容与界面**：旧存档无 `grillReports` 时自动补 `{}`；`AgentStudio.vue` 与旧 `AutoNovel.vue`
+  都能显示风险，砚秋会说明闭环轮数或失败原因。
+- **发布纪律修复**：`scripts/bump-version.mjs` 现在随 Cargo.toml 同步派生的 Cargo.lock，使用参数化
+  git 调用，并自动写入 `Co-Authored-By: Kimi Code <noreply@moonshot.cn>` trailer，避免发布后脏树。
+- **验证证据**：`vue-tsc --noEmit` 通过；62 个测试文件/644 项 Vitest 全绿；Vite production 与
+  `cargo build --release` 通过；`src-tauri/target/release/novgen.exe` 已启动做桌面真机检查，主界面正常。
+- **下一步**：按 `GOAL.md` 做 G2 技能效果报告；G1 不要重写。OpenCode 只读交叉审查未发现高危问题。
+  `scratchpad/` 的未跟踪实验资产是既有用户/Claude 文件，本轮保持原样，勿清理或纳入提交。
 
 ### ⚡ 2026-07-22 状态定论（覆盖 07-21"待办"中已过时的项）
 
@@ -34,14 +52,13 @@
   includeVillainPlan 开关，规划侧保留）——全局视角的结构性泄漏源已堵。
   chronicler 另增两条铁律：文中文档时间胶囊（书写时点可知性，"老爹日志写夹层没开"类逻辑事故
   点名禁止）；独立分隔符行每章最多 1 处只用于视角切换（用户语料实测 0.13%，生成稿曾 0.55%）。
-- **拷问官（grill-me 改编，`src/prompts/agents/griller.ts`）**：canon 定稿/卷纲出稿后各自动
-  拷问一轮（动机树/时间线/视角认知/代价链/伏笔闭环/节奏带六支决策树），高危发现自动回喂
-  修订一轮并播报前后对比。卷纲程序校验违规同样自动重规划一轮（不再只警告）。
+- **拷问官（grill-me 改编，已由 07-23 G1 覆盖）**：canon 最多 3 轮、卷纲最多 2 轮对抗复核；
+  修订说明与未闭环风险持久化，卷纲程序护栏并入同一循环。实现见 `src/utils/grillLoop.ts`。
 - **对账升级**：终局条件精确核销（endingConditions 状态 + 卷收尾 Auditor 核销，替代章数近似）；
   auto 模式卷末对账不再空转（卷推进即推完整卷报）；章 pace 落地校验（chapterPaceCheck 纯函数）。
 - **权限继承 bug 已修**：开新书不再把 approvalMode 重置回 step（此前 auto 模式仍停驾驶闸干等，
   是"要调两次工具才能继续"的同族根因）；auto 模式驾驶闸不停车，产物由里程碑 watcher 播报。
-- **612 测试全绿**。CDP 抓取脚本：`scratchpad/cdp_scrape_list.py` / `cdp_scrape_content.py`。
+- **644 测试全绿**（2026-07-23 G1 后）。CDP 抓取脚本：`scratchpad/cdp_scrape_list.py` / `cdp_scrape_content.py`。
 - **构建教训（重要）**：release exe 在编译期把 `dist/` 嵌进二进制——前端改动只 `vite build`
   不进应用，必须 `cargo build --release` 重出 `novgen.exe` 才生效（本轮实测翻车：拿旧 exe 验新代码，
   阈值/补丁全部没跑在真机上）。dist 时间戳不能作为应用版本证据。exe 内嵌资产是压缩的，
@@ -69,7 +86,7 @@
   **项目会话隔离缺陷**（公子实测隔离没做好，待排查：chatIndex bookId 归属边界/新书开会话/
   切换会话/删除级联遗留/右栏资产项目跟随，复现案例待补充）→
   **SK-GRILL 合并 spec**（docs/superpowers/specs/2026-07-23-sk-grill-merge-spec.md：
-  拷问官升对抗循环 R1/伏笔计划表 R3/待决问题出口 R2/层级门控明文 R4/
+  ~~拷问官升对抗循环 R1~~（G1 已完成）/伏笔计划表 R3/待决问题出口 R2/层级门控明文 R4/
   **技能效果度量与迭代 R5**——先度量后迭代，防自改失控；Codex 按此实施）。
 - **藏书项目语义（2026-07-22 晚落地）**：完本播报带"备份到 GitHub 私库"选项；**删除=全删**
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；

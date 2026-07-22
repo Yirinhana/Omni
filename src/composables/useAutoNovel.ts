@@ -35,6 +35,15 @@ import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import {
+  parseGrillAssessment,
+  runGrillLoop,
+  type GrillAssessment,
+  type GrillIssue,
+  type GrillLoopResult,
+  type GrillScope,
+  type GrillStopReason
+} from '@/utils/grillLoop'
+import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
   type StoryCanon, type StoryStatus, type CanonCard
@@ -205,6 +214,21 @@ export interface AutoOutline {
   acts: AutoOutlineAct[]
 }
 
+export interface GrillGateReport {
+  scope: GrillScope
+  converged: boolean
+  exhausted: boolean
+  rounds: number
+  repairs: number
+  maxRounds: number
+  stopReason: GrillStopReason
+  unresolvedHigh: number
+  unresolvedTotal: number
+  latestIssues: GrillIssue[]
+  revisionSummaries: string[]
+  updatedAt: string
+}
+
 export interface AutoNovelState {
   phase: AutoPhase
   progress: number
@@ -240,6 +264,8 @@ export interface AutoNovelState {
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
   endingConditions: Array<{ text: string; met: boolean; metAtChapter?: number }>   // 终局条件账本（漏洞1）：canon 定稿时从 conditionList 初始化，每卷收尾由 Auditor 核销
+  /** 拷问质量门报告：持久化供主界面、里程碑与后续技能效果报告读取。 */
+  grillReports: Partial<Record<GrillScope, GrillGateReport>>
 }
 
 function createInitialState(): AutoNovelState {
@@ -273,6 +299,7 @@ function createInitialState(): AutoNovelState {
     chapterReview: false,
     driver: 'pipeline',
     endingConditions: [],
+    grillReports: {},
   }
 }
 
@@ -355,7 +382,11 @@ async function loadPersistedState() {
     if (runningPhases.includes(parsed.phase)) {
       parsed.phase = 'paused'
     }
-    state.value = { ...createInitialState(), ...parsed }
+    state.value = {
+      ...createInitialState(),
+      ...parsed,
+      grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {}
+    }
   } catch {
     /* 首次使用没有文件是正常状态 */
   }
@@ -1226,8 +1257,8 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
   } catch { return { ok: true, issues: [] } }
 }
 
-/** 拷问官（grill-me 改编）：canon 定稿后逐支拷问，发现项进日志；失败不致命（不挡管线）。 */
-async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promise<any[]> {
+/** 单轮 canon 质疑。调用/解析失败必须返回 invalid，绝不再伪装成“零问题”。 */
+async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promise<GrillAssessment> {
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
@@ -1235,20 +1266,15 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
       messages: [{ role: 'user', content: buildGrillCanonUserPrompt(JSON.stringify(canon, null, 2), targetChapters) }],
       temperature: 0.3, maxTokens: 6144
     }, 180_000, 'auto-canon-grill')
-    if (!r.success) return []
-    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
-    const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
-    if (issues.length) {
-      pushLog(`拷问官 canon 拷问发现 ${issues.length} 处：${issues.slice(0, 5).map((i: any) => `[${i.severity || '?'}]${(i.problem || '').slice(0, 40)}`).join('；')}`)
-    } else {
-      pushLog('拷问官 canon 拷问：六支全过（动机树/时间线/视角认知/代价链/伏笔闭环/节奏带）')
-    }
-    return issues
-  } catch { /* 拷问失败不挡管线 */ return [] }
+    if (!r.success) return { ok: false, valid: false, issues: [], error: r.error || '拷问官调用失败' }
+    return parseGrillAssessment(extractJsonFromText(filterThinkingContent(r.content)))
+  } catch (error) {
+    return { ok: false, valid: false, issues: [], error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
-/** 拷问官：卷纲出稿后逐支拷问（弧状态相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）。 */
-async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<any[]> {
+/** 单轮卷纲质疑。程序护栏在循环包装器中与模型发现项合并。 */
+async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<GrillAssessment> {
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
@@ -1256,16 +1282,117 @@ async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Pr
       messages: [{ role: 'user', content: buildGrillOutlineUserPrompt(JSON.stringify(volumes, null, 2), JSON.stringify(canon ? { endingPlan: canon.endingPlan, mysteries: canon.mysteries, villainPlan: canon.villainPlan } : {}, null, 2)) }],
       temperature: 0.3, maxTokens: 6144
     }, 180_000, 'auto-outline-grill')
-    if (!r.success) return []
-    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
-    const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
-    if (issues.length) {
-      pushLog(`拷问官 卷纲拷问发现 ${issues.length} 处：${issues.slice(0, 5).map((i: any) => `[${i.severity || '?'}]${(i.problem || '').slice(0, 40)}`).join('；')}`)
-    } else {
-      pushLog('拷问官 卷纲拷问：六支全过（弧相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）')
-    }
-    return issues
-  } catch { /* 拷问失败不挡管线 */ return [] }
+    if (!r.success) return { ok: false, valid: false, issues: [], error: r.error || '拷问官调用失败' }
+    return parseGrillAssessment(extractJsonFromText(filterThinkingContent(r.content)))
+  } catch (error) {
+    return { ok: false, valid: false, issues: [], error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+function grillIssueDigest(issues: readonly GrillIssue[]): string {
+  const visible = issues.slice(0, 5).map(issue => `[${issue.severity || '?'}]${issue.problem.slice(0, 48)}`).join('；')
+  return `${visible}${issues.length > 5 ? `；另 ${issues.length - 5} 处` : ''}`
+}
+
+function logGrillRound(label: string, round: { round: number; assessment: GrillAssessment; highRiskCount: number }, maxRounds: number): void {
+  if (!round.assessment.valid) {
+    pushLog(`拷问官 ${label} 第 ${round.round}/${maxRounds} 轮未产出可验证结果：${round.assessment.error || '未知错误'}；原稿不动并重试`)
+    return
+  }
+  if (round.assessment.issues.length === 0 && round.assessment.ok) {
+    pushLog(`拷问官 ${label} 第 ${round.round}/${maxRounds} 轮：全部分支通过，质量门闭环`)
+    return
+  }
+  pushLog(`拷问官 ${label} 第 ${round.round}/${maxRounds} 轮发现 ${round.assessment.issues.length} 处（高危 ${round.highRiskCount}）：${grillIssueDigest(round.assessment.issues)}`)
+}
+
+function logRepairSummary(label: string, round: number, issues: readonly GrillIssue[]): void {
+  pushLog(`拷问官 ${label} 第 ${round} 轮修订说明：${grillIssueDigest(issues)}；构建者开始重出完整工件`)
+}
+
+function saveGrillReport<T>(scope: GrillScope, maxRounds: number, result: GrillLoopResult<T>): GrillGateReport {
+  const report: GrillGateReport = {
+    scope,
+    converged: result.converged,
+    exhausted: result.exhausted,
+    rounds: result.rounds.length,
+    repairs: result.repairs,
+    maxRounds,
+    stopReason: result.stopReason,
+    unresolvedHigh: result.unresolvedHighCount,
+    unresolvedTotal: result.unresolvedIssues.length,
+    latestIssues: result.unresolvedIssues.map(issue => ({ ...issue })),
+    revisionSummaries: result.rounds.map(round => round.repairSummary).filter((summary): summary is string => Boolean(summary)),
+    updatedAt: new Date().toISOString()
+  }
+  state.value.grillReports = { ...(state.value.grillReports || {}), [scope]: report }
+  return report
+}
+
+function announceGrillOutcome(label: string, report: GrillGateReport): void {
+  if (report.converged) {
+    pushLog(`拷问官 ${label} 对抗闭环：${report.rounds} 轮质疑、${report.repairs} 轮修订后通过`)
+    return
+  }
+  if (report.unresolvedHigh > 0) {
+    pushLog(`【高危】拷问官 ${label} 轮尽：未闭环高危 ${report.unresolvedHigh} 处（共 ${report.unresolvedTotal} 处发现）`)
+    pushLog(state.value.approvalMode === 'auto'
+      ? `【高危】完全访问按约继续，但保留“未闭环高危 ${report.unresolvedHigh} 处”红色标记，供后续卷报追踪`
+      : `【高危】逐步审批必须停靠：未闭环高危 ${report.unresolvedHigh} 处，等待用户定夺后再继续`)
+    return
+  }
+  pushLog(`拷问官 ${label} 达到轮数上限：仍有 ${report.unresolvedTotal} 处非高危发现，保留报告继续`)
+}
+
+async function runStoryCanonGrillLoop(initial: StoryCanon, seed: AutoNovelSeed, bibleText: string): Promise<GrillLoopResult<StoryCanon>> {
+  return runGrillLoop({
+    initial,
+    maxRounds: 3,
+    critic: artifact => grillStoryCanon(artifact, seed.targetChapters),
+    repair: (_artifact, context) => buildStoryCanonOnce(seed, bibleText, context.summary),
+    onAssessment: (round, maxRounds) => logGrillRound('canon', round, maxRounds),
+    onRepairStart: context => logRepairSummary('canon', context.round, context.issues)
+  })
+}
+
+type VolumeOutlineResult = { title: string; premise: string; power_system?: string; volumes: LongVolume[] }
+
+async function runVolumeGrillLoop(
+  initial: VolumeOutlineResult,
+  seed: AutoNovelSeed,
+  profileText: string,
+  bibleText: string
+): Promise<GrillLoopResult<VolumeOutlineResult>> {
+  return runGrillLoop({
+    initial,
+    maxRounds: 2,
+    critic: async artifact => {
+      const modelAssessment = await grillVolumes(artifact.volumes, state.value.canon)
+      const guardIssues: GrillIssue[] = checkVolumeGuardrails(artifact.volumes, seed.targetChapters).map(problem => ({
+        severity: '高', branch: '程序护栏', where: '卷纲结构', problem, fix: '按护栏原文修正卷纲结构'
+      }))
+      if (guardIssues.length === 0) return modelAssessment
+      const criticFailure: GrillIssue[] = modelAssessment.valid ? [] : [{
+        severity: '高',
+        branch: '拷问执行',
+        where: '卷纲质量门',
+        problem: modelAssessment.error || '模型拷问未产出可验证结果',
+        fix: '保留程序护栏修订，并在下一轮重新执行模型拷问'
+      }]
+      return {
+        ok: false,
+        valid: true,
+        issues: [...modelAssessment.issues, ...guardIssues, ...criticFailure]
+      }
+    },
+    repair: async (_artifact, context) => {
+      const repaired = await callVolumeArchitectOnce(seed, profileText, bibleText, context.summary)
+      assertOutlineCoverage(repaired.volumes.reduce((sum, volume) => sum + volume.chapters_target, 0), seed.targetChapters)
+      return repaired
+    },
+    onAssessment: (round, maxRounds) => logGrillRound('卷纲', round, maxRounds),
+    onRepairStart: context => logRepairSummary('卷纲', context.round, context.issues)
+  })
 }
 
 /**
@@ -1722,21 +1849,9 @@ async function runPipeline() {
         if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
         // 明暗线校验（期 1 只进日志，不拦截、不触发修订轮——期 3 再定）
         for (const v of checkPlotLines(canon)) pushLog(`明暗线校验⚠ ${v}`)
-        const canonGrillIssues = await grillStoryCanon(canon, seed.targetChapters)
-        // 漏洞4：拷问官高危发现 → 高危项作为修订意见让总设定师重修一轮（最多一轮，不循环）
-        const canonGrillHighs = canonGrillIssues.filter((i: any) => i?.severity === '高')
-        if (canonGrillHighs.length) {
-          const repairNote = `【拷问官上轮发现的高危漏洞，本次必须逐条修正】\n${canonGrillHighs.map((i: any) => `- ${i.problem || ''}${i.fix ? `（建议：${i.fix}）` : ''}`).join('\n')}`
-          try {
-            const repaired = await buildStoryCanonOnce(seed, bibleText, repairNote)
-            const afterIssues = await grillStoryCanon(repaired, seed.targetChapters)
-            const afterHighs = afterIssues.filter((i: any) => i?.severity === '高').length
-            pushLog(`拷问官高危自动修订：修订前 ${canonGrillHighs.length} 处高危 → 修订后 ${afterHighs} 处`)
-            canon = repaired
-          } catch (e: any) {
-            pushLog(`canon 高危修订轮失败（沿用首稿）：${e?.message || e}`)
-          }
-        }
+        const canonGrill = await runStoryCanonGrillLoop(canon, seed, bibleText)
+        canon = canonGrill.artifact
+        announceGrillOutcome('canon', saveGrillReport('canon', 3, canonGrill))
         state.value.canon = canon
         // 终局条件账本初始化（漏洞1）：全部未集齐，之后每卷收尾由 Auditor 核销
         state.value.endingConditions = (canon.endingPlan?.conditionList || []).map(text => ({ text, met: false }))
@@ -1777,29 +1892,10 @@ async function runPipeline() {
         await persistState()
         pushLog('长篇模式：卷纲编剧起手…')
         let volResult = await callVolumeArchitect(seed, profileText, bibleText)
+        const volumeGrill = await runVolumeGrillLoop(volResult, seed, profileText, bibleText)
+        volResult = volumeGrill.artifact
         state.value.volumes = volResult.volumes
-        // 卷层校验（弧状态相叠/不可逆变量/节奏带）+ 拷问官高危：有问题先让卷纲编剧修订一轮（漏洞2/4，最多一轮不循环），仍违规再进日志
-        const volViolations = checkVolumeGuardrails(volResult.volumes, seed.targetChapters)
-        const volGrillIssues = await grillVolumes(volResult.volumes, state.value.canon)
-        const volGrillHighs = volGrillIssues.filter((i: any) => i?.severity === '高')
-        if (volViolations.length || volGrillHighs.length) {
-          // 修订意见：程序校验违规 + 拷问官高危漏洞，一起喂给卷纲编剧重出一轮
-          const noteParts: string[] = []
-          if (volViolations.length) noteParts.push(`【上轮卷纲的程序校验违规，本次必须逐条修正】\n${volViolations.map(v => `- ${v}`).join('\n')}`)
-          if (volGrillHighs.length) noteParts.push(`【拷问官上轮发现的高危漏洞，本次必须逐条修正】\n${volGrillHighs.map((i: any) => `- ${i.problem || ''}${i.fix ? `（建议：${i.fix}）` : ''}`).join('\n')}`)
-          try {
-            const repaired = await callVolumeArchitectOnce(seed, profileText, bibleText, noteParts.join('\n'))
-            assertOutlineCoverage(repaired.volumes.reduce((sum, v) => sum + v.chapters_target, 0), seed.targetChapters)
-            const left = checkVolumeGuardrails(repaired.volumes, seed.targetChapters)
-            pushLog(`卷纲修订轮完成：程序校验违规 ${volViolations.length} → ${left.length} 处，拷问高危 ${volGrillHighs.length} 处已反馈修订`)
-            for (const violation of left) pushLog(`卷纲校验⚠ ${violation}`)
-            volResult = repaired
-            state.value.volumes = repaired.volumes
-          } catch (e: any) {
-            pushLog(`卷纲修订轮失败（沿用首稿）：${e?.message || e}`)
-            for (const violation of volViolations) pushLog(`卷纲校验⚠ ${violation}`)
-          }
-        }
+        announceGrillOutcome('卷纲', saveGrillReport('outline', 2, volumeGrill))
         state.value.outline = flattenLongOutline({
           title: volResult.title,
           premise: volResult.premise,

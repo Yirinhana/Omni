@@ -135,8 +135,12 @@
         <div class="progress-bar-fill" :style="{ width: (state.progress * 100).toFixed(1) + '%' }" />
       </div>
 
+      <div class="grill-risk" v-if="unresolvedGrillHigh > 0">
+        拷问质量门仍有未闭环高危 {{ unresolvedGrillHigh }} 处。完全访问会继续写作；逐步审批需在停靠点确认后继续。
+      </div>
+
       <div class="log-box">
-        <div v-for="(line, i) in state.lastLogLines" :key="i" class="log-line">{{ line }}</div>
+        <div v-for="(line, i) in state.lastLogLines" :key="i" class="log-line" :class="{ 'log-line--danger': isDangerLog(line) }">{{ line }}</div>
         <div v-if="state.lastLogLines.length === 0" class="log-empty">等待第一行日志…</div>
       </div>
 
@@ -324,6 +328,13 @@ const isPaused = auto.isPaused
 const canStart = auto.canStart
 const canResume = auto.canResume
 const etaSeconds = auto.etaSeconds
+
+function isDangerLog(line: string): boolean {
+  return line.includes('【高危】') || line.includes('未闭环高危')
+}
+
+const unresolvedGrillHigh = computed(() => Object.values(state.value.grillReports || {})
+  .reduce((total, report) => total + (report?.unresolvedHigh || 0), 0))
 
 const phase = computed(() => state.value.phase)
 const phaseLabel = computed(() => {
@@ -687,6 +698,17 @@ async function onReset() {
   transition: width 0.4s;
 }
 
+.grill-risk {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .log-box {
   background: var(--bg-tertiary);
   border: 1px solid var(--border);
@@ -699,6 +721,7 @@ async function onReset() {
   line-height: 1.7;
   color: var(--text-secondary);
 }
+.log-line--danger { color: var(--danger); font-weight: 600; }
 .log-line { padding: 1px 0; }
 .log-empty { color: var(--text-muted); font-style: italic; }
 

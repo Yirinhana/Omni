@@ -33,7 +33,7 @@
     </div>
 
     <!-- 发车后过程可视化：跑批时的活动条，证明"她在干活、没卡死" -->
-    <div class="pipeline-activity" v-if="auto.isRunning.value">
+    <div class="pipeline-activity" :class="{ 'pipeline-activity--danger': latestLogDanger }" v-if="auto.isRunning.value">
       <span class="pa-pulse"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
       <span class="pa-phase">{{ phaseText }}</span>
       <span class="pa-detail" v-if="latestLog">{{ latestLog }}</span>
@@ -45,6 +45,10 @@
     <div class="pipeline-waiting" v-else-if="isAwaitingReview">
       <svg class="pw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="10" y1="4" x2="10" y2="20"/><line x1="14" y1="4" x2="14" y2="20"/></svg>
       <span>停下了，正等你过目放行——看下面砚秋的消息，点「通过，继续」就接着写；想改直接说。</span>
+    </div>
+    <div class="pipeline-risk" v-if="unresolvedGrillHigh > 0">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3L2 21h20L12 3z"/><line x1="12" y1="9" x2="12" y2="14"/><circle cx="12" cy="18" r="1" fill="currentColor" stroke="none"/></svg>
+      <span>拷问质量门：未闭环高危 {{ unresolvedGrillHigh }} 处。{{ state.approvalMode === 'auto' ? '完全访问已继续，风险会保留到复核闭环。' : '当前停靠，需审阅后再继续。' }}</span>
     </div>
 
     <div class="body-row">
@@ -558,6 +562,9 @@ const latestLog = computed(() => {
   const lines = state.value.lastLogLines
   return lines?.length ? lines[lines.length - 1] : ''
 })
+const latestLogDanger = computed(() => latestLog.value.includes('【高危】') || latestLog.value.includes('未闭环高危'))
+const unresolvedGrillHigh = computed(() => Object.values(state.value.grillReports || {})
+  .reduce((total, report) => total + (report?.unresolvedHigh || 0), 0))
 const runElapsed = ref(0)
 let runTimer: ReturnType<typeof setInterval> | null = null
 watch(() => auto.isRunning.value, (running) => {
@@ -1042,6 +1049,8 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
   color: var(--text-secondary);
 }
+.pipeline-activity--danger { border-bottom-color: var(--danger); }
+.pipeline-activity--danger .pa-detail { color: var(--danger); font-weight: 600; }
 .pa-pulse { display: inline-flex; gap: 3px; align-items: center; flex-shrink: 0; }
 /* 活动条脉冲点用朱砂，和对话区里的墨色打字点区分开 */
 .pa-pulse .typing-dot { background: var(--accent); }
@@ -1058,6 +1067,14 @@ onUnmounted(() => {
   color: var(--warning);
 }
 .pipeline-waiting .pw-icon { width: 14px; height: 14px; flex-shrink: 0; }
+.pipeline-risk {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 20px; font-size: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-bottom: 1px solid var(--danger);
+  color: var(--danger);
+}
+.pipeline-risk svg { width: 14px; height: 14px; flex-shrink: 0; }
 /* 右侧留出无边框窗口控制钮（固定在窗口右上角）的通道，避免挤在一角 */
 .task-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-right: 132px; }
 .assets-toggle-btn.is-active { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); }
