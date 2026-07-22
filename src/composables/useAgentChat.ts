@@ -1848,14 +1848,25 @@ async function deleteArchivedBook(id: string): Promise<string> {
     if (!entry) return `未找到该藏本（id=${id}）`
     await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== id), null, 2))
     if (entry.file) await writeSharedFile(entry.file, '{}')
-    const wasActive = chatIndex.value.find(c => c.id === activeChatId.value)?.bookId === id
-    await reparentChats(id, null)
+    const n = await deleteChatsOfBook(id)
     await refreshLibraryCache()
-    if (wasActive) await newConversation(null)
-    return '藏本已删除（其名下对话已挪进「闲话」）'
+    return `藏本已删除（名下 ${n} 个项目对话已一并删除）`
   } catch (e: any) {
     return `删除失败：${e?.message || e}`
   }
+}
+
+/** 删除项目的级联：该书名下所有会话一并删除（出索引+清文件），当前会话在其中则新开一页。 */
+async function deleteChatsOfBook(bookId: string): Promise<number> {
+  const doomed = chatIndex.value.filter(c => c.bookId === bookId)
+  if (!doomed.length) return 0
+  chatIndex.value = chatIndex.value.filter(c => c.bookId !== bookId)
+  await persistChatIndex()
+  for (const c of doomed) {
+    try { await writeSharedFile(chatFileName(c.id), '{}') } catch { /* 清单个会话失败不拦其余 */ }
+  }
+  if (doomed.some(c => c.id === activeChatId.value)) await newConversation(null, true)
+  return doomed.length
 }
 
 /** 书没了，会话不能跟着失联：把该书名下所有会话改挂到别处（通常是 null=闲话）并落盘。 */
@@ -2057,9 +2068,10 @@ function startPhaseWatcher() {
       push({
         role: 'assistant',
         fromSystem: true,
-        text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。`,
+        text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。另外：要同步到 GitHub 私有仓库备份吗？`,
         options: [
           { label: '写简介取书名', send: '给这本书写个简介、取几个书名和标签' },
+          { label: '备份到 GitHub 私库', send: '把这本书同步到 GitHub 私有仓库备份' },
           { label: '去藏本读', send: '带我去藏本' },
           { label: '导出成 txt', send: '把这本书导出成 txt' }
         ]
@@ -2379,13 +2391,13 @@ async function clickOption(opt: AgentQuickOption) {
     // 出版镜像是藏本"当前书"的数据源，不清它藏本里书还在（用户实测投诉）
     await ctl.clearSeed()
     try { await writeSharedFile('publishing_state.json', '{}') } catch { /* 清镜像失败不拦截 */ }
-    // 该书名下的会话改挂"闲话"，不许留死 bookId（死绑定会让会话在树上无处认领、永久失联）
-    await reparentChats(doomedId, null)
-    // 删完自动翻开新的一页：无挂靠新对话（旧对话在闲话里留档）
+    // 删除=全删：该书名下的项目对话一并删除（Codex 式项目语义，公子拍板）
+    const nChats = await deleteChatsOfBook(doomedId)
+    // 删完自动翻开新的一页：无挂靠新对话
     await newConversation(null, true)
     push({
       role: 'note',
-      text: `当前书已删除（${cleanup}）。备份仍留在工作区 backup 文件里，真后悔还能找回；旧对话在「闲话」里留档，这是新开的一页`,
+      text: `当前书已删除（${cleanup}，名下 ${nChats} 个项目对话已一并删除）。备份仍留在工作区 backup 文件里，真后悔还能找回；这是新开的一页`,
       tool: { name: '删除当前书', status: 'ok', detail: '当前书删除', files: ['auto_novel_state.json', 'library_index.json', 'publishing_state.json'] }
     })
     return

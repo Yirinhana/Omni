@@ -45,7 +45,25 @@
             <p class="work-meta">{{ work.chapterCount }}章 · {{ work.totalWords }}字</p>
             <p class="work-status">已生成：{{ work.generatedChapters }}章</p>
             <button class="btn-export" @click.stop="openExport(work)">导出 TXT</button>
+            <button v-if="work.file" class="btn-archive" @click.stop="archiveWork(work)">归档</button>
             <button v-if="work.file" class="btn-delete" @click.stop="deleteWork(work)">删除</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 已归档区：默认收起，可恢复（归档=从书架移除但不删内容） -->
+      <div v-if="archivedWorks.length" class="archived-section">
+        <button class="archived-toggle" @click="showArchived = !showArchived">
+          已归档（{{ archivedWorks.length }}）{{ showArchived ? '▲' : '▼' }}
+        </button>
+        <div v-if="showArchived" class="works-grid">
+          <div v-for="work in archivedWorks" :key="work.id" class="work-card work-card--archived">
+            <div class="work-info">
+              <h3 class="work-title">{{ work.title }}</h3>
+              <p class="work-meta">{{ work.chapterCount }}章 · {{ work.totalWords }}字</p>
+              <button class="btn-export" @click.stop="restoreWork(work)">恢复到书架</button>
+              <button class="btn-delete" @click.stop="deleteWork(work)">彻底删除</button>
+            </div>
           </div>
         </div>
       </div>
@@ -211,6 +229,24 @@ const currentView = ref('bookshelf')
 
 // 作品列表
 const works = ref<WorkItem[]>([])
+const archivedWorks = ref<WorkItem[]>([])
+const showArchived = ref(false)
+
+/** 归档/恢复：只改 library_index 的 archived 标记，内容不动（归档=收起，可恢复）。 */
+const setWorkArchived = async (work: any, archived: boolean) => {
+  if (!work.file) return
+  try {
+    const { readSharedFile, writeSharedFile } = await import('@/api/ipc')
+    let index: any[] = []
+    try { index = JSON.parse(await readSharedFile('library_index.json')) } catch { /* 无索引 */ }
+    if (!Array.isArray(index)) return
+    index = index.map(e => (e?.id === work.id ? { ...e, archived: archived || undefined } : e))
+    await writeSharedFile('library_index.json', JSON.stringify(index, null, 2))
+    await loadWorks()
+  } catch (e) { console.error('归档操作失败:', e) }
+}
+const archiveWork = (work: any) => setWorkArchived(work, true)
+const restoreWork = (work: any) => setWorkArchived(work, false)
 
 // 刷新状态
 const isLoading = ref(false)
@@ -378,6 +414,7 @@ const loadWorks = async () => {
   try {
     const { readSharedFile } = await import('@/api/ipc')
     const list: WorkItem[] = []
+    const archivedList: WorkItem[] = []
     let currentLibraryId = ''
     // 1) 当前书
     try {
@@ -394,7 +431,7 @@ const loadWorks = async () => {
         for (const e of [...index].reverse()) {   // 新书在前
           if (!e?.id || !e?.file) continue
           if (currentLibraryId && e.id === currentLibraryId) continue   // 与当前书同一本 → 去重
-          list.push({
+          const item = {
             id: e.id,
             title: (e.title || '未命名') + (e.completed ? '' : '（未完本）'),
             chapterCount: e.chapterCount || 0,
@@ -402,11 +439,15 @@ const loadWorks = async () => {
             generatedChapters: e.chapterCount || 0,
             chapters: [],           // 惰性加载
             file: e.file
-          } as WorkItem)
+          } as WorkItem
+          // 归档=从书架移除但不删内容（可恢复）；归档书收进已归档区
+          if (e.archived) archivedList.push(item)
+          else list.push(item)
         }
       }
     } catch { /* 没有书库索引 */ }
     works.value = list
+    archivedWorks.value = archivedList
   } catch (e) {
     console.error('加载作品失败:', e)
     works.value = []
@@ -415,10 +456,10 @@ const loadWorks = async () => {
   }
 }
 
-// 删除归档书：出索引 + 清空存档文件（当前书是跑批实时镜像，不提供删除——去一键页回滚）
+// 删除归档书：出索引 + 清空存档文件 + 级联删除名下项目对话（删除=全删，Codex 式项目语义）
 const deleteWork = async (work: any) => {
   if (!work.file) return
-  if (!confirm(`删除《${work.title}》（${work.chapterCount} 章）？存档将被清空，不可恢复。`)) return
+  if (!confirm(`删除《${work.title}》（${work.chapterCount} 章）？存档与名下项目对话将被清空，不可恢复。`)) return
   try {
     const { readSharedFile, writeSharedFile } = await import('@/api/ipc')
     let index: any[] = []
@@ -427,6 +468,20 @@ const deleteWork = async (work: any) => {
       await writeSharedFile('library_index.json', JSON.stringify(index.filter(e => e?.id !== work.id), null, 2))
     }
     await writeSharedFile(work.file, '{}')
+    // 级联：该书名下项目对话一并删除（出会话索引+清会话文件）
+    try {
+      let chats: any[] = []
+      try { chats = JSON.parse(await readSharedFile('agent_chats_index.json')) } catch { /* 无会话索引 */ }
+      if (Array.isArray(chats)) {
+        const doomed = chats.filter(c => c?.bookId === work.id)
+        if (doomed.length) {
+          await writeSharedFile('agent_chats_index.json', JSON.stringify(chats.filter(c => c?.bookId !== work.id), null, 2))
+          for (const c of doomed) {
+            try { await writeSharedFile(`agent_chat_${c.id}.json`, '{}') } catch { /* 清单个会话失败不拦其余 */ }
+          }
+        }
+      }
+    } catch { /* 会话级联失败不拦主删除 */ }
     await loadWorks()
   } catch (e) {
     console.error('删除藏本失败:', e)
@@ -677,6 +732,29 @@ onMounted(() => {
   border: 1px solid var(--danger); border-radius: var(--radius);
   cursor: pointer;
 }
+
+.btn-archive {
+  margin-top: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border, #d0d0d0);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.btn-archive:hover { border-color: var(--accent, #888); }
+
+.archived-section { margin-top: 24px; }
+.archived-toggle {
+  padding: 6px 12px;
+  font-size: 13px;
+  border: 1px dashed var(--border, #d0d0d0);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.work-card--archived { opacity: 0.75; }
 .btn-delete:hover { background: var(--danger); color: var(--paper); }
 
 .export-mask {
