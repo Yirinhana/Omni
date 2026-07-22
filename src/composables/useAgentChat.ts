@@ -28,6 +28,7 @@ import { explainPipelineError } from '@/utils/errorExplain'
 import { SerialTaskQueue } from '@/utils/serialTaskQueue'
 import { exportCurrentBookToKbMirror } from '@/utils/kbExport'
 import { FORESHADOW_FILE, addForeshadow, payoffForeshadow, dropForeshadow, openForeshadows, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
+import { formatSkillReportSummary } from '@/utils/skillReport'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -2088,10 +2089,18 @@ function startPhaseWatcher() {
         ]
       })
     } else if (p === 'completed') {
+      const archiveSummary = s.completionArchiveStatus === 'archived'
+        ? '已归档进藏本书库。'
+        : s.completionArchiveStatus === 'failed'
+          ? '藏本归档失败，请先查看操作日志处理。'
+          : '完本状态已落盘，归档状态请以操作日志为准。'
+      const skillSummary = s.skillReport
+        ? `\n\n${formatSkillReportSummary(s.skillReport)}\n报告：${s.skillReportFile || `books/${authoritativeBookId()}/skill_report.json`}`
+        : '\n\n技能效果报告未生成，请查看操作日志中的失败原因。'
       push({
         role: 'assistant',
         fromSystem: true,
-        text: `全书完成，共 ${s.chapters.length} 章，已归档进藏本书库。要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。另外：要同步到 GitHub 私有仓库备份吗？`,
+        text: `全书完成，共 ${s.chapters.length} 章，${archiveSummary}${skillSummary}\n\n要不要小女子给这本写个简介、取个正式书名，好拿去投稿或分享？也可以去藏本阅读，或让精修工厂过一遍去 AI 味。另外：要同步到 GitHub 私有仓库备份吗？`,
         options: [
           { label: '写简介取书名', send: '给这本书写个简介、取几个书名和标签' },
           { label: '备份到 GitHub 私库', send: '把这本书同步到 GitHub 私有仓库备份' },

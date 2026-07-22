@@ -7,6 +7,7 @@
 // 状态存 `auto_novel_state.json`，任意时刻关闭应用/切页都能续跑。
 
 import { ref, computed, readonly } from 'vue'
+import { getVersion } from '@tauri-apps/api/app'
 import { useAgentStream } from './useAgentStream'
 import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
@@ -43,6 +44,21 @@ import {
   type GrillScope,
   type GrillStopReason
 } from '@/utils/grillLoop'
+import {
+  SKILL_REPORT_INDEX_FILE,
+  attachSkillRegressionAlerts,
+  buildSkillReport,
+  createSkillTelemetry,
+  normalizeSkillTelemetry,
+  parseSkillReportIndex,
+  recordProgramGate,
+  toSkillReportIndexEntry,
+  upsertSkillReportIndex,
+  type ProgramGateName,
+  type SkillReport,
+  type SkillReportIndexEntry,
+  type SkillTelemetry
+} from '@/utils/skillReport'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -225,6 +241,7 @@ export interface GrillGateReport {
   unresolvedHigh: number
   unresolvedTotal: number
   latestIssues: GrillIssue[]
+  findingsByRound: number[]
   revisionSummaries: string[]
   updatedAt: string
 }
@@ -266,6 +283,12 @@ export interface AutoNovelState {
   endingConditions: Array<{ text: string; met: boolean; metAtChapter?: number }>   // 终局条件账本（漏洞1）：canon 定稿时从 conditionList 初始化，每卷收尾由 Auditor 核销
   /** 拷问质量门报告：持久化供主界面、里程碑与后续技能效果报告读取。 */
   grillReports: Partial<Record<GrillScope, GrillGateReport>>
+  /** 技能效果运行时计数。只存次数，不存隐藏真相文本。 */
+  skillTelemetry: SkillTelemetry
+  /** 完本后生成的技能报告摘要数据；完整报告另存 books/<id>/skill_report.json。 */
+  skillReport: SkillReport | null
+  skillReportFile?: string
+  completionArchiveStatus?: 'archived' | 'failed'
 }
 
 function createInitialState(): AutoNovelState {
@@ -300,6 +323,8 @@ function createInitialState(): AutoNovelState {
     driver: 'pipeline',
     endingConditions: [],
     grillReports: {},
+    skillTelemetry: createSkillTelemetry(),
+    skillReport: null,
   }
 }
 
@@ -385,7 +410,9 @@ async function loadPersistedState() {
     state.value = {
       ...createInitialState(),
       ...parsed,
-      grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {}
+      grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
+      skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
+      skillReport: parsed.skillReport && typeof parsed.skillReport === 'object' ? parsed.skillReport : null
     }
   } catch {
     /* 首次使用没有文件是正常状态 */
@@ -496,11 +523,11 @@ async function readArchiveAssets(): Promise<{ bible: any; canon: any; worldState
  * 同 id 重复归档 = 更新同一条（完本后补写章节再归档不会出现两本）。
  * 时机：①完本时 ②开新书/回滚覆盖 publishing_state 之前（兜底，防旧书从藏本消失）。
  */
-async function archiveToLibrary(reason: string): Promise<void> {
-  if (!state.value.outline || state.value.chapters.length === 0) return
+async function archiveToLibrary(reason: string, completed = state.value.phase === 'completed'): Promise<boolean> {
+  if (!state.value.outline || state.value.chapters.length === 0) return false
   const id = libraryIdOfCurrent()
   const assets = await readArchiveAssets()
-  const payload = { ...buildPublishingPayload(), assets }
+  const payload = { ...buildPublishingPayload(), assets, skillReport: state.value.skillReport }
   const file = `library_${id}.json`
   try {
     await writeSharedFile(file, JSON.stringify(payload, null, 2))
@@ -519,16 +546,20 @@ async function archiveToLibrary(reason: string): Promise<void> {
       title: state.value.outline.title,
       chapterCount: state.value.chapters.length,
       totalWords,
-      completed: state.value.phase === 'completed',
-      archivedAt: new Date().toISOString()
+      completed,
+      archivedAt: new Date().toISOString(),
+      ...(state.value.skillReportFile ? { skillReportFile: state.value.skillReportFile } : {})
     }
     const at = index.findIndex(e => e?.id === id)
     if (at >= 0) index[at] = entry
     else index.push(entry)
     await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(index, null, 2))
     pushLog(`已归档进藏本书库（${reason}）：《${entry.title}》${entry.chapterCount} 章`)
+    return true
   } catch (e) {
     console.error('[useAutoNovel] archive to library failed', e)
+    pushLog(`藏本归档失败（${reason}）：${e instanceof Error ? e.message : String(e)}`)
+    return false
   }
 }
 
@@ -1273,6 +1304,61 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
   }
 }
 
+function trackProgramGate(gate: ProgramGateName, findings: number, failed = false): void {
+  state.value.skillTelemetry = recordProgramGate(state.value.skillTelemetry, gate, findings, failed)
+}
+
+async function readSkillReportIndex(): Promise<{ entries: SkillReportIndexEntry[]; canWrite: boolean; warning?: string }> {
+  try {
+    const raw = await readSharedFile(SKILL_REPORT_INDEX_FILE)
+    return parseSkillReportIndex(raw || '')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/os error 2\b/i.test(message)) return { entries: [], canWrite: true }
+    return {
+      entries: [],
+      canWrite: false,
+      warning: `技能报告趋势索引读取失败，已跳过本次索引写入以保护原文件：${message}`
+    }
+  }
+}
+
+async function generateSkillReport(): Promise<SkillReport> {
+  const bookId = libraryIdOfCurrent()
+  const title = state.value.outline?.title || state.value.seed?.title || '未命名'
+  const reportFile = `books/${bookId}/skill_report.json`
+  const indexState = await readSkillReportIndex()
+  const history = indexState.entries
+  if (indexState.warning) pushLog(indexState.warning)
+  let appVersion = 'unknown'
+  try { appVersion = await getVersion() } catch { /* 非 Tauri 测试壳无版本 API */ }
+  const grillReports = Object.values(state.value.grillReports || {}).filter((report): report is GrillGateReport => Boolean(report))
+  let report = buildSkillReport({
+    bookId,
+    title,
+    appVersion,
+    generatedAt: state.value.completedAt || new Date().toISOString(),
+    chapters: state.value.chapters,
+    telemetry: state.value.skillTelemetry,
+    grillReports
+  })
+  report = attachSkillRegressionAlerts(report, history)
+  await writeSharedFile(reportFile, JSON.stringify(report, null, 2))
+
+  if (indexState.canWrite) {
+    const nextEntry = toSkillReportIndexEntry(report, reportFile)
+    const nextIndex = upsertSkillReportIndex(history, nextEntry)
+    try {
+      await writeSharedFile(SKILL_REPORT_INDEX_FILE, JSON.stringify(nextIndex, null, 2))
+    } catch (error) {
+      pushLog(`技能报告已生成，但趋势索引写入失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  state.value.skillReport = report
+  state.value.skillReportFile = reportFile
+  return report
+}
+
 /** 单轮卷纲质疑。程序护栏在循环包装器中与模型发现项合并。 */
 async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<GrillAssessment> {
   try {
@@ -1322,6 +1408,7 @@ function saveGrillReport<T>(scope: GrillScope, maxRounds: number, result: GrillL
     unresolvedHigh: result.unresolvedHighCount,
     unresolvedTotal: result.unresolvedIssues.length,
     latestIssues: result.unresolvedIssues.map(issue => ({ ...issue })),
+    findingsByRound: result.rounds.map(round => round.assessment.issues.length),
     revisionSummaries: result.rounds.map(round => round.repairSummary).filter((summary): summary is string => Boolean(summary)),
     updatedAt: new Date().toISOString()
   }
@@ -1847,8 +1934,6 @@ async function runPipeline() {
         }
         const relConflicts = checkRelationConsistency(canon)
         if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
-        // 明暗线校验（期 1 只进日志，不拦截、不触发修订轮——期 3 再定）
-        for (const v of checkPlotLines(canon)) pushLog(`明暗线校验⚠ ${v}`)
         const canonGrill = await runStoryCanonGrillLoop(canon, seed, bibleText)
         canon = canonGrill.artifact
         announceGrillOutcome('canon', saveGrillReport('canon', 3, canonGrill))
@@ -1877,6 +1962,13 @@ async function runPipeline() {
         if (state.value.mode === 'long') throw new Error(`故事 canon 失败（长篇不允许无 canon）：${e?.message || e}`)
         pushLog(`故事 canon 失败：${e?.message || e}（短篇降级：无 canon 继续）`)
       }
+    }
+
+    // canon 最终落定后统一检查：覆盖常规生成与 authored 预载入两条路径；续跑不重复计数。
+    if (state.value.canon && state.value.skillTelemetry.programGates.plotLine.checks === 0) {
+      const plotLineViolations = checkPlotLines(state.value.canon)
+      trackProgramGate('plotLine', plotLineViolations.length)
+      for (const violation of plotLineViolations) pushLog(`明暗线校验⚠ ${violation}`)
     }
 
     // 洞8：有角色卡后，注入的圣经文本去掉人物段（人物唯一权威=canon），
@@ -2237,7 +2329,9 @@ async function runPipeline() {
         // 章级小观点用一次即熄灭（留痕不删）——只熄灭真正进了本章 prompt 的那批
         state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
         // 章 pace 落地校验（漏洞5，确定性只警告不打回）：快章看对白密度，慢章看章尾强钩
-        for (const w of checkChapterPace(chapter.pace, written.body)) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
+        const paceWarnings = checkChapterPace(chapter.pace, written.body)
+        trackProgramGate('chapterPace', paceWarnings.length)
+        for (const w of paceWarnings) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
         // 章级动机审计（软肋②补丁，硬记录软处置）：行为是否服务动机/破底线/冲突单边工具人化
         try {
           streamClient.reset()
@@ -2252,14 +2346,26 @@ async function runPipeline() {
           }, 120_000, 'auto-motivation-audit')
           if (ma.success) {
             const mp = extractJsonFromText(filterThinkingContent(ma.content)) as any
-            const mIssues = Array.isArray(mp?.issues) ? mp.issues : []
-            for (const mi of mIssues.slice(0, 5)) pushLog(`第${i + 1}章动机审计⚠ [${mi.severity || '?'}]${(mi.who || '')}：${(mi.problem || '').slice(0, 50)}`)
+            if (mp && typeof mp === 'object') {
+              const mIssues = Array.isArray(mp.issues) ? mp.issues : []
+              trackProgramGate('motivationAudit', mIssues.length)
+              for (const mi of mIssues.slice(0, 5)) pushLog(`第${i + 1}章动机审计⚠ [${mi.severity || '?'}]${(mi.who || '')}：${(mi.problem || '').slice(0, 50)}`)
+            } else {
+              trackProgramGate('motivationAudit', 0, true)
+            }
+          } else {
+            trackProgramGate('motivationAudit', 0, true)
           }
-        } catch { /* 动机审计失败不挡管线 */ }
+        } catch {
+          trackProgramGate('motivationAudit', 0, true)
+          /* 动机审计失败不挡管线 */
+        }
         // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
         const leakLoc = locateVolume(i)
         const leakVol = state.value.volumes[leakLoc.volumeIndex]
-        for (const leak of findMaskLeaks(written.body, state.value.canon, state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)) pushLog(`第${i + 1}章遮罩泄露⚠ 暗线不可见侧片段「${leak}」出现在正文`)
+        const maskLeaks = findMaskLeaks(written.body, state.value.canon, state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)
+        trackProgramGate('maskLeak', maskLeaks.length)
+        for (const leak of maskLeaks) pushLog(`第${i + 1}章遮罩泄露⚠ 暗线不可见侧片段「${leak}」出现在正文`)
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 
@@ -2459,14 +2565,26 @@ async function runPipeline() {
       }
     }
 
-    state.value.phase = 'completed'
     state.value.completedAt = new Date().toISOString()
     state.value.progress = 1
     pushLog(`全书完成，共 ${state.value.chapters.length} 章`)
+    try {
+      const report = await generateSkillReport()
+      pushLog(`技能效果报告已生成：文风指纹 ${report.styleFingerprint.overallScore} 分，${report.alerts.length ? `发现 ${report.alerts.length} 项连续恶化` : '暂无连续恶化提示'}`)
+    } catch (error) {
+      state.value.skillReport = null
+      state.value.skillReportFile = undefined
+      pushLog(`技能效果报告生成失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    // 先保存报告并完成归档尝试，再切 completed，确保砚秋的完本播报不抢跑。
     await persistState()
     await mirrorToPublishingState()
-    await archiveToLibrary('完本')
-    pushLog('已写入出版工厂状态并归档进藏本书库，可去阅读器 / 精修工厂 继续处理')
+    state.value.completionArchiveStatus = await archiveToLibrary('完本', true) ? 'archived' : 'failed'
+    state.value.phase = 'completed'
+    pushLog(state.value.completionArchiveStatus === 'archived'
+      ? '已写入出版工厂状态并归档进藏本书库，可去阅读器 / 精修工厂 继续处理'
+      : '已写入出版工厂状态，但藏本归档失败；请按日志原因处理后重试')
+    await persistState()
   } catch (e: any) {
     // 过期管线的报错不许污染新一轮的状态
     if (stale()) return

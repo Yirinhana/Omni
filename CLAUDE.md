@@ -11,7 +11,7 @@
 > **⚡ 开工唯一入口：`GOAL.md`（2026-07-23 定稿）**——目标清单 G1-G8、硬规矩、
 > 验证基线、关键路径全在里面。Codex/agent 设目标直接引用该文件。
 
-### ⚡ 2026-07-23 Codex 交接：G1 拷问对抗循环已落地（目标版本 v0.9.0）
+### ⚡ 2026-07-23 Codex 交接：G1-G2 已落地（当前 v0.9.0，G2 目标版本 v0.9.1）
 
 - **G1 已完成**：`src/utils/grillLoop.ts` 是通用的“质疑者 → 构建者修补 → 质疑者复核”驱动。
   canon 最多 3 轮质疑/2 轮修订，卷纲最多 2 轮质疑/1 轮修订；干净才声明闭环。
@@ -26,9 +26,20 @@
   都能显示风险，砚秋会说明闭环轮数或失败原因。
 - **发布纪律修复**：`scripts/bump-version.mjs` 现在随 Cargo.toml 同步派生的 Cargo.lock，使用参数化
   git 调用，并自动写入 `Co-Authored-By: Kimi Code <noreply@moonshot.cn>` trailer，避免发布后脏树。
-- **验证证据**：`vue-tsc --noEmit` 通过；62 个测试文件/644 项 Vitest 全绿；Vite production 与
-  `cargo build --release` 通过；`src-tauri/target/release/novgen.exe` 已启动做桌面真机检查，主界面正常。
-- **下一步**：按 `GOAL.md` 做 G2 技能效果报告；G1 不要重写。OpenCode 只读交叉审查未发现高危问题。
+- **G2 已完成**：每本正常完结的书都会生成 `books/<bookId>/skill_report.json`，并维护
+  `books/skill_report_index.json`。报告包括主人语料口径的句长/段长/对白段/分隔符文风指纹、
+  遮罩泄露/章节节奏/人物动机/明暗线程序闸统计、拷问首轮发现与逐轮观察及修订闭环、试读打回率。
+- **不伪造缺失数据**：正式管线当前没有可计数的试读打回事件，报告明确写 `not-collected` 与
+  `rejectionRate: null`，绝不冒充 0%。程序闸失败只降低测量覆盖率，不算内容通过；拷问闭环率以
+  首轮问题为分母，不把同一问题跨轮重复出现算成多次修复。
+- **趋势只报警、不自改**：同一指标连续两本恶化时提示“该修技能了”；只记录书级分数与报告路径，
+  不自动修改技能。损坏或无法读取的趋势索引会保留原文件并跳过写入，不会静默重建覆盖。
+- **完本播报不抢跑**：报告先落盘、归档尝试完成后才切 `completed`；砚秋会区分归档成功与失败，
+  不再在归档尚未完成时声称“已归档”。`truth` 与 `mask.readerBlind` 仍未进入史官或技能报告。
+- **验证证据**：`vue-tsc --noEmit` 通过；63 个测试文件/654 项 Vitest 全绿；Vite production 与
+  `cargo build --release` 通过；当前源码的 `src-tauri/target/release/novgen.exe` 已启动做桌面真机检查，主界面正常。
+- **下一步**：按 `GOAL.md` 做 G3 伏笔计划表；G1/G2 不要重写。G2 的 OpenCode 免费模型只读复核
+  在 3 分钟无输出后超时，不能记作通过；本地类型、全量测试、构建和真机验证均已完成。
   `scratchpad/` 的未跟踪实验资产是既有用户/Claude 文件，本轮保持原样，勿清理或纳入提交。
 
 ### ⚡ 2026-07-22 状态定论（覆盖 07-21"待办"中已过时的项）
