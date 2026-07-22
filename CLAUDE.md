@@ -58,9 +58,8 @@
 - **待办（按优先级）**：叫停实测（已验证：闸上叫停立停；规划中叫停当前步骤收尾后停，idle 无失控——写作中途叫停语义同路径，未单独复现）→
   ~~多书并行设计稿~~（已出稿：docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md，
   三期实施：registry 地基→并行+任务面板→砚秋调度，实施前需公子过目）→ 明暗线期 3（对账交汇点核销+真书实测）→
-  **会话压缩+上下文窗口可视化**
-  （长观察入档截断已有雏形；要做：会话历史自动压缩策略 + UI 显示当前上下文窗口长度/占用，
-  参考 opencode/claude code 的 context 指示）。
+  **会话压缩**（可视化已落地：输入栏 contextUsage 实时指示 ⛁x.xk/窗口k+百分比，超80%警示色，
+  src/utils/contextBudget.ts；剩：会话历史自动压缩策略——压缩触发点/保留段策略定稿后实施）。
 - **藏书项目语义（2026-07-22 晚落地）**：完本播报带"备份到 GitHub 私库"选项；**删除=全删**
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；
   **归档=收起不删**（library_index 的 archived 标记，书架已归档折叠区可恢复）。
