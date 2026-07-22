@@ -1720,7 +1720,7 @@ async function runPipeline() {
         let volResult = await callVolumeArchitect(seed, profileText, bibleText)
         state.value.volumes = volResult.volumes
         // 卷层校验（弧状态相叠/不可逆变量/节奏带）+ 拷问官高危：有问题先让卷纲编剧修订一轮（漏洞2/4，最多一轮不循环），仍违规再进日志
-        const volViolations = checkVolumeGuardrails(volResult.volumes)
+        const volViolations = checkVolumeGuardrails(volResult.volumes, seed.targetChapters)
         const volGrillIssues = await grillVolumes(volResult.volumes, state.value.canon)
         const volGrillHighs = volGrillIssues.filter((i: any) => i?.severity === '高')
         if (volViolations.length || volGrillHighs.length) {
@@ -1731,7 +1731,7 @@ async function runPipeline() {
           try {
             const repaired = await callVolumeArchitectOnce(seed, profileText, bibleText, noteParts.join('\n'))
             assertOutlineCoverage(repaired.volumes.reduce((sum, v) => sum + v.chapters_target, 0), seed.targetChapters)
-            const left = checkVolumeGuardrails(repaired.volumes)
+            const left = checkVolumeGuardrails(repaired.volumes, seed.targetChapters)
             pushLog(`卷纲修订轮完成：程序校验违规 ${volViolations.length} → ${left.length} 处，拷问高危 ${volGrillHighs.length} 处已反馈修订`)
             for (const violation of left) pushLog(`卷纲校验⚠ ${violation}`)
             volResult = repaired

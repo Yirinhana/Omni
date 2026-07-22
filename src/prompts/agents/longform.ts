@@ -84,6 +84,7 @@ export function buildVolumeArchitectUserPrompt(opts: {
 - 基调：${opts.tone}
 - 主题：${opts.themes}
 - 目标总章数：${opts.targetChapters}
+- 卷数约束：预计 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷上下（每卷 4-8 章），各卷 chapters_target 之和必须贴近目标总章数（误差不超过 ±30%）。卷是节奏单元不是章节别名——${opts.targetChapters} 章的书绝不许拆成 ${opts.targetChapters} 卷，也不许给每卷虚报章数把总章数乘上去。
 ${profileBlock}${bibleBlock}
 
 请直接输出符合 schema 的卷纲 JSON。`

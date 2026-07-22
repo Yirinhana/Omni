@@ -43,7 +43,7 @@ export function buildCanonUserPrompt(opts: {
   seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; bible: string
 }): string {
   return `种子：${opts.seedSentence}
-题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}
+题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}（预计约 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷，每卷 4-8 章——pacingCurve 按卷分段、mysteries.revealBy 的卷号都不得超出这个预计卷数）
 ${opts.bible ? `已有设定圣经参考（只取世界规则/派系/物品，人物以你的角色卡为准）：\n${opts.bible}\n` : ''}
 请产出符合 schema 的 canon JSON，务必列全所有主次角色卡。`
 }

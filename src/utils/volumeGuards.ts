@@ -9,19 +9,22 @@ export interface VolumeGuardInput {
   arcState?: string
   pace?: 'fast' | 'slow' | 'mixed'
   irreversible?: string
+  chapters_target?: number
 }
 
 /** 连续同节奏卷数上限：fast/slow 连排都防（疲劳/拖沓），mixed 不限 */
 const MAX_CONSECUTIVE_SAME_PACE = 2
 
 /**
- * 卷纲三道护栏：
+ * 卷纲五道护栏：
  * ① 弧状态相叠——相邻卷 arcState 都必须非空且不雷同（第N卷开篇=第N-1卷弧状态，每卷必须把弧往前推）
  * ② 每卷必须有一个不可逆变量（地位/关系/能力/真相四选一，防中段塌陷）
  * ③ 节奏带——连续 fast 卷 ≤2、连续 slow 卷 ≤2
+ * ④ 规模不失真（传了 targetChapters 才核）：卷纲总章数不许超过目标的 130%——防"15 章的书拆成 15 卷×10 章=150 章"
+ * ⑤ 一卷不许只有一章（多卷书时）——卷是节奏单元，不是章节别名
  * 返回违规描述列表（空 = 全过）。
  */
-export function checkVolumeGuardrails(volumes: readonly VolumeGuardInput[]): string[] {
+export function checkVolumeGuardrails(volumes: readonly VolumeGuardInput[], targetChapters?: number): string[] {
   const violations: string[] = []
   const label = (v: VolumeGuardInput, i: number) => `第${v.number || i + 1}卷${v.title ? `《${v.title}》` : ''}`
 
@@ -65,6 +68,24 @@ export function checkVolumeGuardrails(volumes: readonly VolumeGuardInput[]): str
       // mixed / 未标注都会打断连排
       runPace = null
       runLen = 0
+    }
+  }
+
+  // ④ 规模不失真：卷纲总章数 vs 目标（>130% 即章/卷混淆）
+  if (targetChapters && targetChapters > 0) {
+    const total = volumes.reduce((s, v) => s + (v.chapters_target || 0), 0)
+    if (total > Math.ceil(targetChapters * 1.3)) {
+      violations.push(`卷纲总章数 ${total} 远超目标 ${targetChapters} 章（>${Math.ceil(targetChapters * 1.3)}）：章/卷规模混淆——压缩卷数或单卷章数，使总章数贴近目标`)
+    }
+  }
+
+  // ⑤ 一卷一章：多卷书里存在单卷不足 2 章
+  if (volumes.length > 1) {
+    for (let i = 0; i < volumes.length; i++) {
+      const ct = volumes[i].chapters_target || 0
+      if (ct > 0 && ct < 2) {
+        violations.push(`${label(volumes[i], i)}只有 ${ct} 章：卷是节奏单元不是章节别名，单卷至少 2 章（少了请并卷）`)
+      }
     }
   }
 

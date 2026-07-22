@@ -66,4 +66,21 @@ describe('checkVolumeGuardrails', () => {
   it('空卷纲返回空违规列表', () => {
     expect(checkVolumeGuardrails([])).toEqual([])
   })
+
+  it('规模失真：卷纲总章数超过目标 130% 被点名（15 章目标拆出 150 章）', () => {
+    const volumes = Array.from({ length: 15 }, (_, i) => vol(i + 1, { chapters_target: 10 }))
+    const v = checkVolumeGuardrails(volumes, 15)
+    expect(v.some(x => x.includes('150') && x.includes('15'))).toBe(true)
+    // 不超 130% 则不报
+    const ok = [vol(1, { chapters_target: 8 }), vol(2, { chapters_target: 8 })]
+    expect(checkVolumeGuardrails(ok, 15)).toEqual([])
+  })
+
+  it('一卷一章被点名（卷是节奏单元不是章节别名）', () => {
+    const volumes = [vol(1, { chapters_target: 1 }), vol(2, { chapters_target: 7 }), vol(3, { chapters_target: 7 })]
+    const v = checkVolumeGuardrails(volumes, 15)
+    expect(v.some(x => x.includes('第1卷') && x.includes('节奏单元'))).toBe(true)
+    // 单卷书不受此限
+    expect(checkVolumeGuardrails([vol(1, { chapters_target: 1 })], 1)).toEqual([])
+  })
 })
