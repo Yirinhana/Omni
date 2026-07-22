@@ -48,6 +48,10 @@ import {
   buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt
 } from '@/prompts/agents/canon'
 import {
+  buildGrillCanonSystemPrompt, buildGrillCanonUserPrompt,
+  buildGrillOutlineSystemPrompt, buildGrillOutlineUserPrompt
+} from '@/prompts/agents/griller'
+import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
   formatStudioProjectProfile,
@@ -141,12 +145,15 @@ export interface LongVolume {
 
 /** 超过此章数走长篇路径（两级大纲 + 世界状态 + 渐进式上下文） */
 export const LONG_FORM_THRESHOLD = (() => {
-  // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路，release 构建恒为 30
+  // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路
   if (import.meta.env.DEV) {
     const override = Number(localStorage.getItem('omni.dev.longformThreshold'))
     if (Number.isFinite(override) && override >= 3) return override
   }
-  return 30
+  // 0 = 全部书都走"长篇"管线：三层反推（终局反推 canon→卷弧状态→章双边冲突卡）+ 节奏带是
+  // 剧情质量的强制流程，不分长短（公子定调：什么模式都必须这么推，否则剧情质量不过关）。
+  // 短篇 acts 路径保留不再被选中。
+  return 0
 })()
 
 export interface AutoNovelChapter {
@@ -1159,6 +1166,46 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
   } catch { return { ok: true, issues: [] } }
 }
 
+/** 拷问官（grill-me 改编）：canon 定稿后逐支拷问，发现项进日志；失败不致命（不挡管线）。 */
+async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promise<void> {
+  try {
+    streamClient.reset()
+    const r = await streamClient.invokeStream('Auditor_Prime', {
+      system: buildGrillCanonSystemPrompt(),
+      messages: [{ role: 'user', content: buildGrillCanonUserPrompt(JSON.stringify(canon, null, 2), targetChapters) }],
+      temperature: 0.3, maxTokens: 6144
+    }, 180_000, 'auto-canon-grill')
+    if (!r.success) return
+    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
+    const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
+    if (issues.length) {
+      pushLog(`拷问官 canon 拷问发现 ${issues.length} 处：${issues.slice(0, 5).map((i: any) => `[${i.severity || '?'}]${(i.problem || '').slice(0, 40)}`).join('；')}`)
+    } else {
+      pushLog('拷问官 canon 拷问：六支全过（动机树/时间线/视角认知/代价链/伏笔闭环/节奏带）')
+    }
+  } catch { /* 拷问失败不挡管线 */ }
+}
+
+/** 拷问官：卷纲出稿后逐支拷问（弧状态相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）。 */
+async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<void> {
+  try {
+    streamClient.reset()
+    const r = await streamClient.invokeStream('Auditor_Prime', {
+      system: buildGrillOutlineSystemPrompt(),
+      messages: [{ role: 'user', content: buildGrillOutlineUserPrompt(JSON.stringify(volumes, null, 2), JSON.stringify(canon ? { endingPlan: canon.endingPlan, mysteries: canon.mysteries, villainPlan: canon.villainPlan } : {}, null, 2)) }],
+      temperature: 0.3, maxTokens: 6144
+    }, 180_000, 'auto-outline-grill')
+    if (!r.success) return
+    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
+    const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
+    if (issues.length) {
+      pushLog(`拷问官 卷纲拷问发现 ${issues.length} 处：${issues.slice(0, 5).map((i: any) => `[${i.severity || '?'}]${(i.problem || '').slice(0, 40)}`).join('；')}`)
+    } else {
+      pushLog('拷问官 卷纲拷问：六支全过（弧相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）')
+    }
+  } catch { /* 拷问失败不挡管线 */ }
+}
+
 /**
  * 洞1：中途登场角色达提级阈值 → 据其登场上下文补建完整角色卡并钉死。
  * 失败不致命（appearances 会继续涨，下一章自然重试）。
@@ -1540,7 +1587,7 @@ async function runPipeline() {
       }
       await persistState()
       // 砚秋驾驶模式：圣经出稿先停在她手里（她审阅、向公子呈现，advance_pipeline 才继续）
-      if (state.value.driver === 'agent' && bibleText) {
+      if (state.value.driver === 'agent' && state.value.approvalMode !== 'auto' && bibleText) {
         state.value.phase = 'awaiting-agent-step'
         await persistState()
         pushLog('驾驶模式：设定圣经出稿，等砚秋审阅放行')
@@ -1570,12 +1617,13 @@ async function runPipeline() {
         }
         const relConflicts = checkRelationConsistency(canon)
         if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
+        await grillStoryCanon(canon, seed.targetChapters)
         state.value.canon = canon
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
-        // 砚秋驾驶模式：canon 出稿先停在她手里
-        if (state.value.driver === 'agent') {
+        // 砚秋驾驶模式：canon 出稿先停在她手里（auto 不停车，里程碑播报）
+        if (state.value.driver === 'agent' && state.value.approvalMode !== 'auto') {
           state.value.phase = 'awaiting-agent-step'
           await persistState()
           pushLog('驾驶模式：故事圣经出稿，等砚秋审阅放行')
@@ -1611,6 +1659,7 @@ async function runPipeline() {
         state.value.volumes = volResult.volumes
         // 卷层校验（弧状态相叠/不可逆变量/节奏带）：违规只进日志观察，不阻断出稿
         for (const violation of checkVolumeGuardrails(volResult.volumes)) pushLog(`卷纲校验⚠ ${violation}`)
+        await grillVolumes(volResult.volumes, state.value.canon)
         state.value.outline = flattenLongOutline({
           title: volResult.title,
           premise: volResult.premise,
@@ -1624,8 +1673,8 @@ async function runPipeline() {
         state.value.totalChapters = totalPlanned
         pushLog(`卷纲完成：${state.value.volumes.length} 卷、目标 ${totalPlanned} 章`)
         await persistState()
-        // 砚秋驾驶模式：卷纲出稿先停在她手里
-        if (state.value.driver === 'agent') {
+        // 砚秋驾驶模式：卷纲出稿先停在她手里（auto 不停车，里程碑播报）
+        if (state.value.driver === 'agent' && state.value.approvalMode !== 'auto') {
           state.value.phase = 'awaiting-agent-step'
           await persistState()
           pushLog('驾驶模式：卷纲出稿，等砚秋审阅放行')
@@ -1652,8 +1701,8 @@ async function runPipeline() {
       pushLog(`大纲完成：${state.value.outline.acts.length} 卷、${flatCount} 章`)
       state.value.totalChapters = flatCount
       await persistState()
-      // 砚秋驾驶模式：大纲出稿先停在她手里
-      if (state.value.driver === 'agent') {
+      // 砚秋驾驶模式：大纲出稿先停在她手里（auto 不停车，里程碑播报）
+      if (state.value.driver === 'agent' && state.value.approvalMode !== 'auto') {
         state.value.phase = 'awaiting-agent-step'
         await persistState()
         pushLog('驾驶模式：大纲出稿，等砚秋审阅放行')
@@ -2266,7 +2315,7 @@ export function useAutoNovel() {
       volumeReview: options?.volumeReview ?? false,
       chapterReview: options?.chapterReview ?? false,
       driver: options?.driver ?? 'pipeline',
-      approvalMode: options?.approvalMode ?? 'step',
+      approvalMode: options?.approvalMode ?? state.value.approvalMode ?? 'step',
       // phase 会在 runPipeline 的第一步内根据是否有 bible 决定
       phase: 'building-world',
       startedAt: new Date().toISOString()
@@ -2387,7 +2436,8 @@ export function useAutoNovel() {
     await persistState()
     pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : mode === 'discuss' ? '只读讨论' : '完全访问（全自动）'}`)
     if (mode === 'auto') {
-      if (state.value.phase === 'awaiting-canon-review') await approveCanon()
+      if (state.value.phase === 'awaiting-agent-step') await resume()
+      else if (state.value.phase === 'awaiting-canon-review') await approveCanon()
       else if (state.value.phase === 'awaiting-volume-review') await approveVolume()
       else if (['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase)) await resume()
     }

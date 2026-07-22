@@ -28,7 +28,7 @@ export function buildCanonSystemPrompt(): string {
     "finalState": "终局画面：主角结局状态（到哪一步/凭什么）",
     "cost": "代价：主角为结局付出了什么",
     "conditionList": ["终局条件：大结局前必须集齐的条件，逐条列出（分配到各卷去集齐）"],
-    "pacingCurve": "全书节奏带，如：开局快-卷三蓄势慢-末卷爆发快"
+    "pacingCurve": "全书节奏带（按卷分段，卷数与后续卷纲一致），如：开局快-卷三蓄势慢-末卷爆发快"
   }
 }
 硬规矩：
