@@ -59,7 +59,12 @@
   ~~多书并行设计稿~~（已出稿：docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md，
   三期实施：registry 地基→并行+任务面板→砚秋调度，实施前需公子过目）→ 明暗线期 3（对账交汇点核销+真书实测）→
   **会话压缩**（可视化已落地：输入栏 contextUsage 实时指示 ⛁x.xk/窗口k+百分比，超80%警示色，
-  src/utils/contextBudget.ts；剩：会话历史自动压缩策略——压缩触发点/保留段策略定稿后实施）。
+  src/utils/contextBudget.ts，**按 concierge 当前模型动态取窗口**：deepseek-v4 全系/MiniMax-M3=1M
+  官方口径，M2.7=200K 保守；剩：会话历史自动压缩策略——压缩触发点/保留段策略定稿后实施）→
+  **项目会话隔离缺陷**（公子实测隔离没做好，待排查：chatIndex bookId 归属边界/新书开会话/
+  切换会话/删除级联遗留/右栏资产项目跟随，复现案例待补充）→
+  **SK-GRILL 合并 spec**（docs/superpowers/specs/2026-07-23-sk-grill-merge-spec.md：
+  拷问官升对抗循环 R1/伏笔计划表 R3/待决问题出口 R2/层级门控明文 R4，Codex 按此实施）。
 - **藏书项目语义（2026-07-22 晚落地）**：完本播报带"备份到 GitHub 私库"选项；**删除=全删**
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；
   **归档=收起不删**（library_index 的 archived 标记，书架已归档折叠区可恢复）。
