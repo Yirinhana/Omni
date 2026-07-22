@@ -32,6 +32,7 @@ import { stripContrastFrames } from '@/utils/aiTell'
 import { buildHiddenLineBlock, findEarlyLeaks } from '@/utils/hiddenLine'
 import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
+import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
@@ -228,6 +229,7 @@ export interface AutoNovelState {
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
+  endingConditions: Array<{ text: string; met: boolean; metAtChapter?: number }>   // 终局条件账本（漏洞1）：canon 定稿时从 conditionList 初始化，每卷收尾由 Auditor 核销
 }
 
 function createInitialState(): AutoNovelState {
@@ -258,7 +260,8 @@ function createInitialState(): AutoNovelState {
     approvalMode: 'step',
     volumeReview: false,
     chapterReview: false,
-    driver: 'pipeline'
+    driver: 'pipeline',
+    endingConditions: [],
   }
 }
 
@@ -279,7 +282,7 @@ let runSeq = 0
 const streamClient = useAgentStream()
 
 /** 故事 canon 注入块：拼进规划/写作 prompt，作为全书唯一权威事实。无 canon 返回空串。 */
-function canonPromptBlock(relevantText?: string): string {
+function canonPromptBlock(relevantText?: string, forWriting = false): string {
   const canon = state.value.canon
   if (!canon) return ''
   // 相关性注入（洞4）：给了本章文本就只注入其中提到的角色卡，否则注入全部主次卡
@@ -290,7 +293,8 @@ function canonPromptBlock(relevantText?: string): string {
       .map(c => c.name)
     if (relevantNames.length === 0) relevantNames = undefined
   }
-  const cardsBlock = formatCardsForPrompt(canon, relevantNames)
+  // forWriting=true（写正文）时剥掉反派真实计划：史官保持限知视角，不许看到反派底牌（E1）
+  const cardsBlock = formatCardsForPrompt(canon, relevantNames, { includeVillainPlan: !forWriting })
   const statusBlock = formatStatusForPrompt(state.value.canonStatus || {})
   // 批二：相关角色最近行动（行为连续性，动机不得无故反转）
   const actNames = relevantNames || canon.cards.map(c => c.name)
@@ -796,7 +800,8 @@ async function callVolumeArchitect(
 async function callVolumeArchitectOnce(
   seed: AutoNovelSeed,
   profileText: string,
-  bibleText: string
+  bibleText: string,
+  repairNote?: string
 ): Promise<{ title: string; premise: string; power_system?: string; volumes: LongVolume[] }> {
   streamClient.reset()
   const result = await streamClient.invokeStream('Architect', {
@@ -811,7 +816,7 @@ async function callVolumeArchitectOnce(
         targetChapters: seed.targetChapters,
         projectProfile: profileText,
         bible: canonPromptBlock() + bibleText
-      })
+      }) + (repairNote ? `\n\n${repairNote}` : '')
     }],
     temperature: 0.75,
     maxTokens: 16384
@@ -977,14 +982,14 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
   throw new Error(`故事 canon 两次尝试均失败：${lastErr}`)
 }
 
-async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string): Promise<StoryCanon> {
+async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repairNote?: string): Promise<StoryCanon> {
   streamClient.reset()
   const result = await streamClient.invokeStream('Architect', {
     system: buildCanonSystemPrompt(),
     messages: [{ role: 'user', content: buildCanonUserPrompt({
       seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
       themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
-    }) }],
+    }) + (repairNote ? `\n\n${repairNote}` : '') }],
     temperature: 0.7, maxTokens: 16384
   }, 600_000, 'auto-canon')
   if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
@@ -1167,7 +1172,7 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
 }
 
 /** 拷问官（grill-me 改编）：canon 定稿后逐支拷问，发现项进日志；失败不致命（不挡管线）。 */
-async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promise<void> {
+async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promise<any[]> {
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
@@ -1175,7 +1180,7 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
       messages: [{ role: 'user', content: buildGrillCanonUserPrompt(JSON.stringify(canon, null, 2), targetChapters) }],
       temperature: 0.3, maxTokens: 6144
     }, 180_000, 'auto-canon-grill')
-    if (!r.success) return
+    if (!r.success) return []
     const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
     const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
     if (issues.length) {
@@ -1183,11 +1188,12 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
     } else {
       pushLog('拷问官 canon 拷问：六支全过（动机树/时间线/视角认知/代价链/伏笔闭环/节奏带）')
     }
-  } catch { /* 拷问失败不挡管线 */ }
+    return issues
+  } catch { /* 拷问失败不挡管线 */ return [] }
 }
 
 /** 拷问官：卷纲出稿后逐支拷问（弧状态相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）。 */
-async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<void> {
+async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Promise<any[]> {
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
@@ -1195,7 +1201,7 @@ async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Pr
       messages: [{ role: 'user', content: buildGrillOutlineUserPrompt(JSON.stringify(volumes, null, 2), JSON.stringify(canon ? { endingPlan: canon.endingPlan, mysteries: canon.mysteries, villainPlan: canon.villainPlan } : {}, null, 2)) }],
       temperature: 0.3, maxTokens: 6144
     }, 180_000, 'auto-outline-grill')
-    if (!r.success) return
+    if (!r.success) return []
     const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
     const issues = Array.isArray(parsed?.issues) ? parsed.issues : []
     if (issues.length) {
@@ -1203,7 +1209,47 @@ async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Pr
     } else {
       pushLog('拷问官 卷纲拷问：六支全过（弧相叠/不可逆/暗线闭环/双边冲突/节奏带/卷间钩）')
     }
-  } catch { /* 拷问失败不挡管线 */ }
+    return issues
+  } catch { /* 拷问失败不挡管线 */ return [] }
+}
+
+/**
+ * 终局条件账本核销（漏洞1）：每卷写完调一次 Auditor_Prime，据本卷各章摘要
+ * 判定哪些终局条件在本卷新集齐（严格 JSON，只许从给定清单逐字选）。失败静默跳过。
+ */
+async function auditEndingConditions(finishedVolumeIndex: number): Promise<void> {
+  const list = state.value.endingConditions || []
+  const pending = list.filter(c => !c.met)
+  if (!pending.length) return
+  // 本卷覆盖的章节范围：按各卷实际章数累计定位
+  let start = 0
+  for (let v = 0; v < finishedVolumeIndex; v++) {
+    start += state.value.volumes[v]?.chapters?.length || state.value.volumes[v]?.chapters_target || 0
+  }
+  const vol = state.value.volumes[finishedVolumeIndex]
+  const volLen = vol?.chapters?.length || vol?.chapters_target || 0
+  const summaries = state.value.chapters.slice(start, start + volLen)
+    .map(c => `第${c.index + 1}章《${c.title}》：${c.summary || ''}`)
+    .join('\n')
+  if (!summaries) return
+  try {
+    streamClient.reset()
+    const r = await streamClient.invokeStream('Auditor_Prime', {
+      system: '你是终局条件核销员。据本卷各章摘要，判断给定的终局条件清单里哪些在本卷新集齐（剧情上已兑现，不是「快要兑现」）。只许从给定清单逐字选，不许发明或改写。输出严格 JSON：{ "newlyMet": ["条件原文..."] }，没有就给空数组。',
+      messages: [{ role: 'user', content: `【终局条件清单（尚未集齐）】\n${pending.map(c => `- ${c.text}`).join('\n')}\n\n【本卷（第 ${finishedVolumeIndex + 1} 卷）各章摘要】\n${summaries}` }],
+      temperature: 0.1, maxTokens: 2048
+    }, 120_000, 'auto-ending-audit')
+    if (!r.success) return
+    const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
+    const newlyMet: string[] = Array.isArray(parsed?.newlyMet) ? parsed.newlyMet.map(String) : []
+    const pendingTexts = new Set(pending.map(c => c.text))
+    const hits = newlyMet.filter(t => pendingTexts.has(t))
+    if (!hits.length) return
+    const atChapter = state.value.chapters.length
+    state.value.endingConditions = list.map(c => (!c.met && hits.includes(c.text)) ? { ...c, met: true, metAtChapter: atChapter } : c)
+    pushLog(`终局条件核销：第 ${finishedVolumeIndex + 1} 卷新集齐 ${hits.length} 条（${hits.map(t => t.slice(0, 30)).join('；')}）`)
+    await persistState()
+  } catch { /* 核销失败静默跳过：pending 仍在，下卷收尾再试 */ }
 }
 
 /**
@@ -1308,7 +1354,7 @@ async function callChronicler(
   const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
   if (motivationBlock) threeLayerParts.push(motivationBlock)
   const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''
-  const userMsg = canonPromptBlock(relevantText) + vpBlock + fsBlock + hlBlock + tlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  const userMsg = canonPromptBlock(relevantText, true) + vpBlock + fsBlock + hlBlock + tlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
@@ -1610,15 +1656,31 @@ async function runPipeline() {
       await persistState()
       pushLog('总设定师：前置定稿故事 canon（全部主次角色卡/动机/反派计划）…')
       try {
-        const canon = await buildStoryCanon(seed, bibleText)
+        let canon = await buildStoryCanon(seed, bibleText)
         const review = await reviewStoryCanon(canon)
         if (review.issues.length) {
           pushLog(`监制审表发现 ${review.issues.length} 处：${review.issues.slice(0, 3).map((i: any) => i.problem || i.where).join('；')}`)
         }
         const relConflicts = checkRelationConsistency(canon)
         if (relConflicts.length) pushLog(`关系图检出 ${relConflicts.length} 处矛盾：${relConflicts.slice(0, 3).map(c => `${c.subject}(${c.problem})`).join('；')}`)
-        await grillStoryCanon(canon, seed.targetChapters)
+        const canonGrillIssues = await grillStoryCanon(canon, seed.targetChapters)
+        // 漏洞4：拷问官高危发现 → 高危项作为修订意见让总设定师重修一轮（最多一轮，不循环）
+        const canonGrillHighs = canonGrillIssues.filter((i: any) => i?.severity === '高')
+        if (canonGrillHighs.length) {
+          const repairNote = `【拷问官上轮发现的高危漏洞，本次必须逐条修正】\n${canonGrillHighs.map((i: any) => `- ${i.problem || ''}${i.fix ? `（建议：${i.fix}）` : ''}`).join('\n')}`
+          try {
+            const repaired = await buildStoryCanonOnce(seed, bibleText, repairNote)
+            const afterIssues = await grillStoryCanon(repaired, seed.targetChapters)
+            const afterHighs = afterIssues.filter((i: any) => i?.severity === '高').length
+            pushLog(`拷问官高危自动修订：修订前 ${canonGrillHighs.length} 处高危 → 修订后 ${afterHighs} 处`)
+            canon = repaired
+          } catch (e: any) {
+            pushLog(`canon 高危修订轮失败（沿用首稿）：${e?.message || e}`)
+          }
+        }
         state.value.canon = canon
+        // 终局条件账本初始化（漏洞1）：全部未集齐，之后每卷收尾由 Auditor 核销
+        state.value.endingConditions = (canon.endingPlan?.conditionList || []).map(text => ({ text, met: false }))
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
@@ -1655,11 +1717,30 @@ async function runPipeline() {
         state.value.progress = 0
         await persistState()
         pushLog('长篇模式：卷纲编剧起手…')
-        const volResult = await callVolumeArchitect(seed, profileText, bibleText)
+        let volResult = await callVolumeArchitect(seed, profileText, bibleText)
         state.value.volumes = volResult.volumes
-        // 卷层校验（弧状态相叠/不可逆变量/节奏带）：违规只进日志观察，不阻断出稿
-        for (const violation of checkVolumeGuardrails(volResult.volumes)) pushLog(`卷纲校验⚠ ${violation}`)
-        await grillVolumes(volResult.volumes, state.value.canon)
+        // 卷层校验（弧状态相叠/不可逆变量/节奏带）+ 拷问官高危：有问题先让卷纲编剧修订一轮（漏洞2/4，最多一轮不循环），仍违规再进日志
+        const volViolations = checkVolumeGuardrails(volResult.volumes)
+        const volGrillIssues = await grillVolumes(volResult.volumes, state.value.canon)
+        const volGrillHighs = volGrillIssues.filter((i: any) => i?.severity === '高')
+        if (volViolations.length || volGrillHighs.length) {
+          // 修订意见：程序校验违规 + 拷问官高危漏洞，一起喂给卷纲编剧重出一轮
+          const noteParts: string[] = []
+          if (volViolations.length) noteParts.push(`【上轮卷纲的程序校验违规，本次必须逐条修正】\n${volViolations.map(v => `- ${v}`).join('\n')}`)
+          if (volGrillHighs.length) noteParts.push(`【拷问官上轮发现的高危漏洞，本次必须逐条修正】\n${volGrillHighs.map((i: any) => `- ${i.problem || ''}${i.fix ? `（建议：${i.fix}）` : ''}`).join('\n')}`)
+          try {
+            const repaired = await callVolumeArchitectOnce(seed, profileText, bibleText, noteParts.join('\n'))
+            assertOutlineCoverage(repaired.volumes.reduce((sum, v) => sum + v.chapters_target, 0), seed.targetChapters)
+            const left = checkVolumeGuardrails(repaired.volumes)
+            pushLog(`卷纲修订轮完成：程序校验违规 ${volViolations.length} → ${left.length} 处，拷问高危 ${volGrillHighs.length} 处已反馈修订`)
+            for (const violation of left) pushLog(`卷纲校验⚠ ${violation}`)
+            volResult = repaired
+            state.value.volumes = repaired.volumes
+          } catch (e: any) {
+            pushLog(`卷纲修订轮失败（沿用首稿）：${e?.message || e}`)
+            for (const violation of volViolations) pushLog(`卷纲校验⚠ ${violation}`)
+          }
+        }
         state.value.outline = flattenLongOutline({
           title: volResult.title,
           premise: volResult.premise,
@@ -2000,6 +2081,8 @@ async function runPipeline() {
         state.value.progress = (i + 1) / state.value.totalChapters
         // 章级小观点用一次即熄灭（留痕不删）——只熄灭真正进了本章 prompt 的那批
         state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
+        // 章 pace 落地校验（漏洞5，确定性只警告不打回）：快章看对白密度，慢章看章尾强钩
+        for (const w of checkChapterPace(chapter.pace, written.body)) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 
@@ -2180,11 +2263,16 @@ async function runPipeline() {
       }
 
       // 卷间停靠：本卷最后一章写完且开了检阅，就停下等放行（agent 或旧 UI 的"继续"）
-      if (written && isLong && state.value.approvalMode !== 'auto' && state.value.volumeReview) {
+      if (written && isLong) {
         const locEnd = locateVolume(i)
         const vol = state.value.volumes[locEnd.volumeIndex]
         const volLen = vol.chapters?.length || vol.chapters_target
-        if (shouldGateAfterChapter(locEnd.positionInVolume, volLen, i, state.value.totalChapters, true)) {
+        // 终局条件账本核销（漏洞1）：本卷最后一章写完，所有模式都跑（不止停靠模式）
+        if (volLen > 0 && locEnd.positionInVolume === volLen - 1) {
+          await auditEndingConditions(locEnd.volumeIndex)
+        }
+        if (state.value.approvalMode !== 'auto' && state.value.volumeReview
+          && shouldGateAfterChapter(locEnd.positionInVolume, volLen, i, state.value.totalChapters, true)) {
           state.value.phase = 'awaiting-volume-review'
           await persistState()
           pushLog(`第 ${locEnd.volumeIndex + 1} 卷《${vol.title}》完卷，停靠等待检阅`)

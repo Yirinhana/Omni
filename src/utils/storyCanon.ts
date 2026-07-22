@@ -139,8 +139,9 @@ export function deadCharacters(status: StoryStatus): string[] {
   return Object.entries(status).filter(([, s]) => s.aliveState === '死').map(([name]) => name)
 }
 
-/** 把（相关）角色卡格式化进 prompt。relevantNames 为空则输出全部主次卡摘要 */
-export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[]): string {
+/** 把（相关）角色卡格式化进 prompt。relevantNames 为空则输出全部主次卡摘要。
+ *  includeVillainPlan=false 时不追加【反派真实计划】——写正文的史官保持限知视角，看不到反派底牌 */
+export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[], opts?: { includeVillainPlan?: boolean }): string {
   let cards = canon.cards
   if (relevantNames && relevantNames.length) {
     const want = new Set(relevantNames.map(s => s.trim()))
@@ -162,7 +163,7 @@ export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[]
       parts.push(lines.join('\n'))
     }
   }
-  if (canon.villainPlan?.truePlan) parts.push(`【反派真实计划·唯一】\n${canon.villainPlan.who}：${canon.villainPlan.truePlan}`)
+  if (opts?.includeVillainPlan !== false && canon.villainPlan?.truePlan) parts.push(`【反派真实计划·唯一】\n${canon.villainPlan.who}：${canon.villainPlan.truePlan}`)
   return parts.join('\n\n')
 }
 

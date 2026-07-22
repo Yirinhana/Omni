@@ -1922,6 +1922,16 @@ function startPhaseWatcher() {
     push({ role: 'note', text: detail, fromSystem: true, tool: { name, status: 'ok', detail, files } })
   }
 
+  // 终局条件进度（漏洞1）：有精确账本（canon 定稿后逐卷由 Auditor 核销）用精确值，
+  // 否则退回"已写章数/总章数"近似并注明
+  function endingProgress(s: typeof ctl.state.value) {
+    const ledger = s.endingConditions || []
+    if (ledger.length) return { gatheredApprox: ledger.filter(c => c.met).length, total: ledger.length, approximate: false }
+    const total = s.canon?.endingPlan?.conditionList?.length || 0
+    if (!total || !s.totalChapters) return undefined
+    return { gatheredApprox: Math.min(total, Math.round(total * s.chapters.length / s.totalChapters)), total, approximate: true }
+  }
+
   watch(() => ctl.state.value.phase, async (p, prev) => {
     if (p === prev) return
     const s = ctl.state.value
@@ -1999,14 +2009,9 @@ function startPhaseWatcher() {
           nextVolume: next
             ? { number: s.currentVolumeIndex + 2, title: next.title, opening: next.opening, climax: next.climax, hook_to_next: next.hook_to_next }
             : undefined,
-          // 卷间对账（三层反推架构）：弧状态承诺 / 终局条件进度（近似）/ 不可逆变量 / 卷纲校验警告
+          // 卷间对账（三层反推架构）：弧状态承诺 / 终局条件进度 / 不可逆变量 / 卷纲校验警告
           arcCheck: vol ? { promisedArcState: vol.arcState, irreversible: vol.irreversible } : undefined,
-          endingConditionProgress: (() => {
-            const total = s.canon?.endingPlan?.conditionList?.length || 0
-            if (!total || !s.totalChapters) return undefined
-            // world_state 推不出精确进度，先按"已写章节数/总章数"近似并在汇报里注明
-            return { gatheredApprox: Math.min(total, Math.round(total * s.chapters.length / s.totalChapters)), total, approximate: true }
-          })(),
+          endingConditionProgress: endingProgress(s),
           paceWarnings: checkVolumeGuardrails(s.volumes),
           openForeshadows: fsCur
             ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
@@ -2060,6 +2065,36 @@ function startPhaseWatcher() {
       fromSystem: true,
       tool: { name: n <= 3 || isFinal ? `史官落笔·第 ${n} 章` : `史官落笔·五章一报`, status: 'ok', detail, files: ['auto_novel_state.json', 'publishing_state.json'] }
     })
+  })
+
+  // 漏洞3：auto 模式没有 awaiting-volume-review 闸，卷末对账也要报——
+  // currentVolumeIndex 递增 = 上一卷已写完。注意 off-by-one：闸分支里 currentVolumeIndex
+  // 指向刚完成的卷，而这里 new 值已递增，完成的卷要用 prev。
+  watch(() => ctl.state.value.currentVolumeIndex, async (n, prev) => {
+    const s = ctl.state.value
+    if (s.approvalMode !== 'auto' || n <= prev) return
+    const vol = s.volumes[prev]
+    if (!vol) return
+    const next = s.volumes[prev + 1]
+    // 与 awaiting-volume-review 分支同一套对账内容，以里程碑 note 推送（非 assistant 气泡、无 options 按钮）
+    const fsCur = await readCurrentBookForeshadows()
+    const detail = buildVolumeReport({
+      volumeNumber: prev + 1,
+      volumeTitle: vol.title,
+      chaptersWritten: s.chapters.length,
+      totalChapters: s.totalChapters,
+      lastSummaries: s.chapters.slice(-3).map(c => c.summary).filter(Boolean),
+      nextVolume: next
+        ? { number: prev + 2, title: next.title, opening: next.opening, climax: next.climax, hook_to_next: next.hook_to_next }
+        : undefined,
+      arcCheck: { promisedArcState: vol.arcState, irreversible: vol.irreversible },
+      endingConditionProgress: endingProgress(s),
+      paceWarnings: checkVolumeGuardrails(s.volumes),
+      openForeshadows: fsCur
+        ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
+        : undefined
+    })
+    push({ role: 'note', text: detail, fromSystem: true, tool: { name: `第 ${prev + 1} 卷完卷对账`, status: 'ok', detail, files: ['auto_novel_state.json'] } })
   })
 }
 

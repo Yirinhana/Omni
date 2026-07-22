@@ -84,6 +84,15 @@ describe('formatCardsForPrompt', () => {
     expect(formatCardsForPrompt(sample(), ['不相关'])).not.toContain('厄瑞斯')
     expect(formatCardsForPrompt(sample(), ['厄瑞斯'])).toContain('厄瑞斯')
   })
+  it('includeVillainPlan:false 时不输出反派真实计划（写正文视角限知），默认仍带', () => {
+    const c = sample()
+    c.villainPlan = { who: '厄瑞斯·断罪', truePlan: '献祭全城开神门' }
+    expect(formatCardsForPrompt(c)).toContain('献祭全城开神门')
+    const t = formatCardsForPrompt(c, undefined, { includeVillainPlan: false })
+    expect(t).not.toContain('反派真实计划')
+    expect(t).not.toContain('献祭全城开神门')
+    expect(t).toContain('厄瑞斯')  // 角色卡本身照常注入
+  })
 })
 
 describe('stripBibleCharacterSection', () => {
