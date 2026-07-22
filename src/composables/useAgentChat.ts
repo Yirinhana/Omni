@@ -29,6 +29,7 @@ import { SerialTaskQueue } from '@/utils/serialTaskQueue'
 import { exportCurrentBookToKbMirror } from '@/utils/kbExport'
 import { FORESHADOW_FILE, addForeshadow, payoffForeshadow, dropForeshadow, openForeshadows, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
 import { formatSkillReportSummary } from '@/utils/skillReport'
+import { formatAuthorDecisionGate, hasPendingAuthorDecisions, type DecisionGateLike } from '@/utils/grillDecisions'
 
 export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
@@ -124,6 +125,42 @@ let watcherStarted = false
 let activeTurnId = 0
 const persistenceQueue = new SerialTaskQueue()
 const chatStream = useAgentStream()
+
+type DecisionScope = 'canon' | 'outline'
+
+function pendingDecisionReport(report: DecisionGateLike | undefined): DecisionGateLike | null {
+  return hasPendingAuthorDecisions(report) ? report || null : null
+}
+
+function decisionGateOptions(scope: DecisionScope): AgentQuickOption[] {
+  return [
+    { label: '采纳推荐并继续', send: `__resolve_grill_recommended:${scope}__` },
+    { label: '我要改', send: `__edit_grill_decisions:${scope}__` }
+  ]
+}
+
+function decisionGateBlock(report: DecisionGateLike | undefined): string {
+  const pending = pendingDecisionReport(report)
+  return pending ? `\n\n${formatAuthorDecisionGate(pending.authorDecisions || [])}` : ''
+}
+
+function presentPendingDecisionGate(scope: DecisionScope, report: DecisionGateLike, intro: string): void {
+  push({
+    role: 'assistant',
+    fromSystem: true,
+    text: `${intro}${decisionGateBlock(report)}`,
+    options: decisionGateOptions(scope)
+  })
+}
+
+function pendingDecisionScopeForState(s: ReturnType<typeof useAutoNovel>['state']['value']): DecisionScope | null {
+  if (s.phase === 'awaiting-canon-review') return pendingDecisionReport(s.grillReports?.canon) ? 'canon' : null
+  if (s.phase === 'awaiting-outline-review') return pendingDecisionReport(s.grillReports?.outline) ? 'outline' : null
+  if (s.phase !== 'awaiting-agent-step') return null
+  if (s.volumes.length && pendingDecisionReport(s.grillReports?.outline)) return 'outline'
+  if (s.canon && pendingDecisionReport(s.grillReports?.canon)) return 'canon'
+  return null
+}
 
 /** 抽卡结果：draw_chapter 执行成功后写入，AgentStudio 弹窗监听它非空即弹出。选用/放弃后调用方负责清空。 */
 export const drawResult = ref<{ chapterIndex: number; candidates: Array<{ body: string; summary: string }> } | null>(null)
@@ -681,6 +718,12 @@ async function runAgentTurn(
         const approvalText = [...messages.value].reverse().find(m => m.role === 'user')?.text.trim() || ''
         if (/^(可以|行|好|好的|继续|继续吧|点头|放行|推进|过|嗯|没问题|看了，?可以)/.test(approvalText)) {
           const gatePhase = auto().state.value.phase
+          const pendingScope = pendingDecisionScopeForState(auto().state.value)
+          if (pendingScope) {
+            const report = auto().state.value.grillReports?.[pendingScope]
+            if (report) presentPendingDecisionGate(pendingScope, report, '这层还有必须由你确认的根本取舍，暂时不能直接放行。')
+            return
+          }
           if (gatePhase === 'awaiting-agent-step') {
             // 确定性推进 + 把产物摘要交回给她审阅呈现（执行不靠她，呈现还是她的）
             const outcome = await runToolAndLog({ name: 'advance_pipeline', args: {} })
@@ -1124,6 +1167,9 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     case 'advance_pipeline':
       return await advancePipeline()
     case 'approve_canon':
+      if (pendingDecisionReport(ctl.state.value.grillReports?.canon)) {
+        return { observation: '故事圣经还有待决问题，不能直接放行。请先让公子采纳暂定推荐，或完成自定义修改。' }
+      }
       await ctl.approveCanon()
       return { observation: '故事圣经已放行，管线继续' }
     case 'approve_volume':
@@ -1317,6 +1363,14 @@ async function advancePipeline(): Promise<ActionOutcome> {
   const s = ctl.state.value
   if (!s.seed) return { observation: '还没发车——先 set_seed 落种子、公子确认后再驾驶' }
   if (s.phase === 'completed') return { observation: '全书已完成，无步可进' }
+  const pendingScope = pendingDecisionScopeForState(s)
+  if (pendingScope) {
+    const report = s.grillReports?.[pendingScope]
+    if (report) {
+      presentPendingDecisionGate(pendingScope, report, '质量门已收拢出需要公子确认的根本取舍，确认前这一步不再往下走。')
+      return { observation: '待决问题已一次性呈现，等待公子选择。', options: decisionGateOptions(pendingScope) }
+    }
+  }
   if (['writing-chapters', 'expanding-volume', 'paused', 'awaiting-chapter-review', 'awaiting-volume-review'].includes(s.phase)) {
     return { observation: `大方向阶段已驾驶完毕，史官正在连续写正文（已写 ${s.chapters.length}/${s.totalChapters} 章）。你盯着里程碑播报监工即可；公子插话返工随时接。` }
   }
@@ -1344,6 +1398,11 @@ async function advancePipeline(): Promise<ActionOutcome> {
   if (cur.phase === 'awaiting-agent-step') {
     if (!before.canon && after.canon && cur.canon) {
       const c = cur.canon
+      const pending = pendingDecisionReport(cur.grillReports?.canon)
+      if (pending) {
+        presentPendingDecisionGate('canon', pending, `故事圣经已出稿：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}\n拷问质量门已完成，但有根本取舍需要公子确认。`)
+        return { observation: '故事圣经待决问题已呈现，确认前不推进卷纲。', options: decisionGateOptions('canon') }
+      }
       return { observation: `故事圣经已出稿：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}\n你审一遍：人物、动机、结局走向对不对味？要改用 update_canon；满意就向公子呈现要点，公子点头后 advance_pipeline 继续出大纲。`, followUp: true }
     }
     if (!before.outline && after.outline) {
@@ -1351,6 +1410,11 @@ async function advancePipeline(): Promise<ActionOutcome> {
       const digest = isLong
         ? cur.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）`).join('；')
         : (cur.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('；')
+      const pending = pendingDecisionReport(cur.grillReports?.outline)
+      if (pending) {
+        presentPendingDecisionGate('outline', pending, `卷纲已出稿，共 ${cur.totalChapters} 章：${digest}\n拷问质量门已完成，但有根本取舍需要公子确认。`)
+        return { observation: '卷纲待决问题已呈现，确认前史官不开写。', options: decisionGateOptions('outline') }
+      }
       return { observation: `大纲已出稿，共 ${cur.totalChapters} 章：${digest}\n你审一遍节奏与钩子，要调整直接说（长篇未开写的卷用 update_volume_outline）；公子点头后 advance_pipeline，史官就开写了。`, followUp: true }
     }
     return { observation: '设定圣经已出稿（全文在右侧资产栏「设定圣经」，可直接编辑）。你审一遍：题材味、规则、钩子对不对？要改让公子直接说；满意就向他呈现要点，公子点头后 advance_pipeline 继续定故事圣经。', followUp: true }
@@ -1898,10 +1962,15 @@ async function reparentChats(fromBookId: string, toBookId: string | null): Promi
 /** 圣经停靠态下按指令 LLM 改写 canon，写回后仍需用户放行。 */
 async function rewriteCanon(instruction: string): Promise<string> {
   const ctl = auto()
-  if (ctl.state.value.phase !== 'awaiting-canon-review') {
+  const s = ctl.state.value
+  const atAgentCanonGate = s.phase === 'awaiting-agent-step'
+    && !!s.canon
+    && !s.outline
+    && s.volumes.length === 0
+  if (s.phase !== 'awaiting-canon-review' && !atAgentCanonGate) {
     return '当前不在圣经停靠态。对后续剧情的要求应改用 inject_viewpoint'
   }
-  const canon = ctl.state.value.canon
+  const canon = s.canon
   if (!canon) return '当前没有故事圣经可改'
   chatStream.reset()
   const r = await chatStream.invokeStream('concierge', {
@@ -1991,14 +2060,21 @@ function startPhaseWatcher() {
   function grillGateDetail(s: typeof ctl.state.value, scope: 'canon' | 'outline'): string {
     const report = s.grillReports?.[scope]
     if (!report) return ''
-    if (report.converged) return `\n拷问质量门：${report.rounds} 轮质疑、${report.repairs} 轮修订后闭环。`
-    if (report.unresolvedHigh > 0) {
+    let quality: string
+    if (report.converged) quality = `\n拷问质量门：${report.rounds} 轮质疑、${report.repairs} 轮修订后闭环。`
+    else if (report.unresolvedHigh > 0) {
       const reason = report.stopReason === 'repair-failed'
         ? '构建者修订失败'
         : report.stopReason === 'critic-failed' ? '拷问复核失败' : '达到轮数上限'
-      return `\n【高危】拷问质量门${reason}：未闭环高危 ${report.unresolvedHigh} 处（共 ${report.unresolvedTotal} 处发现）。`
+      quality = `\n【高危】拷问质量门${reason}：未闭环高危 ${report.unresolvedHigh} 处（共 ${report.unresolvedTotal} 处发现）。`
+    } else quality = `\n拷问质量门达到轮数上限：仍有 ${report.unresolvedTotal} 处非高危发现，报告已留档。`
+    if (report.authorDecisions?.length && report.decisionResolution) {
+      const resolution = report.decisionResolution.mode === 'auto-recommended'
+        ? '完全访问已由构建者与拷问顾问按暂定推荐落定'
+        : report.decisionResolution.mode === 'recommended' ? '公子已采纳暂定推荐' : '公子已按自定义修改定稿'
+      quality += `\n根本取舍 ${report.authorDecisions.length} 项：${resolution}。`
     }
-    return `\n拷问质量门达到轮数上限：仍有 ${report.unresolvedTotal} 处非高危发现，报告已留档。`
+    return quality
   }
 
   watch(() => ctl.state.value.phase, async (p, prev) => {
@@ -2023,13 +2099,14 @@ function startPhaseWatcher() {
     // ── 闸停靠播报 ──
     if (p === 'awaiting-canon-review') {
       const c = s.canon
+      const pending = pendingDecisionReport(s.grillReports?.canon)
       push({
         role: 'assistant',
         fromSystem: true,
         text: c
-          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}${grillGateDetail(s, 'canon')}\n要改哪里直接说；没问题就放行。`
-          : `故事圣经定稿了，停靠等你过目。${grillGateDetail(s, 'canon')}\n没问题就放行。`,
-        options: [{ label: '通过，继续', send: '__approve_canon__' }]
+          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}${grillGateDetail(s, 'canon')}${decisionGateBlock(s.grillReports?.canon)}\n${pending ? '先处理上面的根本取舍。' : '要改哪里直接说；没问题就放行。'}`
+          : `故事圣经定稿了，停靠等你过目。${grillGateDetail(s, 'canon')}${decisionGateBlock(s.grillReports?.canon)}\n${pending ? '先处理上面的根本取舍。' : '没问题就放行。'}`,
+        options: pending ? decisionGateOptions('canon') : [{ label: '通过，继续', send: '__approve_canon__' }]
       })
     } else if (p === 'awaiting-bible-review') {
       push({
@@ -2043,11 +2120,14 @@ function startPhaseWatcher() {
       const outlineDigest = isLongMode
         ? s.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）：${(v.opening || '').slice(0, 40)}`).join('\n')
         : (s.outline?.acts || []).map((a, i) => `卷 ${i + 1}《${a.title}》${a.chapters.length} 章`).join('\n')
+      const pending = isLongMode ? pendingDecisionReport(s.grillReports?.outline) : null
       push({
         role: 'assistant',
         fromSystem: true,
-        text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}${isLongMode ? grillGateDetail(s, 'outline') : ''}\n要调整直接说；没问题就放行开写。`,
-        options: [{ label: '通过，开写', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
+        text: `${isLongMode ? '卷纲' : '大纲'}出稿了，共 ${s.totalChapters} 章，停靠等公子过目：\n${outlineDigest}${isLongMode ? grillGateDetail(s, 'outline') : ''}${isLongMode ? decisionGateBlock(s.grillReports?.outline) : ''}\n${pending ? '先处理上面的根本取舍。' : '要调整直接说；没问题就放行开写。'}`,
+        options: pending
+          ? decisionGateOptions('outline')
+          : [{ label: '通过，开写', send: '__approve_step__' }, { label: '切换全自动', send: '把权限切成完全访问，后面别停了' }]
       })
     } else if (p === 'awaiting-chapter-review') {
       const ch = s.chapters[s.chapters.length - 1]
@@ -2381,9 +2461,57 @@ async function clickOption(opt: AgentQuickOption) {
     push({ role: 'note', text: '已停止：管线在当前章收尾后停下（停靠态则立即停止）。章节与进度都在，想续写或开新书随时说' })
     return
   }
+  if (opt.send.startsWith('__edit_grill_decisions:')) {
+    const scope = opt.send.slice('__edit_grill_decisions:'.length, -2)
+    if (scope !== 'canon' && scope !== 'outline') {
+      push({ role: 'note', text: '待决问题按钮格式无效，未执行任何操作' })
+      return
+    }
+    const report = ctl.state.value.grillReports?.[scope]
+    if (!report || !pendingDecisionReport(report)) {
+      push({ role: 'note', text: '这批待决问题已经处理或按钮已过期' })
+      return
+    }
+    push({
+      role: 'assistant',
+      fromSystem: true,
+      text: `好，你来定。请把下面各项想改成什么一次说清，砚秋会用 ${scope === 'canon' ? 'update_canon' : 'update_volume_outline'} 真正改进工件；全部改完后再点“修改完成，按我的版本继续”。${decisionGateBlock(report)}`,
+      options: [{ label: '修改完成，按我的版本继续', send: `__resolve_grill_custom:${scope}__` }]
+    })
+    return
+  }
+  if (opt.send.startsWith('__resolve_grill_recommended:') || opt.send.startsWith('__resolve_grill_custom:')) {
+    const recommended = opt.send.startsWith('__resolve_grill_recommended:')
+    const prefix = recommended ? '__resolve_grill_recommended:' : '__resolve_grill_custom:'
+    const scope = opt.send.slice(prefix.length, -2)
+    if (scope !== 'canon' && scope !== 'outline') {
+      push({ role: 'note', text: '待决问题按钮格式无效，未执行任何操作' })
+      return
+    }
+    const beforePhase = ctl.state.value.phase
+    const resolved = await ctl.resolveGrillDecisions(scope, recommended ? 'recommended' : 'user-edited')
+    if (!resolved.ok) {
+      push({
+        role: 'assistant',
+        fromSystem: true,
+        text: `${resolved.message}。${recommended ? '请重新打开当前质量门。' : '请先让砚秋修改工件，或直接编辑资产文件。'}`,
+        options: recommended ? undefined : [{ label: '修改完成，按我的版本继续', send: `__resolve_grill_custom:${scope}__` }]
+      })
+      return
+    }
+    if (beforePhase === 'awaiting-canon-review') await ctl.approveCanon()
+    else if (beforePhase === 'awaiting-outline-review' || beforePhase === 'awaiting-agent-step') await ctl.resume()
+    push({ role: 'note', text: `${resolved.message}，质量门已放行，管线继续` })
+    return
+  }
   if (opt.send === '__approve_canon__') {
     if (ctl.state.value.phase !== 'awaiting-canon-review') {
       push({ role: 'note', text: '当前不在停靠态，这个按钮可能已过期' })
+      return
+    }
+    const pending = pendingDecisionReport(ctl.state.value.grillReports?.canon)
+    if (pending) {
+      presentPendingDecisionGate('canon', pending, '故事圣经还有必须先确认的根本取舍，不能直接放行。')
       return
     }
     await ctl.approveCanon()
@@ -2402,6 +2530,12 @@ async function clickOption(opt: AgentQuickOption) {
   if (opt.send === '__approve_step__') {
     if (!['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(ctl.state.value.phase)) {
       push({ role: 'note', text: '当前不在停靠态，这个按钮可能已过期' })
+      return
+    }
+    const pendingScope = pendingDecisionScopeForState(ctl.state.value)
+    if (pendingScope) {
+      const report = ctl.state.value.grillReports?.[pendingScope]
+      if (report) presentPendingDecisionGate(pendingScope, report, '当前质量门还有必须先确认的根本取舍，不能直接放行。')
       return
     }
     await ctl.resume()

@@ -9,10 +9,20 @@ const GRILL_RULES = `拷问规则（grill-me 纪律）：
 - 每个问题先在工件里找答案；找不到、答非所问、或答案互相打架，才记为发现项。
 - 发现项必须引用工件原文做证据（哪张卡、哪条条件、哪卷哪句），不许空泛批评。
 - 不分青红皂白夸"整体不错"是失职；没有问题也要逐支说明"此支已验，依据是什么"。
+- 另找出当前工件里虽然自洽、但没有用户既定要求可推导且会改变全书根基的选择，只能属于：世界观底层逻辑、角色核心动机、剧情重大分支、设定矛盾取舍。把它们放进 authorDecisions，不算 issues，也不妨碍质量门闭环。
+- 感情线节奏、爽虐配比、打脸频率、钩子设计、平台市场取向一律由构建者按番茄调性自决，禁止放进 authorDecisions。
+- 每条 authorDecision 给 2-3 个互斥方案；recommendedOption 必须逐字等于某个 option.label，且必须是当前工件已经采用的暂定选择，不能推荐一个尚未写进工件的方案。
 - 输出：严格 JSON，禁止 markdown，直接以 { 开头。
 { "ok": true|false,
   "branches": [ {"branch":"分支名", "verdict":"通过|有疑点", "evidence":"依据一句"} ],
-  "issues": [ {"severity":"高|中|低", "branch":"所属分支", "where":"涉及卡/卷/条件", "problem":"一句话", "fix":"建议改法"} ] }`
+  "issues": [ {"severity":"高|中|低", "branch":"所属分支", "where":"涉及卡/卷/条件", "problem":"一句话", "fix":"建议改法"} ],
+  "authorDecisions": [ {
+    "category":"world-rule|core-motivation|major-branch|setting-conflict",
+    "question":"需要作者确认的一句话问题",
+    "options":[{"label":"互斥方案名", "tradeoff":"采用后的真实代价"}],
+    "recommendedOption":"当前工件已采用的 option.label 原文",
+    "reason":"顾问为何暂定这一项"
+  } ] }`
 
 export function buildGrillCanonSystemPrompt(): string {
   return `你是听雪庐拷问官。你的活不是审错别字，是拿问题清单把故事 canon 拷问一遍——它答不上来的地方，就是写正文时一定会塌的地方。

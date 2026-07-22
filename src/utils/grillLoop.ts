@@ -8,10 +8,28 @@ export interface GrillIssue {
   fix?: string
 }
 
+export type AuthorDecisionCategory = 'world-rule' | 'core-motivation' | 'major-branch' | 'setting-conflict'
+
+export interface AuthorDecisionOption {
+  readonly label: string
+  readonly tradeoff: string
+}
+
+/** 只供作者确认的重大取舍；推荐项必须已经体现在当前工件里。 */
+export interface AuthorDecision {
+  readonly id: string
+  readonly category: AuthorDecisionCategory
+  readonly question: string
+  readonly options: readonly AuthorDecisionOption[]
+  readonly recommendedOption: string
+  readonly reason: string
+}
+
 export interface GrillAssessment {
   ok: boolean
   valid: boolean
   issues: GrillIssue[]
+  authorDecisions?: AuthorDecision[]
   error?: string
 }
 
@@ -33,6 +51,7 @@ export interface GrillLoopResult<T> {
   stopReason: GrillStopReason
   unresolvedIssues: GrillIssue[]
   unresolvedHighCount: number
+  authorDecisions: AuthorDecision[]
 }
 
 export interface GrillRepairContext {
@@ -53,6 +72,51 @@ export interface GrillLoopOptions<T> {
 function compact(value: unknown, max = 280): string {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
   return text.length > max ? `${text.slice(0, max)}...` : text
+}
+
+const DECISION_CATEGORIES: Record<string, AuthorDecisionCategory> = {
+  'world-rule': 'world-rule', '世界观底层逻辑': 'world-rule',
+  'core-motivation': 'core-motivation', '角色核心动机': 'core-motivation',
+  'major-branch': 'major-branch', '剧情重大分支': 'major-branch',
+  'setting-conflict': 'setting-conflict', '设定矛盾取舍': 'setting-conflict'
+}
+
+const PLATFORM_TUNING_RE = /平台|市场|番茄|感情线节奏|爽虐|打脸频率|打脸|钩子设计|留存|追读|章尾钩子/i
+
+function decisionId(category: AuthorDecisionCategory, question: string): string {
+  const text = `${category}:${question}`
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `decision-${(hash >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/** 白名单收口：平台调性由构建者自决，不允许借 authorDecisions 上抛给作者。 */
+export function normalizeAuthorDecision(value: unknown): AuthorDecision | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const category = DECISION_CATEGORIES[compact(raw.category, 40)]
+  const question = compact(raw.question)
+  const recommendedOption = compact(raw.recommendedOption, 120)
+  const reason = compact(raw.reason)
+  if (!category || !question || !recommendedOption || !reason) return null
+  const options = Array.isArray(raw.options)
+    ? raw.options.map(option => {
+      if (!option || typeof option !== 'object') return null
+      const item = option as Record<string, unknown>
+      const label = compact(item.label, 120)
+      const tradeoff = compact(item.tradeoff)
+      return label && tradeoff ? { label, tradeoff } : null
+    }).filter((option): option is AuthorDecisionOption => option !== null)
+    : []
+  const uniqueOptions = options.filter((option, index) => options.findIndex(item => item.label === option.label) === index)
+  if (uniqueOptions.length < 2 || uniqueOptions.length > 3) return null
+  if (!uniqueOptions.some(option => option.label === recommendedOption)) return null
+  const allText = [question, recommendedOption, reason, ...uniqueOptions.flatMap(option => [option.label, option.tradeoff])].join(' ')
+  if (PLATFORM_TUNING_RE.test(allText)) return null
+  return { id: decisionId(category, question), category, question, options: uniqueOptions, recommendedOption, reason }
 }
 
 export function isHighRiskIssue(issue: GrillIssue): boolean {
@@ -82,13 +146,17 @@ export function parseGrillAssessment(value: unknown): GrillAssessment {
   const issues = Array.isArray(raw.issues)
     ? raw.issues.map(normalizeGrillIssue).filter((issue): issue is GrillIssue => issue !== null)
     : []
+  const authorDecisions = Array.isArray(raw.authorDecisions)
+    ? raw.authorDecisions.map(normalizeAuthorDecision).filter((decision): decision is AuthorDecision => decision !== null)
+    : []
   if (raw.ok === false && issues.length === 0) {
-    return { ok: false, valid: false, issues: [], error: '拷问官声明未通过，却没有给出可执行的发现项' }
+    return { ok: false, valid: false, issues: [], authorDecisions, error: '拷问官声明未通过，却没有给出可执行的发现项' }
   }
   return {
     ok: raw.ok === true || (raw.ok !== false && issues.length === 0),
     valid: true,
-    issues
+    issues,
+    authorDecisions
   }
 }
 
@@ -110,6 +178,7 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
   const rounds: GrillRound[] = []
   let artifact = options.initial
   let repairs = 0
+  let authorDecisions: AuthorDecision[] = []
 
   for (let round = 1; round <= maxRounds; round++) {
     let assessment: GrillAssessment
@@ -120,9 +189,12 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
         ok: false,
         valid: false,
         issues: [],
+        authorDecisions: [],
         error: error instanceof Error ? error.message : String(error)
       }
     }
+
+    if (assessment.valid) authorDecisions = [...(assessment.authorDecisions || [])]
 
     const record: GrillRound = {
       round,
@@ -141,7 +213,8 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
         repairs,
         stopReason: 'clean',
         unresolvedIssues: [],
-        unresolvedHighCount: 0
+        unresolvedHighCount: 0,
+        authorDecisions
       }
     }
 
@@ -157,7 +230,8 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
         repairs,
         stopReason: assessment.valid ? 'max-rounds' : 'critic-failed',
         unresolvedIssues,
-        unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length
+        unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length,
+        authorDecisions
       }
     }
 
@@ -172,6 +246,8 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
     try {
       artifact = await options.repair(artifact, context)
       repairs += 1
+      // 工件已变化，上一稿的作者取舍可能失效；只信下一轮有效复核重新给出的列表。
+      authorDecisions = []
     } catch (error) {
       const failure = executionIssue(
         `第 ${round} 轮构建者修订失败：${error instanceof Error ? error.message : String(error)}`,
@@ -186,7 +262,8 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
         repairs,
         stopReason: 'repair-failed',
         unresolvedIssues,
-        unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length
+        unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length,
+        authorDecisions
       }
     }
   }

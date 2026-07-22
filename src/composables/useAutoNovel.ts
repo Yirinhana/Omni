@@ -39,11 +39,19 @@ import {
   parseGrillAssessment,
   runGrillLoop,
   type GrillAssessment,
+  type AuthorDecision,
   type GrillIssue,
   type GrillLoopResult,
   type GrillScope,
   type GrillStopReason
 } from '@/utils/grillLoop'
+import {
+  fingerprintDecisionArtifact,
+  hasPendingAuthorDecisions,
+  resolveDecisionGate,
+  type DecisionResolution,
+  type DecisionResolutionMode
+} from '@/utils/grillDecisions'
 import {
   SKILL_REPORT_INDEX_FILE,
   attachSkillRegressionAlerts,
@@ -251,6 +259,11 @@ export interface GrillGateReport {
   latestIssues: GrillIssue[]
   findingsByRound: number[]
   revisionSummaries: string[]
+  /** 只含四类作者不可替代的根本取舍；平台调性已在解析层过滤。 */
+  authorDecisions?: AuthorDecision[]
+  /** 质量门结束时工件指纹；“按我的版本”必须检测到真实变化。 */
+  artifactFingerprint?: string
+  decisionResolution?: DecisionResolution
   updatedAt: string
 }
 
@@ -1489,6 +1502,17 @@ function logRepairSummary(label: string, round: number, issues: readonly GrillIs
 }
 
 function saveGrillReport<T>(scope: GrillScope, maxRounds: number, result: GrillLoopResult<T>): GrillGateReport {
+  const now = new Date().toISOString()
+  const artifactWithVolumes = result.artifact as unknown as { volumes?: unknown }
+  const artifactForFingerprint = scope === 'outline'
+    && result.artifact && typeof result.artifact === 'object'
+    && Array.isArray(artifactWithVolumes.volumes)
+    ? artifactWithVolumes.volumes
+    : result.artifact
+  const decisions = result.authorDecisions.map(decision => ({
+    ...decision,
+    options: decision.options.map(option => ({ ...option }))
+  }))
   const report: GrillGateReport = {
     scope,
     converged: result.converged,
@@ -1502,13 +1526,23 @@ function saveGrillReport<T>(scope: GrillScope, maxRounds: number, result: GrillL
     latestIssues: result.unresolvedIssues.map(issue => ({ ...issue })),
     findingsByRound: result.rounds.map(round => round.assessment.issues.length),
     revisionSummaries: result.rounds.map(round => round.repairSummary).filter((summary): summary is string => Boolean(summary)),
-    updatedAt: new Date().toISOString()
+    authorDecisions: decisions,
+    artifactFingerprint: fingerprintDecisionArtifact(artifactForFingerprint),
+    decisionResolution: decisions.length && state.value.approvalMode === 'auto'
+      ? { mode: 'auto-recommended', at: now }
+      : undefined,
+    updatedAt: now
   }
   state.value.grillReports = { ...(state.value.grillReports || {}), [scope]: report }
   return report
 }
 
 function announceGrillOutcome(label: string, report: GrillGateReport): void {
+  if (report.authorDecisions?.length) {
+    pushLog(report.decisionResolution?.mode === 'auto-recommended'
+      ? `完全访问：${label}有 ${report.authorDecisions.length} 项根本取舍，由构建者与拷问顾问按暂定推荐落定并留痕`
+      : `${label}有 ${report.authorDecisions.length} 项根本取舍需要作者定夺，已收拢到质量门一次呈现`)
+  }
   if (report.converged) {
     pushLog(`拷问官 ${label} 对抗闭环：${report.rounds} 轮质疑、${report.repairs} 轮修订后通过`)
     return
@@ -1561,7 +1595,8 @@ async function runVolumeGrillLoop(
       return {
         ok: false,
         valid: true,
-        issues: [...modelAssessment.issues, ...guardIssues, ...criticFailure]
+        issues: [...modelAssessment.issues, ...guardIssues, ...criticFailure],
+        authorDecisions: modelAssessment.valid ? modelAssessment.authorDecisions : []
       }
     },
     repair: async (_artifact, context) => {
@@ -2825,6 +2860,11 @@ export function useAutoNovel() {
 
   async function resume() {
     if (!state.value.seed) return
+    const pendingScope = pendingDecisionScopeForPhase()
+    if (pendingScope) {
+      pushLog(`待决问题尚未处理：${pendingScope === 'canon' ? '故事圣经' : '卷纲'}不能放行`)
+      return
+    }
     // 会话内暂停：主循环还活着（running=true），清标志放行即可，
     // 不能走下面的 runPipeline（会叠出第二条管线）
     if (running.value) {
@@ -2887,6 +2927,10 @@ export function useAutoNovel() {
   // 修 v1 覆盖 bug：重新读取 story_canon.json（用户可能手改过），不再用内存旧值覆盖它。
   async function approveCanon() {
     if (state.value.phase !== 'awaiting-canon-review' || running.value) return
+    if (hasPendingAuthorDecisions(state.value.grillReports?.canon)) {
+      pushLog('待决问题尚未处理：故事圣经不能放行')
+      return
+    }
     try {
       const raw = await readSharedFile(CANON_FILE)
       if (raw && raw.trim() && raw.trim() !== '{}') {
@@ -2928,6 +2972,11 @@ export function useAutoNovel() {
       state.value.reviewCanon = false
       state.value.volumeReview = false
       state.value.chapterReview = false
+      for (const scope of ['canon', 'outline'] as const) {
+        if (hasPendingAuthorDecisions(state.value.grillReports?.[scope])) {
+          await resolveGrillDecisions(scope, 'auto-recommended')
+        }
+      }
     }
     await persistState()
     pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : mode === 'discuss' ? '只读讨论' : '完全访问（全自动）'}`)
@@ -3076,6 +3125,53 @@ export function useAutoNovel() {
     finally { running.value = false }
   }
 
+  function currentDecisionArtifact(scope: GrillScope): unknown {
+    return scope === 'canon' ? state.value.canon : state.value.volumes
+  }
+
+  function pendingDecisionScopeForPhase(): GrillScope | null {
+    if (state.value.phase === 'awaiting-canon-review') {
+      return hasPendingAuthorDecisions(state.value.grillReports?.canon) ? 'canon' : null
+    }
+    if (state.value.phase === 'awaiting-outline-review') {
+      return hasPendingAuthorDecisions(state.value.grillReports?.outline) ? 'outline' : null
+    }
+    if (state.value.phase !== 'awaiting-agent-step') return null
+    if (state.value.volumes.length > 0 && hasPendingAuthorDecisions(state.value.grillReports?.outline)) return 'outline'
+    if (state.value.canon && hasPendingAuthorDecisions(state.value.grillReports?.canon)) return 'canon'
+    return null
+  }
+
+  async function resolveGrillDecisions(
+    scope: GrillScope,
+    mode: DecisionResolutionMode
+  ): Promise<{ ok: boolean; message: string }> {
+    const report = state.value.grillReports?.[scope]
+    if (scope === 'canon' && mode === 'user-edited') {
+      try {
+        const raw = await readSharedFile(CANON_FILE)
+        const edited = raw?.trim() ? JSON.parse(raw) as StoryCanon : null
+        if (edited && Array.isArray(edited.cards)) state.value.canon = edited
+      } catch { /* 文件未改或无法解析时继续用内存工件，指纹闸会拒绝假修改 */ }
+    }
+    const currentFingerprint = fingerprintDecisionArtifact(currentDecisionArtifact(scope))
+    const result = resolveDecisionGate(report, mode, currentFingerprint)
+    if (!result.ok || !result.resolution || !report) {
+      return { ok: false, message: result.error || '待决问题处理失败' }
+    }
+    const label = scope === 'canon' ? '故事圣经' : '卷纲'
+    state.value.grillReports = {
+      ...(state.value.grillReports || {}),
+      [scope]: { ...report, decisionResolution: result.resolution, updatedAt: result.resolution.at }
+    }
+    await persistState()
+    const wording = mode === 'recommended'
+      ? '已采纳暂定推荐'
+      : mode === 'user-edited' ? '已按作者修改后的工件定稿' : '完全访问已按构建者与顾问的暂定推荐自动定稿'
+    pushLog(`${label}待决问题：${wording}（${report.authorDecisions?.length || 0} 项）`)
+    return { ok: true, message: `${label}${wording}` }
+  }
+
   return {
     state: readonly(state),
     isRunning,
@@ -3098,6 +3194,7 @@ export function useAutoNovel() {
     setVolumeReview,
     setChapterReview,
     setApprovalMode,
+    resolveGrillDecisions,
     authorSetting,
     deriveCanonFromProse,
     packageBook,
