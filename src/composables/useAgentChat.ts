@@ -617,18 +617,26 @@ async function runAgentTurn(
         // 种子来源：她本轮回复 + 最近几条她的发言 + 最近一条公子原话
         // （真机实测：她常只说"这便落种"，三要素全在公子那条原话里）
         const lastUserText = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
-        const seedSource = [turn.reply, lastUserText, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
-        const seedDraft = synthesizeSeedFromText(seedSource)
-        if (seedDraft) {
-          const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
-          if (outcome.seedDraft) {
-            messages.value = messages.value.map(m => {
-              const last = [...messages.value].reverse().find(x => x.role === 'assistant')
-              return m.id === last?.id ? { ...m, seedDraft: outcome.seedDraft } : m
-            })
+        // 开书意图必须出自公子本条原话——否则从她的旧回复里合成种子，闲话一句就把当前书换掉
+        // （真机事故：管线停靠时公子说"在吗"，兜底从旧聊记录合成种子执行 set_seed，书被重开且全程无反馈）
+        const OPEN_BOOK_INTENT = /开[一本]*新书|开书|写[一本]*书|落[个下]?种|一句话故事|直接落种/
+        if (OPEN_BOOK_INTENT.test(lastUserText)) {
+          const seedSource = [turn.reply, lastUserText, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
+          const seedDraft = synthesizeSeedFromText(seedSource)
+          if (seedDraft) {
+            const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
+            if (outcome.seedDraft) {
+              const lastAssistant = [...messages.value].reverse().find(x => x.role === 'assistant')
+              if (lastAssistant) {
+                messages.value = messages.value.map(m => m.id === lastAssistant.id ? { ...m, seedDraft: outcome.seedDraft } : m)
+              } else {
+                // 她的原话被仪式性过滤了：种子卡不能跟着沉底——补一条带卡气泡，让公子看见书被落了
+                push({ role: 'assistant', text: '种子小女子替公子落好了，过目无误便发车：', seedDraft: outcome.seedDraft })
+              }
+            }
             void persistChat()
+            return
           }
-          return
         }
       }
 
