@@ -10,10 +10,12 @@ export interface ContextUsage {
 
 /** 各模型上下文窗口（公称值；拿不准的按保守填，后面实测再校准） */
 export const MODEL_CONTEXT_LIMITS: Record<string, number> = {
-  'deepseek-v4-flash': 128_000,
-  'deepseek-v4-pro': 128_000,
-  'MiniMax-M3': 200_000,   // 保守估，MiniMax 官方窗口待实测校准
-  'MiniMax-M2.7': 200_000
+  // 官方文档口径：DeepSeek V4 全系 1M 标配（api-docs.deepseek.com/news/news260424）；
+  // MiniMax-M3 官方 1M（minimaxi.com/blog/minimax-m3，保底 512K）
+  'deepseek-v4-flash': 1_000_000,
+  'deepseek-v4-pro': 1_000_000,
+  'MiniMax-M3': 1_000_000,
+  'MiniMax-M2.7': 200_000   // 上一代，官方窗口未见 1M 口径，保守取 200K
 }
 export const DEFAULT_CONTEXT_LIMIT = 128_000
 

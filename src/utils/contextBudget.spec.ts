@@ -23,6 +23,6 @@ describe('contextBudget', () => {
 
   it('已知模型用其窗口', () => {
     const u = estimateContextUsage([], { model: 'deepseek-v4-flash' })
-    expect(u.limit).toBe(128_000)
+    expect(u.limit).toBe(1_000_000)
   })
 })
