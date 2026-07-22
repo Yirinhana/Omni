@@ -814,10 +814,9 @@ async function runAgentTurn(
     }
     recentActionKeys.push(actionKey)
 
-    // 检查 reply 是否只是工具执行的前缀/仪式废话（"我这就去搜索""公子稍候""见谅这便补上"），
-    // 是则不单独推送 assistant 消息——动作与结果由工具卡呈现，她的事后总结才会出现
-    const isToolPrefixReply = /^(我|小女子)?(这|这就|马上|即刻|这就去|这就来)?(去|来)?(搜|查|读|找|看|搜一下|查一下|读一下|看一下|去搜|去查|去读|去找|去看|搜索|查询|读取|查找|查看)/.test(turn.reply.trim())
-    if (!isToolPrefixReply && !isCeremonyReply(turn.reply) && turn.reply.trim()) {
+    // 她的原话一律上屏（2026-07-22 真机事故：短回复带"这便"被仪式腔规则压掉，公子只看见工具卡看不见人，
+    // 且回复不进历史→旧指令在她上下文里永远"未应答"→每句话都被她重新执行一次 set_seed）
+    if (turn.reply.trim()) {
       push({ role: 'assistant', text: turn.reply, options: turn.options })
     }
     const outcome = await runToolAndLog(turn.action, externalPolicy)
