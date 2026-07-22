@@ -84,6 +84,7 @@ export function buildVolumeReport(r: VolumeReportInput): string {
     lines.push(`- 高潮：${r.nextVolume.climax}`)
     lines.push(`- 卷末钩子：${r.nextVolume.hook_to_next}`)
     lines.push('说"继续"放行；想调整下一卷直接讲，我来改卷纲。')
+    lines.push(`路径假释：第 ${r.nextVolume.number} 卷的弧状态是当前最佳猜测不是铁律——若本卷走向给出了更好的路线，可提议改道（update_volume_outline），前提：本卷不可逆变量已落地、终局条件进度不倒退；改道会记入路径假释台账备查。`)
   } else {
     lines.push('这是最后一卷，全书到此完成。')
   }

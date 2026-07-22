@@ -223,6 +223,8 @@ export interface AutoNovelState {
   canon: StoryCanon | null
   canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
+  /** 路径假释台账：卷间对账时的卷纲改道记录（终点不动，路线可改，改道留痕） */
+  arcRevisions: Array<{ volumeNumber: number; at: string; instruction: string; prevArcState?: string; newArcState?: string }>
   viewpoints: Viewpoint[]   // 小观点注入：软约束，随作用范围进 prompt，全留痕
   reviewCanon: boolean   // 起手表单开关：写正文前先看故事圣经
   approvalMode: 'step' | 'auto' | 'discuss'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动, discuss=只读讨论(她只聊不动手，gate 视同 step)
@@ -255,6 +257,7 @@ function createInitialState(): AutoNovelState {
     canon: null,
     canonStatus: {},
     canonActions: [],
+    arcRevisions: [],
     viewpoints: [],
     reviewCanon: false,
     approvalMode: 'step',
@@ -2562,9 +2565,16 @@ export function useAutoNovel() {
 
   // 改还没开写的卷的卷纲。clearChapters=true 会清掉已展开章纲让 lazy 展开按新卷纲重做，
   // 但已在写/写过的卷禁止清（会与已写正文错位）。
+  /** 路径假释：记录一次卷纲改道（卷间对账时砚秋/公子发起），进状态台账+操作日志。 */
+  async function recordArcRevision(entry: { volumeNumber: number; instruction: string; prevArcState?: string; newArcState?: string }): Promise<void> {
+    state.value.arcRevisions = [...(state.value.arcRevisions || []), { ...entry, at: new Date().toISOString() }]
+    await persistState()
+    pushLog(`路径假释：第 ${entry.volumeNumber} 卷卷纲改道——${entry.instruction.slice(0, 60)}${entry.newArcState ? `（新弧状态：${entry.newArcState.slice(0, 40)}）` : ''}`)
+  }
+
   async function updateVolume(
     volumeNumber: number,
-    patch: Partial<Pick<LongVolume, 'title' | 'opening' | 'midpoint' | 'climax' | 'hook_to_next' | 'key_characters' | 'key_conflicts'>>,
+    patch: Partial<Pick<LongVolume, 'title' | 'opening' | 'midpoint' | 'climax' | 'hook_to_next' | 'key_characters' | 'key_conflicts' | 'arcState' | 'pace' | 'irreversible' | 'hiddenBeat'>>,
     clearChapters = false
   ): Promise<boolean> {
     // 会话内暂停（phase === 'paused'）时主循环还在 pause 的 busy-wait 里睡着，
@@ -2689,6 +2699,7 @@ export function useAutoNovel() {
     updateChapterContent,
     undoChapter,
     updateVolume,
+    recordArcRevision,
     pause,
     cancel,
     reset,

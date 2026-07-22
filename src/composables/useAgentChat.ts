@@ -1905,7 +1905,7 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
   const { chapters: _drop, ...outlineOnly } = vol as LongVolume
   chatStream.reset()
   const r = await chatStream.invokeStream('concierge', {
-    system: '你是卷纲编辑。给你一卷的卷纲 JSON 和一条修改指令，输出修改后的完整 JSON：字段名保持不变（number/title/chapters_target/opening/midpoint/climax/hook_to_next/key_characters/key_conflicts），只改指令涉及的内容。不要输出任何解释文字。',
+    system: '你是卷纲编辑。给你一卷的卷纲 JSON 和一条修改指令，输出修改后的完整 JSON：字段名保持不变（number/title/chapters_target/opening/midpoint/climax/hook_to_next/hiddenBeat/arcState/pace/irreversible/key_characters/key_conflicts），只改指令涉及的内容；三层反推字段（arcState 弧状态/pace 节奏/irreversible 不可逆变量/hiddenBeat 暗线任务）指令没点到的一律原样保留。不要输出任何解释文字。',
     messages: [{ role: 'user', content: `【卷纲 JSON】\n${JSON.stringify(outlineOnly, null, 2)}\n\n【修改指令】${instruction}` }],
     temperature: 0.3,
     maxTokens: 8192
@@ -1919,10 +1919,24 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
     midpoint: String(parsed.midpoint ?? vol.midpoint),
     climax: String(parsed.climax ?? vol.climax),
     hook_to_next: String(parsed.hook_to_next ?? vol.hook_to_next),
+    // 三层字段：指令没点到就原样保留（此前改写会把它们整个丢掉——弧状态/不可逆一丢，卷校验全瞎）
+    hiddenBeat: typeof parsed.hiddenBeat === 'string' && parsed.hiddenBeat.trim() ? parsed.hiddenBeat.trim() : vol.hiddenBeat,
+    arcState: typeof parsed.arcState === 'string' && parsed.arcState.trim() ? parsed.arcState.trim() : vol.arcState,
+    pace: parsed.pace === 'fast' || parsed.pace === 'slow' || parsed.pace === 'mixed' ? parsed.pace : vol.pace,
+    irreversible: typeof parsed.irreversible === 'string' && parsed.irreversible.trim() ? parsed.irreversible.trim() : vol.irreversible,
     key_characters: Array.isArray(parsed.key_characters) ? parsed.key_characters.map(String) : [...vol.key_characters],
     key_conflicts: Array.isArray(parsed.key_conflicts) ? parsed.key_conflicts.map(String) : [...vol.key_conflicts]
   }, true)
-  return ok ? `第 ${volumeNumber} 卷卷纲已更新（章纲会按新卷纲重新展开）。向用户复述关键改动` : '卷纲更新被拒绝（该卷可能已在写作）'
+  // 路径假释留痕：终点不动、路线可改，但改道必须进台账（auto 模式备查 / step 模式对账可见）
+  if (ok) {
+    await ctl.recordArcRevision({
+      volumeNumber,
+      instruction,
+      prevArcState: vol.arcState,
+      newArcState: (typeof parsed.arcState === 'string' && parsed.arcState.trim() && parsed.arcState.trim() !== vol.arcState) ? parsed.arcState.trim() : undefined
+    })
+  }
+  return ok ? `第 ${volumeNumber} 卷卷纲已更新（章纲会按新卷纲重新展开；改道已记入路径假释台账）。向用户复述关键改动与改道理由` : '卷纲更新被拒绝（该卷可能已在写作）'
 }
 
 /** 管线相位变化 → 主理人主动开口（确定性模板，零 LLM 成本）。
