@@ -852,6 +852,9 @@ async function runAgentTurn(
     // 她这轮摆了选择卡（present_options）：链条必须停下等公子选——
     // 不能给了选项又替公子做主往下跑（真机实测她给三条路然后自己开着走）
     if (turn.options.length) return
+    // 工具结果带确认选项（cancel_pipeline/delete 类确认流）同理：选项已出，链条停下等公子点——
+    // 继续跑只会让她把同一番话再说一遍（真机实测 #30/#31 完全相同的两条相邻气泡）
+    if (outcome.options?.length) return
 
     // agent 主循环：只要有 action 就继续，直到 LLM 不再调用工具
     // followUp 类工具：用结果作为下轮 observation 继续
