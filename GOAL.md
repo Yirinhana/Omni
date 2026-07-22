@@ -1,0 +1,87 @@
+# GOAL.md — NovGen 下一阶段总目标（Codex 直接以此设目标）
+
+> 2026-07-23 定稿。本文件是**唯一入口**：读完它即可开工，不必先读其它文档。
+> 细节 spec 只在需要时按指引翻。
+
+## 0. 项目一句话
+
+NovGen（听雪庐）：Windows 桌面应用（Tauri+Vue），主理人"砚秋"是自主 agent，
+目标产品形态 = 网文界的 Claude Code/Codex——自主规划、自主写书、指挥子代理。
+仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.8.9）。
+
+## 1. 硬规矩（违反即返工）
+
+1. **任何代码修改前后都 git 提交并走 `node scripts/bump-version.mjs <major|minor|patch> "说明"`**
+   （语义化版本+自动打 tag vX.Y.Z；不许手改 Cargo.toml 版本号；push 必须用户明说）。
+2. 验证基线：`node_modules/.bin/vue-tsc.cmd --noEmit` 零错误 + `node_modules/.bin/vitest.cmd run` 全绿
+   （当前 61 文件 636 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
+3. **truth 与 mask.readerBlind 永不进史官（写正文模型）上下文**——明暗线红线。
+4. 真机验证：前端改动必须 `vite build && cargo build --release` 并重启
+   `src-tauri/target/release/novgen.exe`（release 嵌 dist；exe 压缩资产，grep 二进制验不了版本）。
+5. commit 消息 conventional 前缀+中文说明，尾行 `Co-Authored-By: Kimi Code <noreply@moonshot.cn>`。
+
+## 2. 目标清单（按实施顺序，做完一项打一项）
+
+### G1 拷问官升级为对抗循环（质量核心）
+现状：`grillStoryCanon`/`grillVolumes`（src/composables/useAutoNovel.ts）单次问答+最多一轮修订，
+修订稿解析失败就沿用首稿（漏洞留在 canon，真机已发生）。
+目标：质疑者→构建者修补→质疑者复核的循环；收敛=质疑者声明"无明显漏洞"或轮尽
+（canon≤3 轮、卷纲≤2 轮）；每轮修订说明进日志；轮尽未闭环：step 模式必须停靠让公子定夺，
+auto 模式放行但操作日志红标"未闭环高危 N 处"。
+
+### G2 技能效果度量基线（先度量后迭代，防自改失控）
+每本真书跑完自动产出 `books/<id>/skill_report.json`：
+文风指纹吻合度（句长/段长/对白段占比/分隔符密度，对照 scratchpad/style-corpus-online 实测值）、
+程序闸命中统计（遮罩泄露/pace/动机审计/明暗线校验）、拷问发现率与修订闭环率、试读打回率。
+完本播报附摘要；同技能连续两本指标恶化→提示"该修技能了"附恶化项。
+**只做度量与提示，不做自动改技能**。
+
+### G3 canon 伏笔计划表
+canon schema 加 `foreshadowPlan: [{ content, plantAt(弧段id), payoffAt(弧段id|"末卷"), servesMystery? }]`；
+定稿时批量灌入现有伏笔台账（foreshadow.json open 态）；checkPlotLines 加校验
+（plantAt<payoffAt、每条 mystery 至少一条伏笔服务）。
+
+### G4 待决问题出口
+对抗循环中"需要作者决策"的项收敛为待决问题列表，在 canon/卷纲闸门一次性呈现
+（带按钮：按推荐方案采纳/我要改）。判定标准：世界观底层逻辑/核心动机分歧/重大分支/
+设定矛盾取舍必须列入；平台调性（感情线节奏/爽虐配比/打脸频率）不列入，构建者按番茄调性自决。
+
+### G5 明暗线期 3
+卷间对账加"本卷计划交汇点是否都露头、有无提前揭遮"核销（Auditor，与 endingConditions 同款）；
+然后真书实测一本（15 章内），验证 G1-G4 与明暗线全链路，产出阅读稿给公子。
+
+### G6 项目会话隔离排查修复
+公子实测"不同项目会话之间隔离没做好"。排查 chatIndex bookId 归属边界（新书开会话/
+切换会话/删除级联遗留）、右栏资产的项目跟随、跨书串扰点。先复现再修。
+
+### G7 会话自动压缩策略（最后做）
+压缩触发点（配合 contextUsage 指示，接近 80% 时）+ 保留段策略（关键事实+最近 N 条+
+工作单状态）定稿后实施；现有"长观察入档截断/历史两段式压缩"是雏形，在其上收敛。
+
+### G8 多书并行实施（G1-G7 完成后，且公子已过目设计稿）
+按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
+registry 地基（行为不变、测试平绿是验收线）→ 并行+任务面板 → 砚秋调度。
+
+## 3. 完成定义（DoD）
+
+- G1-G5 完成：636+ 测试全绿，真机跑通一本 15 章书（规划过目+正文成稿+技能报告产出），
+  版本 ≥ v0.9.0 并打 tag。
+- G6/G7 各有复现记录/策略定稿文档与落地提交。
+- 每项完成都在 CLAUDE.md 待办划掉对应行。
+
+## 4. 关键路径速查
+
+- 管线：`src/composables/useAutoNovel.ts`（写书管线）、`src/composables/useAgentChat.ts`（砚秋主循环）
+- 明暗线：`src/utils/plotLines.ts`（校验+切片+泄露闸）、`src/utils/storyCanon.ts`（canon schema）
+- 拷问官：`src/prompts/agents/griller.ts`；动机审计：`src/prompts/agents/motivationAudit.ts`
+- 伏笔台账：`foreshadow.json` + `src/utils/` 内 foreshadow 相关
+- 详细 spec：`docs/superpowers/specs/2026-07-23-sk-grill-merge-spec.md`（G1-G5 的展开）
+- 总规划书：`docs/superpowers/specs/2026-07-22-ming-an-lines-and-workbench-plan.md`
+- 上下文指示：`src/utils/contextBudget.ts`（窗口按 concierge 模型动态取：v4 全系/M3=1M）
+- CDP 真机驱动脚本参考：`scratchpad/cdp-*.mjs`（Edge/Tauri 调试口 9223）
+
+## 5. 已闭环（别重做）
+
+明暗线期 1+2（schema/切片/遮罩闸）、路径假释、砚秋沉默三层修复、重复回复停链、
+删除级联+归档恢复、完本 push 询问、canon 截断与 JSON 鲁棒、上下文占用指示（按模型 1M）、
+叫停双场景、SK-GRILL 比对合并 spec。
