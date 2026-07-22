@@ -816,7 +816,8 @@ async function runAgentTurn(
 
     // 她的原话一律上屏（2026-07-22 真机事故：短回复带"这便"被仪式腔规则压掉，公子只看见工具卡看不见人，
     // 且回复不进历史→旧指令在她上下文里永远"未应答"→每句话都被她重新执行一次 set_seed）
-    if (turn.reply.trim()) {
+    const pushedReply = !!turn.reply.trim()
+    if (pushedReply) {
       push({ role: 'assistant', text: turn.reply, options: turn.options })
     }
     const outcome = await runToolAndLog(turn.action, externalPolicy)
@@ -832,14 +833,19 @@ async function runAgentTurn(
         finalizePlanCard('done')
       }
     }
-    // outcome 可能带确认按钮/seed 卡：补挂到刚才那条 assistant 消息上
+    // outcome 可能带确认按钮/seed 卡：她本轮说了话就挂她气泡上；她没说话（tool_calls 纯调用回复为空）
+    // 必须新开气泡——挂到旧气泡上卡会沉底，公子永远看不见"确认删除"（真机实测：删除书删不掉的假象）
     if (outcome.options?.length || outcome.seedDraft) {
-      messages.value = messages.value.map(m => {
-        const lastAssistant = [...messages.value].reverse().find(x => x.role === 'assistant')
-        if (m.id !== lastAssistant?.id) return m
-        return { ...m, options: outcome.options?.length ? outcome.options : m.options, seedDraft: outcome.seedDraft ?? m.seedDraft }
-      })
-      void persistChat()
+      if (!pushedReply) {
+        push({ role: 'assistant', text: outcome.observation || '请公子定夺：', options: outcome.options, seedDraft: outcome.seedDraft })
+      } else {
+        messages.value = messages.value.map(m => {
+          const lastAssistant = [...messages.value].reverse().find(x => x.role === 'assistant')
+          if (m.id !== lastAssistant?.id) return m
+          return { ...m, options: outcome.options?.length ? outcome.options : m.options, seedDraft: outcome.seedDraft ?? m.seedDraft }
+        })
+        void persistChat()
+      }
     }
 
     // ── 判断是否继续循环 ──
