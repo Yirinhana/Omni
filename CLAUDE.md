@@ -39,7 +39,24 @@
 - **612 测试全绿**。CDP 抓取脚本：`scratchpad/cdp_scrape_list.py` / `cdp_scrape_content.py`。
 - **构建教训（重要）**：release exe 在编译期把 `dist/` 嵌进二进制——前端改动只 `vite build`
   不进应用，必须 `cargo build --release` 重出 `novgen.exe` 才生效（本轮实测翻车：拿旧 exe 验新代码，
-  阈值/补丁全部没跑在真机上）。dist 时间戳不能作为应用版本证据。
+  阈值/补丁全部没跑在真机上）。dist 时间戳不能作为应用版本证据。exe 内嵌资产是压缩的，
+  grep 二进制查不到中文串，**不能用来验版本**；验版本用行为或构建时间。
+- **砚秋"不理人"三层根因（已修，真机验证）**：①种子兜底从旧聊天记录合成种子劫持每条发言
+  （修：意图必须出自公子本条原话）；②仪式性过滤误伤纯问答（修：只许"办了事"的轮次过滤）；
+  ③分支 B 短回复被"工具前缀/仪式腔"压掉不进历史→旧指令在她上下文永远"未应答"→每句话
+  重复执行 set_seed（修：原话一律上屏）。教训：**她的回复必须进历史，否则历史毒化会让她
+  对每条新消息重复执行旧指令**。另：concierge 实际模型以 shared_workspace/factory_config.json
+  为准（覆盖 repo 根配置），排查先读运行态配置。
+- **明暗线剧情架构（期 1+期 2 已落地，规划书 2026-07-22-ming-an-lines-and-workbench-plan.md）**：
+  canon 可产明线书（brightLine 弧段链：goal/actions/result/四维 stateDelta/readerEvents）与
+  暗线书（darkLine 事件：surface/truth/交汇点/mask 遮罩/revealBy/servesCondition）；
+  卷纲按弧段划界（segments 必填）；章级 darkSlice 程序切片注入史官（**truth 与
+  mask.readerBlind 永不进史官上下文——红线**）；遮罩泄露闸进章完成钩子。期 3 待做：
+  卷间对账交汇点核销 + 真书实测。
+- **路径假释**：卷弧状态是"当前最佳猜测"不是铁律，卷间对账可经 update_volume_outline 改道，
+  留痕 arcRevisions 台账；rewriteVolume 三层字段指令没点到的原样保留。
+- **待办（按优先级）**：删除/归档语义（delete_book 失灵排查+级联删对话+归档可恢复）→
+  叫停双场景实测 → 多书并行设计稿（管线单例改每书实例，体量大先出稿）→ 明暗线期 3。
 
 **当前待办（按优先级）**：
 1. 用户验收三层反推规划产物（plan-level 实测报告 `novgen_spike/plan-level-test-report.json`）。
