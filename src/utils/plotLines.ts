@@ -8,6 +8,11 @@ import type { StoryCanon } from './storyCanon'
 /** 去空白归一（模型偶尔只改空格/换行，那也算没区别） */
 const norm = (s: string) => (s || '').replace(/\s+/g, '')
 
+/** 卷的最小结构（期 2 新增 segments：本卷覆盖的明线弧段 id），避免反向引用 composable 的 LongVolume */
+export interface PlotLineVolume {
+  segments?: string[]
+}
+
 /** stateDelta 四维硬结构（与不可逆变量同源） */
 const DELTA_KEYS = ['地位', '关系', '能力', '真相'] as const
 
@@ -77,4 +82,82 @@ export function checkPlotLines(canon: StoryCanon): string[] {
   }
 
   return violations
+}
+
+// ── 明暗线剧情架构·期 2：章级程序切片（不靠模型） ──
+// 设计见同规划书 §1.4 第 4/6 条。红线：truth 与 mask.readerBlind 一个字都不许进
+// 写给史官的任何文本——切片在这里就不给，不靠模型自觉。
+
+/**
+ * 该卷 segments 按章序比例切分给章：第 i 章落进第 floor(i × 段数 / 章数) 段。
+ * 弧段按序铺满全卷，段界随实际章数自然对齐（段比章多时末段可能轮空，属正常）。
+ * 卷无 segments 或 canon 无明线 → []（向后兼容旧书）。
+ */
+export function segmentsForChapter(
+  canon: StoryCanon | null | undefined,
+  volumes: PlotLineVolume[],
+  volumeIndex: number,
+  chapterPosInVolume: number,
+  chapterCountInVolume: number
+): string[] {
+  if (!canon?.brightLine?.length || chapterCountInVolume < 1) return []
+  if (chapterPosInVolume < 0 || chapterPosInVolume >= chapterCountInVolume) return []
+  const volSegs = volumes[volumeIndex]?.segments || []
+  if (!volSegs.length) return []
+  const segIdx = Math.min(volSegs.length - 1, Math.floor(chapterPosInVolume * volSegs.length / chapterCountInVolume))
+  return [volSegs[segIdx]]
+}
+
+/**
+ * 本章暗线切片：本章落进的弧段所命中的暗线交汇点，渲染给史官。
+ * 只含 surface/露头形式/读者可见侧——truth 与 mask.readerBlind 绝不进输出。无命中 → ''。
+ */
+export function buildDarkSlice(
+  canon: StoryCanon | null | undefined,
+  volumes: PlotLineVolume[],
+  volumeIndex: number,
+  chapterPosInVolume: number,
+  chapterCountInVolume: number
+): string {
+  const segIds = new Set(segmentsForChapter(canon, volumes, volumeIndex, chapterPosInVolume, chapterCountInVolume))
+  if (!segIds.size || !canon?.darkLine?.length) return ''
+  const lines: string[] = []
+  for (const ev of canon.darkLine) {
+    for (const x of ev.intersections || []) {
+      if (!segIds.has(x.withSegment)) continue
+      lines.push(`- 暗线涌动：${ev.surface}（露头形式：${x.form}——${x.note}；此处读者只见：${ev.mask?.readerSees || ''}）`)
+    }
+  }
+  return lines.join('\n')
+}
+
+/** 把 mask.readerBlind 切成泄露 marker：按标点切分取 ≥6 字片段（最多 3 段）——同 hiddenLine.answerMarkers 的思路 */
+function blindMarkers(readerBlind: string): string[] {
+  return readerBlind
+    .split(/[，。；、！？：\s]/)
+    .map(s => s.trim())
+    .filter(s => s.length >= 6)
+    .slice(0, 3)
+}
+
+/** 遮罩泄露闸：本章涉及暗线事件的 mask.readerBlind 片段出现在正文即算泄露，返回命中片段。 */
+export function findMaskLeaks(
+  text: string,
+  canon: StoryCanon | null | undefined,
+  volumes: PlotLineVolume[],
+  volumeIndex: number,
+  chapterPosInVolume: number,
+  chapterCountInVolume: number
+): string[] {
+  if (!text) return []
+  const segIds = new Set(segmentsForChapter(canon, volumes, volumeIndex, chapterPosInVolume, chapterCountInVolume))
+  if (!segIds.size || !canon?.darkLine?.length) return []
+  const hits = new Set<string>()
+  for (const ev of canon.darkLine) {
+    if (!(ev.intersections || []).some(x => segIds.has(x.withSegment))) continue
+    for (const marker of blindMarkers(ev.mask?.readerBlind || '')) {
+      if (text.includes(marker)) hits.add(marker)
+    }
+  }
+  return [...hits]
 }

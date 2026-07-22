@@ -109,3 +109,58 @@ describe('checkPlotLines', () => {
     expect(v).toEqual([])
   })
 })
+
+// ─── 期 2：章级切片与遮罩泄露闸 ───
+import { segmentsForChapter, buildDarkSlice, findMaskLeaks } from './plotLines'
+
+const canon2 = {
+  protagonist: '甲', cards: [], roster: [], mysteries: [], ledger: [], version: 1, updatedAt: '',
+  brightLine: [
+    { id: 'B1', goal: '入局', actions: '查案', result: '发现真相一角', stateDelta: { 真相: '知道布偶会活' }, readerEvents: ['雨夜敲门'] },
+    { id: 'B2', goal: '追凶', actions: '对质', result: '揪出内鬼', stateDelta: { 关系: '与婆婆决裂' }, readerEvents: ['祠堂对质'] }
+  ],
+  darkLine: [
+    { id: 'D1', surface: '婆婆夜里烧纸', truth: '她在祭奠青娘', intersections: [{ withSegment: 'B1', form: '暗示', note: '纸灰里有布偶碎片' }], mask: { readerSees: '婆婆在烧旧衣服', readerBlind: '烧的是青娘的嫁衣残片' }, revealBy: '第2卷' },
+    { id: 'D2', surface: '主角捡到银针', truth: '银针是封印钥匙', intersections: [{ withSegment: 'B2', form: '直接碰撞', note: '针认主发烫' }], mask: { readerSees: '一根普通银针', readerBlind: '针上刻着封印咒文' } }
+  ]
+} as unknown as StoryCanon
+const vols2 = [{ number: 1, segments: ['B1', 'B2'] }] as any
+
+describe('segmentsForChapter', () => {
+  it('按章序比例切段', () => {
+    expect(segmentsForChapter(canon2, vols2, 0, 0, 4)).toEqual(['B1'])
+    expect(segmentsForChapter(canon2, vols2, 0, 1, 4)).toEqual(['B1'])
+    expect(segmentsForChapter(canon2, vols2, 0, 2, 4)).toEqual(['B2'])
+    expect(segmentsForChapter(canon2, vols2, 0, 3, 4)).toEqual(['B2'])
+  })
+  it('卷无 segments 或无明线 → 空', () => {
+    expect(segmentsForChapter(canon2, [{ number: 1, segments: [] }] as any, 0, 0, 4)).toEqual([])
+    expect(segmentsForChapter({ ...canon2, brightLine: undefined } as any, vols2, 0, 0, 4)).toEqual([])
+  })
+})
+
+describe('buildDarkSlice', () => {
+  it('前半卷章拿到 D1 切片，含表面与可见侧，不含真相与不可见侧', () => {
+    const s = buildDarkSlice(canon2, vols2, 0, 0, 4)
+    expect(s).toContain('婆婆夜里烧纸')
+    expect(s).toContain('暗示')
+    expect(s).toContain('婆婆在烧旧衣服')
+    expect(s).not.toContain('祭奠青娘')
+    expect(s).not.toContain('嫁衣残片')
+  })
+  it('后半卷章拿到 D2；无命中段返回空', () => {
+    expect(buildDarkSlice(canon2, vols2, 0, 3, 4)).toContain('主角捡到银针')
+    expect(buildDarkSlice(canon2, [{ number: 1, segments: [] }] as any, 0, 0, 4)).toBe('')
+  })
+})
+
+describe('findMaskLeaks', () => {
+  it('正文出现本章暗线的不可见侧片段即命中；不在本章段不命中', () => {
+    expect(findMaskLeaks('他看到那堆烧的是青娘的嫁衣残片，愣住了', canon2, vols2, 0, 0, 4)).toEqual(['烧的是青娘的嫁衣残片'])
+    expect(findMaskLeaks('针上刻着封印咒文', canon2, vols2, 0, 0, 4)).toEqual([])
+    expect(findMaskLeaks('针上刻着封印咒文', canon2, vols2, 0, 3, 4)).toEqual(['针上刻着封印咒文'])
+  })
+  it('无关正文返回空', () => {
+    expect(findMaskLeaks('今天天气不错', canon2, vols2, 0, 0, 4)).toEqual([])
+  })
+})

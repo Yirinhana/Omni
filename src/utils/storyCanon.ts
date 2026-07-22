@@ -225,3 +225,32 @@ export function formatStatusForPrompt(status: StoryStatus): string {
   if (!rows.length) return ''
   return '【角色当前状态·规划必须一致，不得让已死角色行动/被寻找（除非显式复活）】\n' + rows.join('\n')
 }
+
+/**
+ * 明暗线剧情架构·期 2：明线书/暗线书格式化进 prompt。
+ * includeTruth=true（规划层：卷纲编剧/对账）输出暗线全本（surface/交汇点/truth/revealBy）；
+ * includeTruth=false（写作层）永不输出 truth 与 mask.readerBlind——红线，史官受限视角。
+ * 无明线书且无暗线书（旧 canon）返回 ''，向后兼容。
+ */
+export function formatPlotLinesForPrompt(canon: StoryCanon | null | undefined, opts?: { includeTruth?: boolean }): string {
+  if (!canon) return ''
+  const parts: string[] = []
+  if (canon.brightLine?.length) {
+    const rows = canon.brightLine.map(s => {
+      const delta = Object.entries(s.stateDelta || {}).filter(([, v]) => (v || '').trim()).map(([k, v]) => `${k}:${v}`).join('，')
+      return `- ${s.id}${s.volumeHint ? `（${s.volumeHint}）` : ''} 目标：${s.goal}｜行动：${s.actions}｜结果：${s.result}${delta ? `｜状态变化：${delta}` : ''}`
+    })
+    parts.push(`【明线书·弧段链（读者可见的主线，按序相叠：第N段开局=第N-1段结果）】\n${rows.join('\n')}`)
+  }
+  if (canon.darkLine?.length) {
+    const includeTruth = opts?.includeTruth === true
+    const rows = canon.darkLine.map(ev => {
+      const xs = (ev.intersections || []).map(x => `${x.withSegment}（${x.form}：${x.note}）`).join('、')
+      const base = `- ${ev.id} 表面：${ev.surface}｜交汇：${xs || '（无）'}｜读者只见：${ev.mask?.readerSees || ''}${ev.revealBy ? `｜揭示窗口：${ev.revealBy}` : ''}`
+      // truth 只在规划层出现；写作层此处被结构性剥除（mask.readerBlind 两层都不给——规划层用不到）
+      return includeTruth ? `${base}｜真相：${ev.truth}` : base
+    })
+    parts.push(`【暗线书·事件（明线之下推进，未到期只埋不揭）】\n${rows.join('\n')}`)
+  }
+  return parts.join('\n\n')
+}

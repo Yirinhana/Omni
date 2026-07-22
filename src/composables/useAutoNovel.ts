@@ -40,7 +40,8 @@ import {
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
-import { checkPlotLines } from '@/utils/plotLines'
+import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks } from '@/utils/plotLines'
+import { formatPlotLinesForPrompt } from '@/utils/storyCanon'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
 import { FORESHADOW_FILE, formatForeshadowsForPrompt, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
@@ -140,6 +141,8 @@ export interface LongVolume {
   pace?: VolumePace
   /** 本卷不可逆变量（地位/关系/能力/真相四选一）——防中段塌陷铁律 */
   irreversible?: string
+  /** 本卷覆盖的明线弧段 id（明暗线期 2：卷纲按弧段划界） */
+  segments?: string[]
   key_characters: string[]
   key_conflicts: string[]
   chapters?: AutoOutlineChapter[]   // 未展开时为 undefined
@@ -179,6 +182,8 @@ export interface AutoOutlineChapter {
   conflictSides?: { a: string; b: string }
   /** 本章节奏标签：fast=快章 / slow=慢章 / breath=换气章（大战后沉淀过渡） */
   pace?: ChapterPace
+  /** 本章暗线切片（程序从暗线书切出：表面+露头形式+读者可见侧；truth/readerBlind 永不进） */
+  darkSlice?: string
 }
 
 export interface AutoOutlineAct {
@@ -819,7 +824,7 @@ async function callVolumeArchitectOnce(
         themes: seed.themes.join('、') || '无',
         targetChapters: seed.targetChapters,
         projectProfile: profileText,
-        bible: canonPromptBlock() + bibleText
+        bible: canonPromptBlock() + formatPlotLinesForPrompt(state.value.canon, { includeTruth: true }) + bibleText
       }) + (repairNote ? `\n\n${repairNote}` : '')
     }],
     temperature: 0.75,
@@ -843,9 +848,19 @@ async function callVolumeArchitectOnce(
     arcState: typeof v.arcState === 'string' && v.arcState.trim() ? v.arcState.trim() : undefined,
     pace: v.pace === 'fast' || v.pace === 'slow' || v.pace === 'mixed' ? v.pace as VolumePace : undefined,
     irreversible: typeof v.irreversible === 'string' && v.irreversible.trim() ? v.irreversible.trim() : undefined,
+    segments: Array.isArray(v.segments) ? v.segments.map(String) : [],
     key_characters: Array.isArray(v.key_characters) ? v.key_characters.map(String) : [],
     key_conflicts: Array.isArray(v.key_conflicts) ? v.key_conflicts.map(String) : []
   }))
+  // 弧状态兜底：卷纲没写 arcState 时，用本卷最后一个明线弧段的 result 推导（设计：arcState 由弧段 result 推导，不许自由发挥）
+  const bright = state.value.canon?.brightLine || []
+  if (bright.length) {
+    for (const vol of volumes) {
+      if (vol.arcState || !vol.segments?.length) continue
+      const lastSeg = bright.find(s => s.id === vol.segments![vol.segments!.length - 1])
+      if (lastSeg?.result) vol.arcState = lastSeg.result
+    }
+  }
   return {
     title: String(parsed.title || seed.title || '未命名'),
     premise: String(parsed.premise || seed.seedSentence),
@@ -919,7 +934,9 @@ async function callVolumeExpansion(
       conflictSides: c.conflictSides && typeof c.conflictSides === 'object' && (c.conflictSides.a || c.conflictSides.b)
         ? { a: String(c.conflictSides.a || ''), b: String(c.conflictSides.b || '') }
         : undefined,
-      pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined
+      pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined,
+      // 明暗线期 2：本章暗线切片由程序从暗线书切出（不走模型，truth/readerBlind 不进）
+      darkSlice: buildDarkSlice(state.value.canon, volumes, volumeIndex, j, target.chapters_target) || undefined
     }
   })
 }
@@ -1383,6 +1400,8 @@ async function callChronicler(
   if (currentVol?.arcState) threeLayerParts.push(`【本卷弧状态（明线，本章要把它往前推）】${currentVol.arcState}`)
   if (chapter.conflictSides) threeLayerParts.push(`【本章双边冲突卡（冲突必须由双方的"想要"对撞生长，不许一方工具人化）】\n- 甲方想要：${chapter.conflictSides.a}\n- 乙方想要：${chapter.conflictSides.b}`)
   if (chapter.pace) threeLayerParts.push(`【本章节奏】${PACE_RULES[chapter.pace]}`)
+  if (chapter.darkSlice) threeLayerParts.push(`【本章暗线切片（按露头形式暗示即可，切片之外的暗线信息你不掌握、不许编）】
+${chapter.darkSlice}`)
   const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
   if (motivationBlock) threeLayerParts.push(motivationBlock)
   const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''
@@ -2117,6 +2136,11 @@ async function runPipeline() {
         state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
         // 章 pace 落地校验（漏洞5，确定性只警告不打回）：快章看对白密度，慢章看章尾强钩
         for (const w of checkChapterPace(chapter.pace, written.body)) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
+        // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
+        // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
+        const leakLoc = locateVolume(i)
+        const leakVol = state.value.volumes[leakLoc.volumeIndex]
+        for (const leak of findMaskLeaks(written.body, state.value.canon, state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)) pushLog(`第${i + 1}章遮罩泄露⚠ 暗线不可见侧片段「${leak}」出现在正文`)
         pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 
