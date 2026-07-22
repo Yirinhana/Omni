@@ -42,6 +42,7 @@ import {
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks } from '@/utils/plotLines'
+import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { formatPlotLinesForPrompt } from '@/utils/storyCanon'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
@@ -2141,7 +2142,24 @@ async function runPipeline() {
         state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
         // 章 pace 落地校验（漏洞5，确定性只警告不打回）：快章看对白密度，慢章看章尾强钩
         for (const w of checkChapterPace(chapter.pace, written.body)) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
-        // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
+        // 章级动机审计（软肋②补丁，硬记录软处置）：行为是否服务动机/破底线/冲突单边工具人化
+        try {
+          streamClient.reset()
+          const ma = await streamClient.invokeStream('Auditor_Prime', {
+            system: buildMotivationAuditSystemPrompt(),
+            messages: [{ role: 'user', content: buildMotivationAuditUserPrompt({
+              chapterText: written.body.slice(0, 6000),
+              motivationBlock: buildMotivationBlock(state.value.canon, state.value.volumes[locateVolume(i).volumeIndex]?.key_characters || []),
+              conflictSides: chapter.conflictSides
+            }) }],
+            temperature: 0.2, maxTokens: 1536
+          }, 120_000, 'auto-motivation-audit')
+          if (ma.success) {
+            const mp = extractJsonFromText(filterThinkingContent(ma.content)) as any
+            const mIssues = Array.isArray(mp?.issues) ? mp.issues : []
+            for (const mi of mIssues.slice(0, 5)) pushLog(`第${i + 1}章动机审计⚠ [${mi.severity || '?'}]${(mi.who || '')}：${(mi.problem || '').slice(0, 50)}`)
+          }
+        } catch { /* 动机审计失败不挡管线 */ }
         // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
         const leakLoc = locateVolume(i)
         const leakVol = state.value.volumes[leakLoc.volumeIndex]

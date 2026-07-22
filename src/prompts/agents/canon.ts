@@ -55,7 +55,9 @@ export function buildCanonSystemPrompt(): string {
 - villainPlan.truePlan 唯一，不许后文震荡。
 - 反派非脸谱：want/need/fear 四件套必须能解释他为什么走上这条路（不许"天生坏种"）；
   whyNow 必填——时机动机答不上来的反派是定时炸弹不是人。
-- 配角非功能位：每个 secondary 的 want 必须脱离主角也能成立（"给主角当证人/送装备/当师父"是戏份不是动机）。
+- 配角非功能位：每个 secondary 的 want 必须脱离主角也能成立（"给主角当证人/送装备/当师父"是戏份不是动机）；
+  每个 secondary 必须有独立小弧（arc 必填且不许是"帮助主角成长/支持主角到底"式附属弧——
+  他得有自己的得失曲线：得到什么/失去什么/变成什么样）。
 - 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
 - 明线弧段链相叠：第 N 段的开局局面 = 第 N-1 段的 result；每段 stateDelta 四维（地位/关系/能力/真相）至少一维有实质变化，不许原地踏步。
 - 暗线事件必须挂至少一个交汇点（withSegment 引用明线段 id，note 写清以什么具体形式露头）；mask.readerSees 与 readerBlind 都必填。
