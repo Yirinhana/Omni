@@ -17,11 +17,11 @@ export function buildCanonSystemPrompt(): string {
     "motivation": { "core":"核心动机一句", "root":"动机根源", "throughLine":"贯穿纲领(大致会怎么做)", "redLine":"底线(绝不会做)", "evolution":"允许的合理转变" },
     "secret": "幕后真相",
     "arc": "结局画面：他最终走到哪一步",           // 从结局反推：先定终点，动机/伏笔都为它服务
-    "want": "表层想要什么（他自以为的目标）",       // 从性格+结局反推动机：表层想要
+    "want": "表层想要什么（他自以为的目标）",       // 从性格+结局反推动机：表层想要——配角不许只写功能位（"当证人""送装备"不算 want），须脱离主角也能成立
     "need": "深层缺什么（真正驱动他的东西）",       // 从性格+结局反推动机：深层动机
-    "fear": "最怕失去什么"                          // 从性格+结局反推动机：恐惧锚点
+    "fear": "最怕失去什么（须具体：失去谁/什么地位/哪段记忆，不许写"失去一切"）"  // 从性格+结局反推动机：恐惧锚点
   } ],
-  "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装" },
+  "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装", "whyNow":"时机动机：他布了这么久的局，为什么偏偏是现在引爆（引爆点是什么事件/什么人的出现）" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
   "endingDirection": "结局走向一段",
   "endingPlan": {
@@ -36,6 +36,9 @@ export function buildCanonSystemPrompt(): string {
 - 关系写在卡内，双向要自洽（A 说 B 是弟弟，则 B 卡里对 A 不能是父亲）。
 - 母亲/父亲等血缘一旦定名，全书不许改。
 - villainPlan.truePlan 唯一，不许后文震荡。
+- 反派非脸谱：want/need/fear 四件套必须能解释他为什么走上这条路（不许"天生坏种"）；
+  whyNow 必填——时机动机答不上来的反派是定时炸弹不是人。
+- 配角非功能位：每个 secondary 的 want 必须脱离主角也能成立（"给主角当证人/送装备/当师父"是戏份不是动机）。
 - 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。`
 }
 

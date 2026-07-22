@@ -605,8 +605,10 @@ async function runAgentTurn(
     // 分支 A：没有 action（纯聊天或空口应承）
     // ══════════════════════════════════════════════════
     if (!turn.action) {
-      // 仪式性废话（承诺体/道歉体的短消息）不进对话——无论她办不办，先别刷"公子稍候"
-      if (!isCeremonyReply(turn.reply) || turn.options.length) {
+      // 仪式性废话（承诺体/道歉体的短消息）"办了事"才许过滤——纯问答轮她的回答再短也是回答，
+      // 必须上屏（真机事故：公子问"在吗"，她答"小女子在的"被当仪式废话吞掉，全程像不理人）
+      const ceremonyFiltered = isCeremonyReply(turn.reply) && !turn.options.length
+      if (!ceremonyFiltered) {
         push({ role: 'assistant', text: turn.reply, options: turn.options })
       }
 
@@ -626,11 +628,14 @@ async function runAgentTurn(
           if (seedDraft) {
             const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
             if (outcome.seedDraft) {
+              // 她的原话被仪式性过滤且本轮要落卡：先把原话补出来，卡挂在新气泡上（不挂旧气泡，不沉底）
+              if (ceremonyFiltered && turn.reply) {
+                push({ role: 'assistant', text: turn.reply, options: turn.options })
+              }
               const lastAssistant = [...messages.value].reverse().find(x => x.role === 'assistant')
               if (lastAssistant) {
                 messages.value = messages.value.map(m => m.id === lastAssistant.id ? { ...m, seedDraft: outcome.seedDraft } : m)
               } else {
-                // 她的原话被仪式性过滤了：种子卡不能跟着沉底——补一条带卡气泡，让公子看见书被落了
                 push({ role: 'assistant', text: '种子小女子替公子落好了，过目无误便发车：', seedDraft: outcome.seedDraft })
               }
             }
@@ -774,6 +779,10 @@ async function runAgentTurn(
       }
 
       // 纯聊天（无空口、无校验问题）→ 结束循环。
+      // 走到这里 = 本轮什么都没办（兜底全没接住、无空口无驳回）——她的短回答是正经回答，上屏
+      if (ceremonyFiltered && turn.reply) {
+        push({ role: 'assistant', text: turn.reply, options: turn.options })
+      }
       // 她被驳回过一次仍执意空手收口：视为任务到此为止，工作单定格"搁下"，别带进下一段对话碍事
       if (activePlan.value && planNudged) finalizePlanCard('abandoned')
       return

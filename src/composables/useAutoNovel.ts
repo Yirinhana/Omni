@@ -1136,7 +1136,7 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
   // 主次角色进 roster（hasCard）
   canon.roster = canon.cards.map(c => ({ name: c.name, brief: c.motivation.core || c.background || '', hasCard: true, firstChapter: 0, appearances: 0 }))
   if (parsed.villainPlan?.truePlan) {
-    canon.villainPlan = { who: String(parsed.villainPlan.who || ''), truePlan: String(parsed.villainPlan.truePlan), publicCover: parsed.villainPlan.publicCover ? String(parsed.villainPlan.publicCover) : undefined }
+    canon.villainPlan = { who: String(parsed.villainPlan.who || ''), truePlan: String(parsed.villainPlan.truePlan), publicCover: parsed.villainPlan.publicCover ? String(parsed.villainPlan.publicCover) : undefined, whyNow: parsed.villainPlan.whyNow ? String(parsed.villainPlan.whyNow) : undefined }
   }
   canon.mysteries = Array.isArray(parsed.mysteries)
     ? parsed.mysteries.map((m: any) => ({ question: String(m.question || ''), answer: String(m.answer || ''), revealBy: m.revealBy ? String(m.revealBy) : undefined })).filter((m: any) => m.question)

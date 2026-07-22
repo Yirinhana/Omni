@@ -43,7 +43,7 @@ export interface RosterEntry {
   appearances: number
 }
 
-export interface CanonVillainPlan { who: string; truePlan: string; publicCover?: string }
+export interface CanonVillainPlan { who: string; truePlan: string; publicCover?: string; whyNow?: string }
 export interface CanonMystery { question: string; answer: string; revealBy?: string }
 export type LedgerEntryType = 'item' | 'event'   // v2：只记非人物事实
 export interface LedgerEntry { chapter: number; type: LedgerEntryType; subject: string; fact: string }
@@ -163,7 +163,7 @@ export function formatCardsForPrompt(canon: StoryCanon, relevantNames?: string[]
       parts.push(lines.join('\n'))
     }
   }
-  if (opts?.includeVillainPlan !== false && canon.villainPlan?.truePlan) parts.push(`【反派真实计划·唯一】\n${canon.villainPlan.who}：${canon.villainPlan.truePlan}`)
+  if (opts?.includeVillainPlan !== false && canon.villainPlan?.truePlan) parts.push(`【反派真实计划·唯一】\n${canon.villainPlan.who}：${canon.villainPlan.truePlan}${canon.villainPlan.whyNow ? `\n为什么是现在：${canon.villainPlan.whyNow}` : ''}`)
   return parts.join('\n\n')
 }
 
