@@ -290,10 +290,13 @@ function currentDigest(): string {
   }
   // 本书档案：只对这本书生效的记忆层（走到这里若有 bookId 必是当前书，归档分支已在上面 return）
   const bookMemoryBlock = formatBookMemoryForPrompt(memoryStore.value, activeMeta?.bookId || null)
-  // 未兑现伏笔：open 条目附 id 列出（foreshadow_payoff / foreshadow_drop 用这里的 id），没有就不显示
+  // 伏笔计划与剧情债务：open 条目附 id（foreshadow_payoff / foreshadow_drop 用这里的 id）。
   const fsOpen = activeMeta?.bookId ? openForeshadows(foreshadowCache.value) : []
   const foreshadowBlock = fsOpen.length
-    ? `\n未兑现伏笔（叙事债务，写正文时史官也会看到；兑现用 foreshadow_payoff、废弃用 foreshadow_drop，id 如下）：\n${fsOpen.map(f => `  - （埋于第 ${f.plantedChapter} 章）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}（id=${f.id}）`).join('\n')}`
+    ? `\n伏笔计划与剧情债务（canon 计划到埋设弧段后才会交给史官；已埋设项用 foreshadow_payoff 兑现、foreshadow_drop 废弃）：\n${fsOpen.map(f => {
+      const placement = f.plantedChapter > 0 ? `埋于第 ${f.plantedChapter} 章` : `计划于 ${f.plantAt || '未定弧段'} 埋设`
+      return `  - （${placement}）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}（id=${f.id}）`
+    }).join('\n')}`
     : ''
   return `【会话归属】${contextLine}\n${digest}\n${tail}${bookMemoryBlock ? `\n\n${bookMemoryBlock}` : ''}${foreshadowBlock}`
 }
@@ -1158,7 +1161,8 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
         protagonist: canon.protagonist,
         cards: canon.cards.map(x => ({ name: x.name })),
         endingDirection: canon.endingDirection,
-        mysteries: canon.mysteries?.map(m => ({ question: m.question }))
+        mysteries: canon.mysteries?.map(m => ({ question: m.question })),
+        foreshadowPlan: canon.foreshadowPlan
       })
       return { observation: `设定已定稿，散文原文逐字入库，并派生了角色档案：\n${digest}\n请公子过目，要改哪处直接说，无碍就发车开写。` }
     }
@@ -1340,7 +1344,7 @@ async function advancePipeline(): Promise<ActionOutcome> {
   if (cur.phase === 'awaiting-agent-step') {
     if (!before.canon && after.canon && cur.canon) {
       const c = cur.canon
-      return { observation: `故事圣经已出稿：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}\n你审一遍：人物、动机、结局走向对不对味？要改用 update_canon；满意就向公子呈现要点，公子点头后 advance_pipeline 继续出大纲。`, followUp: true }
+      return { observation: `故事圣经已出稿：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}\n你审一遍：人物、动机、结局走向对不对味？要改用 update_canon；满意就向公子呈现要点，公子点头后 advance_pipeline 继续出大纲。`, followUp: true }
     }
     if (!before.outline && after.outline) {
       const isLong = cur.volumes.length > 0
@@ -1718,7 +1722,7 @@ async function foreshadowPayoff(id: string, chapter: number): Promise<ActionOutc
     const hit = cur.list.find(e => e.id === id)
     return { observation: hit
       ? `这条伏笔已是${hit.status === 'paid' ? '兑现' : '废弃'}状态，不重复操作`
-      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"未兑现伏笔"列表里` }
+      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"伏笔计划与剧情债务"列表里` }
   }
   await writeForeshadows(cur.bookId, next)
   const done = next.find(e => e.id === id)!
@@ -1734,7 +1738,7 @@ async function foreshadowDrop(id: string): Promise<ActionOutcome> {
     const hit = cur.list.find(e => e.id === id)
     return { observation: hit
       ? `这条伏笔已是${hit.status === 'paid' ? '兑现' : '废弃'}状态，不重复操作`
-      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"未兑现伏笔"列表里` }
+      : `没找到这条伏笔（id=${id}）——open 伏笔的 id 在状态摘要的"伏笔计划与剧情债务"列表里` }
   }
   await writeForeshadows(cur.bookId, next)
   const done = next.find(e => e.id === id)!
@@ -2006,7 +2010,7 @@ function startPhaseWatcher() {
       milestone('设定师成稿', '设定圣经已出稿，总设定师接着定故事圣经。全文在右侧资产栏「设定圣经」，可直接编辑。', ['studio_bible.json', 'authored_setting.md'])
     } else if (isAuto && prev === 'building-canon' && p === 'planning-outline') {
       const c = s.canon
-      milestone('总设定师成稿', `故事圣经已定稿，编剧接着编大纲：\n${c ? buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) }) : '（无 canon 详情）'}${grillGateDetail(s, 'canon')}\n完全访问已自动通过这一层质量门；要改哪里直接跟小女子说。`, ['story_canon.json', 'auto_novel_state.json'])
+      milestone('总设定师成稿', `故事圣经已定稿，编剧接着编大纲：\n${c ? buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan }) : '（无 canon 详情）'}${grillGateDetail(s, 'canon')}\n完全访问已自动通过这一层质量门；要改哪里直接跟小女子说。`, ['story_canon.json', 'auto_novel_state.json', 'foreshadow.json'])
     } else if (isAuto && prev === 'planning-outline' && (p === 'writing-chapters' || p === 'expanding-volume')) {
       const outlineDigest = s.volumes.length
         ? s.volumes.map(v => `第 ${v.number} 卷《${v.title}》（${v.chapters_target} 章）：${(v.opening || '').slice(0, 40)}`).join('\n')
@@ -2023,7 +2027,7 @@ function startPhaseWatcher() {
         role: 'assistant',
         fromSystem: true,
         text: c
-          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })) })}${grillGateDetail(s, 'canon')}\n要改哪里直接说；没问题就放行。`
+          ? `故事圣经定稿了，停靠等你过目：\n${buildCanonDigest({ protagonist: c.protagonist, cards: c.cards.map(x => ({ name: x.name })), endingDirection: c.endingDirection, mysteries: c.mysteries?.map(m => ({ question: m.question })), foreshadowPlan: c.foreshadowPlan })}${grillGateDetail(s, 'canon')}\n要改哪里直接说；没问题就放行。`
           : `故事圣经定稿了，停靠等你过目。${grillGateDetail(s, 'canon')}\n没问题就放行。`,
         options: [{ label: '通过，继续', send: '__approve_canon__' }]
       })
@@ -2079,7 +2083,7 @@ function startPhaseWatcher() {
           endingConditionProgress: endingProgress(s),
           paceWarnings: checkVolumeGuardrails(s.volumes),
           openForeshadows: fsCur
-            ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
+            ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff, plantAt: f.plantAt }))
             : undefined
         }),
         options: [
@@ -2165,7 +2169,7 @@ function startPhaseWatcher() {
       endingConditionProgress: endingProgress(s),
       paceWarnings: checkVolumeGuardrails(s.volumes),
       openForeshadows: fsCur
-        ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff }))
+        ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff, plantAt: f.plantAt }))
         : undefined
     })
     push({ role: 'note', text: detail, fromSystem: true, tool: { name: `第 ${prev + 1} 卷完卷对账`, status: 'ok', detail, files: ['auto_novel_state.json'] } })

@@ -95,6 +95,14 @@ export interface DarkEvent {
   servesCondition?: string  // 服务的终局条件（conditionList 条目原文，可空）
 }
 
+/** canon 伏笔计划：内容只写读者可见的线索，不得携带谜底或暗线不可见侧。 */
+export interface CanonForeshadowPlan {
+  content: string
+  plantAt: string
+  payoffAt: string
+  servesMystery?: string
+}
+
 export interface StoryCanon {
   version: number
   updatedAt: string
@@ -107,6 +115,7 @@ export interface StoryCanon {
   endingPlan?: EndingPlan   // 三层反推架构·书层（可选，缺省不报错）
   brightLine?: BrightSegment[]  // 明线书（可选，缺省不报错，向后兼容）
   darkLine?: DarkEvent[]        // 暗线书（可选，缺省不报错，向后兼容）
+  foreshadowPlan?: CanonForeshadowPlan[] // 伏笔铺设/回收表（可选，旧 canon 缺省跳过）
   ledger: LedgerEntry[]
 }
 
@@ -251,6 +260,11 @@ export function formatPlotLinesForPrompt(canon: StoryCanon | null | undefined, o
       return includeTruth ? `${base}｜真相：${ev.truth}` : base
     })
     parts.push(`【暗线书·事件（明线之下推进，未到期只埋不揭）】\n${rows.join('\n')}`)
+  }
+  if (canon.foreshadowPlan?.length) {
+    const rows = canon.foreshadowPlan.map((item, index) =>
+      `- F${index + 1} ${item.plantAt} 埋设 → ${item.payoffAt} 兑现：${item.content}${item.servesMystery ? `｜服务谜题：${item.servesMystery}` : ''}`)
+    parts.push(`【伏笔计划表（卷章规划须为埋设与兑现留位置；不得提前解释）】\n${rows.join('\n')}`)
   }
   return parts.join('\n\n')
 }

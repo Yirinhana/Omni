@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { checkPlotLines } from './plotLines'
+import { checkPlotLines, safeForeshadowPlansForWriting } from './plotLines'
+import { formatForeshadowsForPrompt, syncForeshadowPlan } from './foreshadow'
 import { createEmptyCanon, type StoryCanon, type BrightSegment, type DarkEvent } from './storyCanon'
 
 // 造一份全合规的 canon：默认值即过全部校验，按用例覆盖差异字段
@@ -26,6 +27,8 @@ function canon(patch: Partial<StoryCanon> = {}): StoryCanon {
   c.endingPlan = { finalState: '终局', cost: '代价', conditionList: ['集齐三件信物'] }
   c.brightLine = [seg('B1'), seg('B2')]
   c.darkLine = [ev('D1')]
+  c.mysteries = [{ question: '第二双脚印是谁留下的？', answer: '失踪的守门人' }]
+  c.foreshadowPlan = [{ content: '门槛外总有一深一浅两枚泥印', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }]
   return { ...c, ...patch }
 }
 
@@ -35,12 +38,12 @@ describe('checkPlotLines', () => {
   })
 
   it('旧 canon（无 brightLine/darkLine 字段）跳过校验，向后兼容', () => {
-    const c = canon({ brightLine: undefined, darkLine: undefined })
+    const c = canon({ brightLine: undefined, darkLine: undefined, foreshadowPlan: undefined })
     expect(checkPlotLines(c)).toEqual([])
   })
 
   it('明线书为空数组判违规', () => {
-    const v = checkPlotLines(canon({ brightLine: [], darkLine: undefined }))
+    const v = checkPlotLines(canon({ brightLine: [], darkLine: undefined, foreshadowPlan: undefined }))
     expect(v).toHaveLength(1)
     expect(v[0]).toContain('明线书为空')
   })
@@ -107,6 +110,80 @@ describe('checkPlotLines', () => {
   it('servesCondition 与条件仅差空白算覆盖（空白归一）', () => {
     const v = checkPlotLines(canon({ darkLine: [ev('D1', { servesCondition: '集齐 三件 信物' })] }))
     expect(v).toEqual([])
+  })
+
+  it('伏笔埋设段必须严格早于兑现段，末卷视为明线段之后', () => {
+    expect(checkPlotLines(canon({
+      foreshadowPlan: [{ content: '旧锁上的新划痕', plantAt: 'B2', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }]
+    }))).toEqual([expect.stringContaining('时序倒置')])
+    expect(checkPlotLines(canon({
+      foreshadowPlan: [{ content: '旧锁上的新划痕', plantAt: 'B2', payoffAt: '末卷', servesMystery: '第二双脚印是谁留下的？' }]
+    }))).toEqual([])
+  })
+
+  it('伏笔弧段引用不存在时逐项报错', () => {
+    const violations = checkPlotLines(canon({
+      foreshadowPlan: [{ content: '旧锁上的新划痕', plantAt: 'B0', payoffAt: 'B9', servesMystery: '第二双脚印是谁留下的？' }]
+    }))
+    expect(violations.some(item => item.includes('plantAt="B0"'))).toBe(true)
+    expect(violations.some(item => item.includes('payoffAt="B9"'))).toBe(true)
+  })
+
+  it('每条谜题至少一条伏笔服务，且 servesMystery 必须匹配 question 原文', () => {
+    const missing = checkPlotLines(canon({ foreshadowPlan: [] }))
+    expect(missing).toEqual([expect.stringContaining('没有伏笔计划服务')])
+
+    const unknown = checkPlotLines(canon({
+      foreshadowPlan: [{ content: '旧锁上的新划痕', plantAt: 'B1', payoffAt: 'B2', servesMystery: '不存在的谜题' }]
+    }))
+    expect(unknown.some(item => item.includes('匹配不到 mysteries'))).toBe(true)
+    expect(unknown.some(item => item.includes('没有伏笔计划服务'))).toBe(true)
+  })
+
+  it('伏笔计划直接携带谜底或 readerBlind 时拦截，且不会进入史官提示', () => {
+    const leakedAnswer = canon({
+      foreshadowPlan: [{ content: '失踪的守门人会在终局现身', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }]
+    })
+    const leakedBlind = canon({
+      darkLine: [ev('D1', { mask: { readerSees: '门外只有泥印', readerBlind: '泥印来自密道守门人' } })],
+      foreshadowPlan: [{ content: '泥印来自密道守门人', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }]
+    })
+
+    expect(checkPlotLines(leakedAnswer).some(item => item.includes('mystery.answer'))).toBe(true)
+    expect(checkPlotLines(leakedBlind).some(item => item.includes('mask.readerBlind'))).toBe(true)
+    expect(safeForeshadowPlansForWriting(leakedAnswer)).toEqual([])
+    expect(safeForeshadowPlansForWriting(leakedBlind)).toEqual([])
+
+    const prompt = formatForeshadowsForPrompt(
+      syncForeshadowPlan([], safeForeshadowPlansForWriting(leakedBlind)),
+      1,
+      { currentSegments: ['B1'], segmentOrder: ['B1', 'B2'] }
+    )
+    expect(prompt).toBe('')
+    expect(prompt).not.toContain('泥印来自密道守门人')
+  })
+
+  it('极短隐藏值与伏笔内容完全相同时也拦截', () => {
+    const leaked = canon({
+      darkLine: [ev('D1', { truth: '内鬼' })],
+      foreshadowPlan: [{ content: '内鬼', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }]
+    })
+    expect(checkPlotLines(leaked).some(item => item.includes('D1 truth'))).toBe(true)
+    expect(safeForeshadowPlansForWriting(leaked)).toEqual([])
+  })
+
+  it('只含读者可见线索的伏笔计划可以进入写作侧', () => {
+    const safe = canon()
+    const plans = safeForeshadowPlansForWriting(safe)
+    expect(plans).toEqual(safe.foreshadowPlan)
+
+    const prompt = formatForeshadowsForPrompt(
+      syncForeshadowPlan([], plans),
+      1,
+      { currentSegments: ['B1'], segmentOrder: ['B1', 'B2'] }
+    )
+    expect(prompt).toContain('门槛外总有一深一浅两枚泥印')
+    expect(prompt).not.toContain('失踪的守门人')
   })
 })
 

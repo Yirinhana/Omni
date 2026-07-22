@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   addForeshadow, payoffForeshadow, dropForeshadow, openForeshadows,
-  plannedPayoffCovers, formatForeshadowsForPrompt,
+  plannedPayoffCovers, formatForeshadowsForPrompt, syncForeshadowPlan, activateForeshadowPlans,
   type ForeshadowEntry
 } from './foreshadow'
 
@@ -86,6 +86,60 @@ describe('plannedPayoffCovers', () => {
     expect(plannedPayoffCovers('第 5 章', 5)).toBe(true)
     expect(plannedPayoffCovers('卷二末', 5)).toBe(false)
     expect(plannedPayoffCovers(undefined, 5)).toBe(false)
+  })
+})
+
+describe('canon foreshadow plan', () => {
+  const plans = [{
+    content: '门槛外总有一深一浅两枚泥印',
+    plantAt: 'B2',
+    payoffAt: 'B3',
+    servesMystery: '第二双脚印是谁留下的？'
+  }]
+
+  it('幂等同步计划；未埋设的删表即撤，已埋设的叙事债务保留', () => {
+    const seeded = syncForeshadowPlan([], plans)
+    expect(seeded).toHaveLength(1)
+    expect(seeded[0]).toMatchObject({
+      source: 'canon-plan', plantedChapter: 0, plantAt: 'B2', payoffAt: 'B3', plannedPayoff: 'B3', status: 'open'
+    })
+    expect(syncForeshadowPlan(seeded, plans)).toBe(seeded)
+    expect(syncForeshadowPlan(seeded, [])).toEqual([])
+
+    const planted = activateForeshadowPlans(seeded, ['B2'], ['B1', 'B2', 'B3'], 5)
+    expect(planted[0].plantedChapter).toBe(5)
+    expect(syncForeshadowPlan(planted, [])).toBe(planted)
+  })
+
+  it('未到弧段不激活；跳过后到更晚弧段也会补记实际埋设章', () => {
+    const seeded = syncForeshadowPlan([], plans)
+    expect(activateForeshadowPlans(seeded, ['B1'], ['B1', 'B2', 'B3'], 2)).toBe(seeded)
+    const late = activateForeshadowPlans(seeded, ['B3'], ['B1', 'B2', 'B3'], 8)
+    expect(late[0].plantedChapter).toBe(8)
+  })
+
+  it('未来计划不进史官；埋设、兑现、逾期与末卷窗口按弧段置顶', () => {
+    const seeded = syncForeshadowPlan([], plans)
+    expect(formatForeshadowsForPrompt(seeded, 2, {
+      currentSegments: ['B1'], segmentOrder: ['B1', 'B2', 'B3', 'B4']
+    })).toBe('')
+
+    const planted = activateForeshadowPlans(seeded, ['B2'], ['B1', 'B2', 'B3', 'B4'], 5)
+    expect(formatForeshadowsForPrompt(planted, 5, {
+      currentSegments: ['B2'], segmentOrder: ['B1', 'B2', 'B3', 'B4']
+    })).toContain('【本段埋设】')
+    expect(formatForeshadowsForPrompt(planted, 7, {
+      currentSegments: ['B3'], segmentOrder: ['B1', 'B2', 'B3', 'B4']
+    })).toContain('【本段兑现】')
+    expect(formatForeshadowsForPrompt(planted, 9, {
+      currentSegments: ['B4'], segmentOrder: ['B1', 'B2', 'B3', 'B4']
+    })).toContain('【兑现逾期】')
+
+    const finalPlan = syncForeshadowPlan([], [{ ...plans[0], payoffAt: '末卷' }])
+    const finalPlanted = activateForeshadowPlans(finalPlan, ['B2'], ['B1', 'B2', 'B3'], 5)
+    expect(formatForeshadowsForPrompt(finalPlanted, 10, {
+      currentSegments: ['B3'], segmentOrder: ['B1', 'B2', 'B3'], isFinalVolume: true
+    })).toContain('【末卷兑现】')
   })
 })
 

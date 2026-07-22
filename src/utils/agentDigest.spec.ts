@@ -43,20 +43,22 @@ describe('buildVolumeReport', () => {
     const t = buildVolumeReport({ volumeNumber: 10, volumeTitle: '终章', chaptersWritten: 800, totalChapters: 800, lastSummaries: [] })
     expect(t).not.toContain('下一卷')
   })
-  it('末尾追加未兑现伏笔清单（埋设章 + 正文 + 计划兑现）', () => {
+  it('末尾追加伏笔计划与剧情债务清单（埋设章 + 正文 + 计划兑现）', () => {
     const t = buildVolumeReport({
       volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [],
       openForeshadows: [
         { plantedChapter: 12, text: '林晚的钥匙每天重新长锈', plannedPayoff: '卷二末' },
-        { plantedChapter: 30, text: '井底的第二双脚印' }
+        { plantedChapter: 30, text: '井底的第二双脚印' },
+        { plantedChapter: 0, plantAt: 'B6', text: '尚未出现的旧车票', plannedPayoff: 'B8' }
       ]
     })
-    expect(t).toContain('未兑现伏笔 2 条')
+    expect(t).toContain('伏笔计划与剧情债务 3 条')
     expect(t).toContain('（埋于第 12 章）林晚的钥匙每天重新长锈（计划兑现：卷二末）')
     expect(t).toContain('（埋于第 30 章）井底的第二双脚印')
-    expect(t.indexOf('未兑现伏笔')).toBeGreaterThan(t.indexOf('写完了'))
+    expect(t).toContain('（计划于 B6 埋设）尚未出现的旧车票（计划兑现：B8）')
+    expect(t.indexOf('伏笔计划与剧情债务')).toBeGreaterThan(t.indexOf('写完了'))
     const bare = buildVolumeReport({ volumeNumber: 3, volumeTitle: '风暴', chaptersWritten: 240, totalChapters: 800, lastSummaries: [] })
-    expect(bare).not.toContain('未兑现伏笔')
+    expect(bare).not.toContain('伏笔计划与剧情债务')
   })
   it('卷间对账：弧状态/终局条件进度（近似注明）/不可逆变量/校验警告', () => {
     const t = buildVolumeReport({
@@ -96,11 +98,13 @@ describe('buildCanonDigest', () => {
       protagonist: '艾琳',
       cards: [{ name: '艾琳' }, { name: '老登' }],
       endingDirection: '她成为守望者',
-      mysteries: [{ question: '父亲之死' }]
+      mysteries: [{ question: '父亲之死' }],
+      foreshadowPlan: [{ content: '旧怀表每天慢一分钟' }]
     })
     expect(t).toContain('艾琳')
     expect(t).toContain('2 张角色卡')
     expect(t).toContain('守望者')
     expect(t).toContain('1 条')
+    expect(t).toContain('伏笔计划 1 条')
   })
 })

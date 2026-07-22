@@ -46,6 +46,12 @@ export function buildCanonSystemPrompt(): string {
     "mask": { "readerSees": "此点读者可见的内容", "readerBlind": "此点读者不可见的内容" },
     "revealBy": "约第3卷",
     "servesCondition": "服务的终局条件（conditionList 条目原文，可空）"
+  } ],
+  "foreshadowPlan": [ {
+    "content": "读者能看见、当下合理且不泄谜底的线索细节",
+    "plantAt": "埋设所在的明线弧段 id，如 B1",
+    "payoffAt": "兑现所在的明线弧段 id，如 B3；只在最终收束时可写末卷",
+    "servesMystery": "服务的 mysteries.question 原文（可空，但每条谜题至少被一条伏笔服务）"
   } ]
 }
 硬规矩：
@@ -62,7 +68,9 @@ export function buildCanonSystemPrompt(): string {
 - 明线弧段链相叠：第 N 段的开局局面 = 第 N-1 段的 result；每段 stateDelta 四维（地位/关系/能力/真相）至少一维有实质变化，不许原地踏步。
 - 暗线事件必须挂至少一个交汇点（withSegment 引用明线段 id，note 写清以什么具体形式露头）；mask.readerSees 与 readerBlind 都必填。
 - 每条终局条件（conditionList）至少有一个暗线事件的 servesCondition 指向它（闭环）。
-- 暗线只写真相+事件，不写台词场景（揭示时的说法留给正文）；暗线真相不许写进明线 readerEvents。`
+- 暗线只写真相+事件，不写台词场景（揭示时的说法留给正文）；暗线真相不许写进明线 readerEvents。
+- 伏笔计划必须引用真实的 brightLine.id，plantAt 在弧段顺序上必须严格早于 payoffAt；payoffAt 只有最终收束项可写“末卷”。
+- 每条 mysteries.question 至少有一条 foreshadowPlan.servesMystery 按原文指向；content 只写读者可见的表面线索，禁止写谜底、truth 或 mask.readerBlind。`
 }
 
 export function buildCanonUserPrompt(opts: {

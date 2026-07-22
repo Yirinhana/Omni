@@ -63,7 +63,7 @@ export interface VolumeReportInput {
   totalChapters: number
   lastSummaries: string[]
   nextVolume?: { number: number; title: string; opening: string; climax: string; hook_to_next: string }
-  openForeshadows?: Array<{ plantedChapter: number; text: string; plannedPayoff?: string }>
+  openForeshadows?: Array<{ plantedChapter: number; text: string; plannedPayoff?: string; plantAt?: string }>
   /** 卷间对账（三层反推架构）：本卷承诺的弧状态与不可逆变量 */
   arcCheck?: { promisedArcState?: string; irreversible?: string }
   /** 终局条件进度：X 由 world_state 推断不出来时按"已写章节数/总章数"近似，需注明 */
@@ -88,9 +88,12 @@ export function buildVolumeReport(r: VolumeReportInput): string {
   } else {
     lines.push('这是最后一卷，全书到此完成。')
   }
-  // 伏笔台账：卷末是天然的兑现检查点——未兑现清单随汇报附上，逐条定夺（兑现/延期/废弃），不许无声烂尾
+  // 伏笔台账：卷末是天然检查点；未到埋设段的是计划，已埋设未兑现的是叙事债务。
   if (r.openForeshadows?.length) {
-    lines.push(`未兑现伏笔 ${r.openForeshadows.length} 条（逐条定夺：兑现/延期/废弃，不许无声烂尾）：\n${r.openForeshadows.map(f => `- （埋于第 ${f.plantedChapter} 章）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}`).join('\n')}`)
+    lines.push(`伏笔计划与剧情债务 ${r.openForeshadows.length} 条（未到埋设段的按计划保留；已埋设的逐条定夺：兑现/延期/废弃）：\n${r.openForeshadows.map(f => {
+      const placement = f.plantedChapter > 0 ? `埋于第 ${f.plantedChapter} 章` : `计划于 ${f.plantAt || '未定弧段'} 埋设`
+      return `- （${placement}）${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}`
+    }).join('\n')}`)
   }
   // ── 卷间对账（三层反推架构）：弧状态 / 终局条件 / 不可逆变量 / 节奏带 ──
   if (r.arcCheck?.promisedArcState) {
@@ -114,6 +117,7 @@ export interface CanonDigestInput {
   cards: ReadonlyArray<{ name: string }>
   endingDirection?: string
   mysteries?: ReadonlyArray<{ question: string }>
+  foreshadowPlan?: ReadonlyArray<{ content: string }>
 }
 
 export function buildCanonDigest(c: CanonDigestInput): string {
@@ -122,5 +126,6 @@ export function buildCanonDigest(c: CanonDigestInput): string {
   lines.push(`共 ${c.cards.length} 张角色卡：${c.cards.slice(0, 10).map(x => x.name).join('、')}${c.cards.length > 10 ? ' 等' : ''}`)
   if (c.endingDirection) lines.push(`结局走向：${c.endingDirection}`)
   if (c.mysteries?.length) lines.push(`核心谜底 ${c.mysteries.length} 条（如：${c.mysteries[0].question}）`)
+  if (c.foreshadowPlan) lines.push(`伏笔计划 ${c.foreshadowPlan.length} 条（已按弧段安排埋设与兑现）`)
   return lines.join('\n')
 }

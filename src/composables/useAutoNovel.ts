@@ -66,12 +66,20 @@ import {
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
-import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks } from '@/utils/plotLines'
+import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks, safeForeshadowPlansForWriting } from '@/utils/plotLines'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { formatPlotLinesForPrompt } from '@/utils/storyCanon'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
-import { FORESHADOW_FILE, formatForeshadowsForPrompt, type ForeshadowEntry, type ForeshadowStore } from '@/utils/foreshadow'
+import {
+  FORESHADOW_FILE,
+  activateForeshadowPlans,
+  formatForeshadowsForPrompt,
+  syncForeshadowPlan,
+  type ForeshadowEntry,
+  type ForeshadowStore,
+  type ForeshadowPromptPosition
+} from '@/utils/foreshadow'
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
@@ -289,6 +297,8 @@ export interface AutoNovelState {
   skillReport: SkillReport | null
   skillReportFile?: string
   completionArchiveStatus?: 'archived' | 'failed'
+  /** 已执行 checkPlotLines/伏笔同步的 canon 规划字段指纹，避免续跑重复计数。 */
+  canonPlanningFingerprint?: string
 }
 
 function createInitialState(): AutoNovelState {
@@ -1269,6 +1279,14 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
       servesCondition: d.servesCondition ? String(d.servesCondition) : undefined
     }))
   }
+  if (Array.isArray(parsed.foreshadowPlan)) {
+    canon.foreshadowPlan = parsed.foreshadowPlan.map((item: any) => ({
+      content: String(item?.content || '').trim(),
+      plantAt: String(item?.plantAt || '').trim(),
+      payoffAt: String(item?.payoffAt || '').trim(),
+      servesMystery: item?.servesMystery ? String(item.servesMystery).trim() : undefined
+    }))
+  }
   canon.updatedAt = new Date().toISOString()
   return canon
 }
@@ -1304,8 +1322,82 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
   }
 }
 
+/** 长篇模式下定位全书章序所在的卷与卷内位置。 */
+function locateChapterInVolumes(
+  volumes: readonly LongVolume[],
+  chapterIndex: number
+): { volumeIndex: number; positionInVolume: number } {
+  let acc = 0
+  for (let volumeIndex = 0; volumeIndex < volumes.length; volumeIndex++) {
+    const target = volumes[volumeIndex].chapters_target
+    if (chapterIndex < acc + target) return { volumeIndex, positionInVolume: chapterIndex - acc }
+    acc += target
+  }
+  return { volumeIndex: volumes.length - 1, positionInVolume: 0 }
+}
+
 function trackProgramGate(gate: ProgramGateName, findings: number, failed = false): void {
   state.value.skillTelemetry = recordProgramGate(state.value.skillTelemetry, gate, findings, failed)
+}
+
+function planningFingerprint(canon: StoryCanon): string {
+  const text = JSON.stringify({
+    mysteries: canon.mysteries,
+    endingPlan: canon.endingPlan,
+    brightLine: canon.brightLine,
+    darkLine: canon.darkLine,
+    foreshadowPlan: canon.foreshadowPlan
+  })
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+async function syncCanonForeshadowLedger(canon: StoryCanon): Promise<void> {
+  if (!Array.isArray(canon.foreshadowPlan)) return
+  const bookId = currentBookLibraryId()
+  if (!bookId) throw new Error('伏笔计划无法入账：当前书缺少 bookId')
+  let store: ForeshadowStore = {}
+  try {
+    const raw = await readSharedFile(FORESHADOW_FILE)
+    if (raw?.trim()) {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('根节点不是对象')
+      store = parsed as ForeshadowStore
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!/os error 2\b/i.test(message)) {
+      throw new Error(`伏笔台账读取失败，已保护原文件不覆盖：${message}`)
+    }
+  }
+  const current = store[bookId]
+  if (current !== undefined && !Array.isArray(current)) {
+    throw new Error(`伏笔台账中当前书 ${bookId} 的记录不是数组，已保护原文件不覆盖`)
+  }
+  const previous = current || []
+  const safePlans = safeForeshadowPlansForWriting(canon)
+  const next = syncForeshadowPlan(previous, safePlans)
+  if (next === previous) return
+  await writeSharedFile(FORESHADOW_FILE, JSON.stringify({ ...store, [bookId]: next }, null, 2))
+  const scheduled = next.filter(entry => entry.source === 'canon-plan' && entry.status === 'open').length
+  pushLog(`canon 伏笔计划已同步入账：${scheduled} 条待埋/待收`)
+}
+
+async function finalizeCanonPlanningArtifacts(canon: StoryCanon): Promise<void> {
+  const fingerprint = planningFingerprint(canon)
+  if (state.value.canonPlanningFingerprint !== fingerprint) {
+    const plotLineViolations = checkPlotLines(canon)
+    trackProgramGate('plotLine', plotLineViolations.length)
+    for (const violation of plotLineViolations) pushLog(`明暗线校验⚠ ${violation}`)
+    const skipped = (canon.foreshadowPlan?.length || 0) - safeForeshadowPlansForWriting(canon).length
+    if (skipped > 0) pushLog(`【高危】${skipped} 条 canon 伏笔计划直接携带隐藏知识，已禁止进入史官台账`)
+    state.value.canonPlanningFingerprint = fingerprint
+  }
+  await syncCanonForeshadowLedger(canon)
 }
 
 async function readSkillReportIndex(): Promise<{ entries: SkillReportIndexEntry[]; canWrite: boolean; warning?: string }> {
@@ -1562,15 +1654,32 @@ async function promoteRosterCharacter(name: string, brief: string): Promise<void
  * 伏笔台账（叙事债务层）：读共享工作区 foreshadow.json 里当前书的 open 条目，
  * 渲染成【未兑现伏笔】块给史官——长篇防"埋了就忘"。文件没有/没开书/读坏都当空。
  */
-async function foreshadowPromptBlock(currentChapter: number): Promise<string> {
+async function foreshadowPromptBlock(
+  currentChapter: number,
+  position: ForeshadowPromptPosition
+): Promise<string> {
   const bookId = currentBookLibraryId()
   if (!bookId) return ''
   try {
     const raw = await readSharedFile(FORESHADOW_FILE)
-    const store = JSON.parse(raw) as ForeshadowStore
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('伏笔台账根节点不是对象')
+    const store = parsed as ForeshadowStore
     const list: ForeshadowEntry[] = Array.isArray(store?.[bookId]) ? store[bookId] : []
-    return formatForeshadowsForPrompt(list, currentChapter)
-  } catch {
+    const activated = activateForeshadowPlans(
+      list,
+      position.currentSegments || [],
+      position.segmentOrder || [],
+      currentChapter
+    )
+    if (activated !== list) {
+      store[bookId] = activated
+      await writeSharedFile(FORESHADOW_FILE, JSON.stringify(store, null, 2))
+    }
+    return formatForeshadowsForPrompt(activated, currentChapter, position)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!/os error 2\b/i.test(message)) pushLog(`伏笔台账本章注入失败：${message}`)
     return ''
   }
 }
@@ -1602,8 +1711,21 @@ async function callChronicler(
   const relevantText = `${chapter.title} ${chapter.summary} ${chapter.hook} ${chapter.cool_point} ${extras?.volumeContext || ''}`
   // 小观点：全局 + 当前卷 + 章级（软约束，硬设定优先）
   const vpBlock = formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], state.value.currentVolumeIndex, false))
-  // 伏笔台账：open 条目随每章注入（临近兑现的置顶），模式同小观点
-  const fsBlock = await foreshadowPromptBlock(chapter.number)
+  // 伏笔台账：canon 计划到达 plantAt 才激活，payoffAt/末卷到期置顶；未来弧段不进史官。
+  const fsLocation = locateChapterInVolumes(state.value.volumes, Math.max(0, chapter.number - 1))
+  const fsVolume = state.value.volumes[fsLocation.volumeIndex]
+  const fsSegments = segmentsForChapter(
+    state.value.canon,
+    state.value.volumes,
+    fsLocation.volumeIndex,
+    fsLocation.positionInVolume,
+    fsVolume?.chapters?.length || fsVolume?.chapters_target || 0
+  )
+  const fsBlock = await foreshadowPromptBlock(chapter.number, {
+    currentSegments: fsSegments,
+    segmentOrder: state.value.canon?.brightLine?.map(segment => segment.id) || [],
+    isFinalVolume: fsLocation.volumeIndex === state.value.volumes.length - 1
+  })
   // 暗线状态：本卷暗线任务 + 可写谜底 + 未到期禁写清单（结局反推架构的暗线层）
   const hlBlock = (() => {
     const block = buildHiddenLineBlock(state.value.canon, state.value.volumes, state.value.currentVolumeIndex)
@@ -1941,6 +2063,7 @@ async function runPipeline() {
         // 终局条件账本初始化（漏洞1）：全部未集齐，之后每卷收尾由 Auditor 核销
         state.value.endingConditions = (canon.endingPlan?.conditionList || []).map(text => ({ text, met: false }))
         await writeSharedFile(CANON_FILE, JSON.stringify(canon, null, 2))
+        await finalizeCanonPlanningArtifacts(canon)
         pushLog(`故事 canon 已定稿：${canon.cards.length} 张角色卡，主角=${canon.protagonist}`)
         await persistState()
         // 砚秋驾驶模式：canon 出稿先停在她手里（auto 不停车，里程碑播报）
@@ -1964,12 +2087,8 @@ async function runPipeline() {
       }
     }
 
-    // canon 最终落定后统一检查：覆盖常规生成与 authored 预载入两条路径；续跑不重复计数。
-    if (state.value.canon && state.value.skillTelemetry.programGates.plotLine.checks === 0) {
-      const plotLineViolations = checkPlotLines(state.value.canon)
-      trackProgramGate('plotLine', plotLineViolations.length)
-      for (const violation of plotLineViolations) pushLog(`明暗线校验⚠ ${violation}`)
-    }
+    // 覆盖 authored 预载入与 canon 人工修改后的重入；指纹相同只做幂等台账同步，不重复计数。
+    if (state.value.canon) await finalizeCanonPlanningArtifacts(state.value.canon)
 
     // 洞8：有角色卡后，注入的圣经文本去掉人物段（人物唯一权威=canon），
     // 只保留世界（规则/派系/物品/时间线）
@@ -2077,13 +2196,7 @@ async function runPipeline() {
 
     /** 长篇模式下：找到 i 章所在的卷（0-based）+ 卷内相对位置 */
     function locateVolume(chapterIndex: number): { volumeIndex: number; positionInVolume: number } {
-      let acc = 0
-      for (let v = 0; v < state.value.volumes.length; v++) {
-        const target = state.value.volumes[v].chapters_target
-        if (chapterIndex < acc + target) return { volumeIndex: v, positionInVolume: chapterIndex - acc }
-        acc += target
-      }
-      return { volumeIndex: state.value.volumes.length - 1, positionInVolume: 0 }
+      return locateChapterInVolumes(state.value.volumes, chapterIndex)
     }
 
     // resume：跳过已写过的章

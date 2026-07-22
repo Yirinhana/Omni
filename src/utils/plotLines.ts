@@ -3,7 +3,7 @@
 // 只报警不阻断——违规列表进日志（"明暗线校验⚠ …"），是否触发修订轮期 3 再定。
 // 字段整体缺失（旧 canon）一律跳过，向后兼容；模型给了字段但内容不达标才报。
 
-import type { StoryCanon } from './storyCanon'
+import type { CanonForeshadowPlan, StoryCanon } from './storyCanon'
 
 /** 去空白归一（模型偶尔只改空格/换行，那也算没区别） */
 const norm = (s: string) => (s || '').replace(/\s+/g, '')
@@ -16,12 +16,37 @@ export interface PlotLineVolume {
 /** stateDelta 四维硬结构（与不可逆变量同源） */
 const DELTA_KEYS = ['地位', '关系', '能力', '真相'] as const
 
+function foreshadowLeakSources(canon: StoryCanon, plan: CanonForeshadowPlan): string[] {
+  const content = norm(plan.content)
+  if (!content) return []
+  const hidden = [
+    ...(canon.mysteries || []).map(mystery => ({ label: 'mystery.answer', text: mystery.answer })),
+    ...(canon.darkLine || []).flatMap(event => [
+      { label: `${event.id || '?'} truth`, text: event.truth },
+      { label: `${event.id || '?'} mask.readerBlind`, text: event.mask?.readerBlind || '' }
+    ])
+  ]
+  return hidden
+    .filter(item => {
+      const hiddenText = norm(item.text)
+      return hiddenText.length > 0
+        && (content === hiddenText || (hiddenText.length >= 4 && content.includes(hiddenText)))
+    })
+    .map(item => item.label)
+}
+
+/** 写作侧安全边界：直接携带谜底/truth/readerBlind 的计划不许进入伏笔台账与史官。 */
+export function safeForeshadowPlansForWriting(canon: StoryCanon): CanonForeshadowPlan[] {
+  return (canon.foreshadowPlan || []).filter(plan => foreshadowLeakSources(canon, plan).length === 0)
+}
+
 /**
  * 明暗线校验：
  * 明线——段数≥1；每段四维至少一维实质变化；相邻段 result 与下段 goal 不得逐字相同（弧段链相叠）。
  * 暗线——每条事件至少一个交汇点；withSegment 必须匹配明线段 id；遮罩 readerSees/readerBlind
  *        都必填且不得相同（"可见即全泄"的废话）；truth 不得与 readerSees 逐字相同。
  * 闭环——endingPlan.conditionList 每条至少被一个 servesCondition 覆盖（原文匹配，空白归一）。
+ * 伏笔——plantAt/payoffAt 必须引用明线段且前者严格早于后者；每条 mystery 至少有一条计划服务。
  * 返回违规描述列表（空 = 全过）。
  */
 export function checkPlotLines(canon: StoryCanon): string[] {
@@ -77,6 +102,42 @@ export function checkPlotLines(canon: StoryCanon): string[] {
       const served = new Set(dark.map(d => norm(d.servesCondition || '')).filter(Boolean))
       for (const c of conditions) {
         if (!served.has(norm(c))) violations.push(`终局条件「${c.slice(0, 30)}」没有暗线事件服务：servesCondition 闭环断裂`)
+      }
+    }
+  }
+
+  // ── 伏笔计划（字段缺失=旧 canon，整段跳过；显式空数组则按新 schema 校验） ──
+  if (canon.foreshadowPlan) {
+    const segmentOrder = new Map((bright || []).map((segment, index) => [segment.id, index]))
+    const mysteryByNorm = new Map((canon.mysteries || []).map(mystery => [norm(mystery.question), mystery.question]))
+    const servedMysteries = new Set<string>()
+    for (let index = 0; index < canon.foreshadowPlan.length; index++) {
+      const item = canon.foreshadowPlan[index]
+      const label = `伏笔计划F${index + 1}`
+      const content = (item.content || '').trim()
+      const plantAt = (item.plantAt || '').trim()
+      const payoffAt = (item.payoffAt || '').trim()
+      if (!content) violations.push(`${label}内容为空：没有可供读者看见并在后文回想的线索`)
+      const leakSources = foreshadowLeakSources(canon, item)
+      if (leakSources.length) {
+        violations.push(`${label}内容直接携带隐藏知识（${leakSources.join('、')}）：禁止借伏笔计划把谜底/truth/readerBlind 送进史官`)
+      }
+      const plantIndex = segmentOrder.get(plantAt)
+      const payoffIndex = payoffAt === '末卷' ? (bright || []).length : segmentOrder.get(payoffAt)
+      if (plantIndex === undefined) violations.push(`${label} plantAt="${plantAt || '（空）'}" 匹配不到任何明线段 id`)
+      if (payoffIndex === undefined) violations.push(`${label} payoffAt="${payoffAt || '（空）'}" 匹配不到任何明线段 id，且不是“末卷”`)
+      if (plantIndex !== undefined && payoffIndex !== undefined && plantIndex >= payoffIndex) {
+        violations.push(`${label}时序倒置：plantAt=${plantAt} 必须严格早于 payoffAt=${payoffAt}`)
+      }
+      const mysteryKey = norm(item.servesMystery || '')
+      if (mysteryKey) {
+        if (mysteryByNorm.has(mysteryKey)) servedMysteries.add(mysteryKey)
+        else violations.push(`${label} servesMystery="${item.servesMystery}" 匹配不到 mysteries 中的 question 原文`)
+      }
+    }
+    for (const [mysteryKey, question] of mysteryByNorm) {
+      if (!servedMysteries.has(mysteryKey)) {
+        violations.push(`核心谜题「${question.slice(0, 30)}」没有伏笔计划服务：每条 mystery 至少要有一条 foreshadowPlan`)
       }
     }
   }
