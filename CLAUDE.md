@@ -8,6 +8,46 @@
 
 ## 0. 使命简报（新会话第一屏读这个）
 
+### ⚡ 2026-07-22 状态定论（覆盖 07-21"待办"中已过时的项）
+
+**文风指纹全量化 + 三层反推全模式强制 + 史官视角限知，均已真机验证**（git fa293ad / e3be388 / 344d292）：
+
+- **全量文论语料**：CDP 接管番茄作家后台（Edge 调试实例 + 页面内签名 API），抓全用户本人两书
+  《冥渊幽舫》239 章/62.6 万字 +《怎么是只蟑螂》252 章/69.1 万字（无断档，抓取字数与后台吻合）。
+  语料在 `scratchpad/style-corpus-online/`，指纹由 `scratchpad/style_profile.py` 实测：
+  句长中位 22-23 字、≤15字短句约四成、>40字白话长句约两成（"短句为王"是误读）、
+  段长中位 34-36 字、>100字长段 0.1%、对白段 23-32%、章首 85% 叙述开场、章尾对话/悬念收。
+  注入：styleExemplar 指纹块+七类范本（专名泄漏闸扩至两书）、chronicler 主人文风块按指纹校准、
+  试读官三条定量红线。画像文档 `docs/superpowers/specs/2026-07-17-fanqie-style-profile.md` §〇。
+- **三层反推+节奏带全模式强制**：`LONG_FORM_THRESHOLD=0`，任何章数的书都走
+  canon 终局反推（endingPlan/角色 want-need-fear-arc）→ 卷（arcState/pace/irreversible/hiddenBeat）
+  → 章（conflictSides/pace）。短篇 acts 路径不再被选中。canon pacingCurve 明确按卷分段。
+- **真机实测基线**：33 章/5 卷/94 分钟完本——卷四件套全齐、弧相叠成立、章纲冲突卡 33/33、
+  pace 分布 fast16/slow13/breath4、>100字段 0、"不是…而是" 0。全文在
+  `novgen_spike/longform-test-v2-chapters.txt`。
+- **史官视角限知**：写正文不再注入【反派真实计划】（formatCardsForPrompt 加
+  includeVillainPlan 开关，规划侧保留）——全局视角的结构性泄漏源已堵。
+  chronicler 另增两条铁律：文中文档时间胶囊（书写时点可知性，"老爹日志写夹层没开"类逻辑事故
+  点名禁止）；独立分隔符行每章最多 1 处只用于视角切换（用户语料实测 0.13%，生成稿曾 0.55%）。
+- **拷问官（grill-me 改编，`src/prompts/agents/griller.ts`）**：canon 定稿/卷纲出稿后各自动
+  拷问一轮（动机树/时间线/视角认知/代价链/伏笔闭环/节奏带六支决策树），高危发现自动回喂
+  修订一轮并播报前后对比。卷纲程序校验违规同样自动重规划一轮（不再只警告）。
+- **对账升级**：终局条件精确核销（endingConditions 状态 + 卷收尾 Auditor 核销，替代章数近似）；
+  auto 模式卷末对账不再空转（卷推进即推完整卷报）；章 pace 落地校验（chapterPaceCheck 纯函数）。
+- **权限继承 bug 已修**：开新书不再把 approvalMode 重置回 step（此前 auto 模式仍停驾驶闸干等，
+  是"要调两次工具才能继续"的同族根因）；auto 模式驾驶闸不停车，产物由里程碑 watcher 播报。
+- **612 测试全绿**。CDP 抓取脚本：`scratchpad/cdp_scrape_list.py` / `cdp_scrape_content.py`。
+- **构建教训（重要）**：release exe 在编译期把 `dist/` 嵌进二进制——前端改动只 `vite build`
+  不进应用，必须 `cargo build --release` 重出 `novgen.exe` 才生效（本轮实测翻车：拿旧 exe 验新代码，
+  阈值/补丁全部没跑在真机上）。dist 时间戳不能作为应用版本证据。
+
+**当前待办（按优先级）**：
+1. 用户验收三层反推规划产物（plan-level 实测报告 `novgen_spike/plan-level-test-report.json`）。
+2. 用户人工阅读五章样章 → 侍从链路接为砚秋子代理（"写完这本书"她自主点火）。
+3. 注入机制实现（spec 已落盘：2026-07-21-servant-directive-injection-design.md）。
+4. 分层记忆深化（人物弧线/卷摘要层）+ 通用化清理（样书硬编码输入化）。
+5. 文中文档时间线的审读官专项（目前只有提示词层约束，无确定性闸）。
+
 ### ⚡ 2026-07-21 状态定论（覆盖 07-19 交接——主线已落地，别再按交接文档的"待办"重建）
 
 **07-19 交接文档列的主线已全部落地**（详见 git log 8d3e83f..f32dde0 与 §6 末尾条目）：
