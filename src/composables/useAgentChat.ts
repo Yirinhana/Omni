@@ -11,6 +11,7 @@ import { isExternalActionAllowed, parseAgentTurn, shouldAutoPackageBook, suggest
 import { buildToolsParam } from '@/utils/agentToolSchemas'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
+import { estimateContextUsage } from '@/utils/contextBudget'
 import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
@@ -2562,6 +2563,11 @@ export function useAgentChat() {
     messages: readonly(messages),
     busy: readonly(busy),
     pendingSeed: readonly(pendingSeed),
+    /** 上下文窗口占用估算（UI 实时指示：消息全文+系统提示词/工具表固定开销） */
+    contextUsage: computed(() => estimateContextUsage(
+      messages.value.map(m => (m.text || '') + (m.tool?.detail || '')),
+      { model: useFactoryConfigStore().config?.roles?.concierge?.model }
+    )),
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),
     streamingText: readonly(streamingText),

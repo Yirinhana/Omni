@@ -173,6 +173,11 @@
               </button>
               <input ref="styleFileInput" type="file" accept=".txt,.md,text/plain,text/markdown" style="display:none" @change="onStyleFile" />
               <div class="toolbar-spacer"></div>
+              <span
+                class="context-usage"
+                :class="{ 'context-usage--warn': chat.contextUsage.value.percent >= 80 }"
+                :title="`当前会话约占 ${chat.contextUsage.value.tokens.toLocaleString()} tokens / 窗口 ${chat.contextUsage.value.limit.toLocaleString()}（估算，含系统提示词与工具表固定开销）`"
+              >⛁ {{ (chat.contextUsage.value.tokens / 1000).toFixed(1) }}k / {{ (chat.contextUsage.value.limit / 1000).toFixed(0) }}k ({{ chat.contextUsage.value.percent }}%)</span>
               <button class="approval-pill" :class="{ auto: approvalMode === 'auto', discuss: approvalMode === 'discuss' }" @click="toggleApproval" :title="approvalMode === 'auto' ? '完全访问（全自动）：点击切只读讨论' : approvalMode === 'discuss' ? '只读讨论：她只聊不动手，点击切回逐步审批' : '逐步审批：大方向停靠等你过目，点击切完全访问'">
                 <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 {{ approvalMode === 'auto' ? '完全访问' : approvalMode === 'discuss' ? '只读讨论' : '逐步审批' }}
@@ -1551,6 +1556,15 @@ onUnmounted(() => {
   gap: 10px;
 }
 .toolbar-spacer { flex: 1; }
+
+.context-usage {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.context-usage--warn { color: var(--warning); opacity: 1; }
 .new-book-btn {
   display: inline-flex;
   align-items: center;
