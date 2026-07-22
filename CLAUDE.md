@@ -61,6 +61,8 @@
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；
   **归档=收起不删**（library_index 的 archived 标记，书架已归档折叠区可恢复）。
   注意区辨：砚秋 archive_book 工具是"在写书收进藏本"，与书架"归档（隐藏）"是两回事。
+- **删除卡沉底（已修）**：她 tool_calls 纯调用回复为空时，确认卡曾挂到旧气泡沉底——
+  公子实测"删书删不掉"的真相（旧卡其实能点）。现：没说话就开新气泡带卡。
 
 **当前待办（按优先级）**：
 1. 用户验收三层反推规划产物（plan-level 实测报告 `novgen_spike/plan-level-test-report.json`）。
