@@ -64,7 +64,8 @@
   **项目会话隔离缺陷**（公子实测隔离没做好，待排查：chatIndex bookId 归属边界/新书开会话/
   切换会话/删除级联遗留/右栏资产项目跟随，复现案例待补充）→
   **SK-GRILL 合并 spec**（docs/superpowers/specs/2026-07-23-sk-grill-merge-spec.md：
-  拷问官升对抗循环 R1/伏笔计划表 R3/待决问题出口 R2/层级门控明文 R4，Codex 按此实施）。
+  拷问官升对抗循环 R1/伏笔计划表 R3/待决问题出口 R2/层级门控明文 R4/
+  **技能效果度量与迭代 R5**——先度量后迭代，防自改失控；Codex 按此实施）。
 - **藏书项目语义（2026-07-22 晚落地）**：完本播报带"备份到 GitHub 私库"选项；**删除=全删**
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；
   **归档=收起不删**（library_index 的 archived 标记，书架已归档折叠区可恢复）。
