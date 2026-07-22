@@ -8,6 +8,7 @@
 
 import { ref, computed, readonly } from 'vue'
 import { useAgentStream } from './useAgentStream'
+import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
@@ -1018,9 +1019,13 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
   if (isTruncatedJson(cleaned)) {
     throw new Error(`canon 输出被截断（${cleaned.length} 字，未闭合），需重试或分段`)
   }
-  const parsed = extractJsonFromText(cleaned) as any
+  let parsed = extractJsonFromText(cleaned) as any
+  // 大 JSON 常带裸控制字符（字符串值里的字面换行/制表）——修复后再解一次（真机：canon 两次失败均此因）
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
+    parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
+  }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
-    throw new Error(`canon 结构不符（非缺失即格式错）：${cleaned.slice(0, 160)}…`)
+    throw new Error(`canon 结构不符（非缺失即格式错）：头=${cleaned.slice(0, 120)}… 尾=${cleaned.slice(-120)}`)
   }
   return coerceCanon(parsed, seed)
 }
