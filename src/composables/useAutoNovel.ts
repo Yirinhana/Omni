@@ -11,6 +11,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import { useAgentStream } from './useAgentStream'
 import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
 import { salvageCanonSections } from '@/utils/canonSalvage'
+import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
@@ -1165,6 +1166,10 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
   // 大 JSON 常带裸控制字符（字符串值里的字面换行/制表）——修复后再解一次（真机：canon 两次失败均此因）
   if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
     parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
+  }
+  // 字符串内未转义 ASCII 双引号（真机 v16/v19 实证，cards 段不能靠打捞降级）——启发式修复再解
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
+    parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
     // 分段打捞：整篇挂不等于每段都挂——能解的段保留，坏段降级缺省（真机 v14/v16 局部语法错整篇判死）

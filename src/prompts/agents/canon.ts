@@ -55,6 +55,7 @@ export function buildCanonSystemPrompt(): string {
   } ]
 }
 硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
 - 每个角色只有一个 name；attributes 里的身份/力量标识全书唯一（同题材可共享类型，但同一角色不许多值）。
 - 关系写在卡内，双向要自洽（A 说 B 是弟弟，则 B 卡里对 A 不能是父亲）。
 - 母亲/父亲等血缘一旦定名，全书不许改。
