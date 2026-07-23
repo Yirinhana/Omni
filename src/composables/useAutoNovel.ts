@@ -1154,7 +1154,7 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
       seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
       themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
     }) + (repairNote ? `\n\n${repairNote}` : '') }],
-    temperature: 0.7, maxTokens: 32768  // 明暗线期 1 后 canon 体量翻倍（10 卡+明线书+暗线书），16384 会截断（真机实测 14.7k 未闭合）
+    temperature: 0.7, maxTokens: 65536  // 明暗线+伏笔表后体量再翻倍（真机 v18 实测 25.9k 截断）；provider 上限 384K，G7.7 拆层后回调
   }, 600_000, 'auto-canon')
   if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
   const cleaned = filterThinkingContent(result.content)
