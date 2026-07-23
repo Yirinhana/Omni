@@ -166,3 +166,15 @@ describe('plot intersection audit', () => {
     expect(shouldRetryVolumeAudit({ ...base, issues: ['明暗线 Auditor 未完成核销：旧报告'] })).toBe(true)
   })
 })
+
+describe('groundedAuditEvidence 归一化模糊匹配（真机 v15 三卷全挂的修复）', () => {
+  it('引证带标点/空白差异时仍采信', () => {
+    const targets = [{ key: 'D1::B1::1', eventId: 'D1', segmentId: 'B1', surface: '灯', form: '暗示', note: '' }]
+    const source = '雨还在下。沈照把灯举高，看见墙上那串被抹去的名字。'
+    const parsed = parseVolumePlotAudit(
+      { checks: [{ key: 'D1::B1::1', status: 'exposed', evidence: '“沈照把灯举高， 看见墙上那串被抹去的名字”' }], prematureReveals: [] },
+      targets as any, ['D1'], [], source
+    )
+    expect(parsed.valid).toBe(true)
+  })
+})

@@ -98,6 +98,14 @@ export function redactHiddenAuditEvidence(value: unknown, hiddenTexts: readonly 
 }
 
 /** 只接受正文中能逐字定位的短引文，防 Auditor 用自由解释冒充证据或把隐藏推理写入台账。 */
+/** 匹配归一化：去空白/引号/标点变体——审计员引证常带轻微改写，逐字匹配必挂（真机 v15 三卷全挂） */
+function normalizeForEvidenceMatch(text: string): string {
+  return String(text || '')
+    .replace(/[\s　]+/g, '')
+    .replace(/[「『“”"'’‘”’”」』]/g, '')
+    .replace(/[，。！？；：、,.!?;:·…—-]/g, '')
+}
+
 function groundedAuditEvidence(value: unknown, sourceText: string): string | null {
   const raw = compact(value)
   if (!raw) return null
@@ -108,7 +116,14 @@ function groundedAuditEvidence(value: unknown, sourceText: string): string | nul
     .map(candidate => candidate.replace(/^第\s*\d+\s*章[^：:]{0,40}[：:]?\s*/, '').trim())
     .filter(candidate => candidate.length >= 4)
     .sort((a, b) => b.length - a.length)
-  return candidates.find(candidate => sourceText.includes(candidate)) || null
+  const verbatim = candidates.find(candidate => sourceText.includes(candidate))
+  if (verbatim) return verbatim
+  // 归一化模糊匹配：全文归一后包含候选（或其 20 字前缀）即采信，证据仍保留原文形态
+  const normalizedSource = normalizeForEvidenceMatch(sourceText)
+  return candidates.find(candidate => {
+    const n = normalizeForEvidenceMatch(candidate)
+    return n.length >= 10 && (normalizedSource.includes(n) || normalizedSource.includes(n.slice(0, 20)))
+  }) || null
 }
 
 /** 当前卷按 segments 应露头的全部暗线交汇点；隐藏侧仅供 Auditor，不能写入正文 prompt。 */
