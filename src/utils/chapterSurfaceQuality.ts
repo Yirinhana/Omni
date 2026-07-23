@@ -47,7 +47,11 @@ export function assessChapterSurfaceQuality(
       : 0
   const rhythm = analyzeProseRhythm(content)
   const contrastFrames = findContrastFrames(content)
-  const failureCount = Number(wordDistance > 0) + Number(rhythm.fragmented) + Number(contrastFrames.length > 0)
+  // 字数缓冲带：LLM 数不了字，小幅越界（真机：超上限 74 字返工 9 次回不来）判警告不判死。
+  // 缓冲 = max(60, 区间宽度的 15%)——超出缓冲才算字数失败。
+  const wordSlack = Math.max(60, Math.round((maxWords - minWords) * 0.15))
+  const wordFailed = wordDistance > wordSlack
+  const failureCount = Number(wordFailed) + Number(rhythm.fragmented) + Number(contrastFrames.length > 0)
   return {
     wordCount,
     wordDistance,
