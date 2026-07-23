@@ -689,6 +689,12 @@ async function runAgentTurn(
         if (OPEN_BOOK_INTENT.test(lastUserText)) {
           const seedSource = [turn.reply, lastUserText, ...[...messages.value].reverse().filter(m => m.role === 'assistant').slice(0, 3).map(m => m.text)].join('\n')
           const seedDraft = synthesizeSeedFromText(seedSource)
+          if (!seedDraft) {
+            // 公子明明要开书，她却只聊不落种——合成不出完整种子就督促她补，不许沉默滑过
+            // （真机：她先 remember 后长聊，"长回复=已作答"判定放过了 set_seed 缺失）
+            currentObservation = '公子要开书，但你刚才没有 set_seed——要么现在就用 set_seed 落种子（seedSentence/genre/targetChapters/marketStyle 必填，从公子的原话里取），要么明确告诉公子还缺哪一项。不要再空聊。'
+            continue
+          }
           if (seedDraft) {
             const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
             if (outcome.seedDraft) {
