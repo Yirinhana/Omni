@@ -1,6 +1,6 @@
 [package]
 name = "omni-factory"
-version = "0.10.13"
+version = "0.10.14"
 description = "Omni-Factory 网文自动化编写系统"
 authors = ["Omni-Factory Team"]
 license = "MIT"
