@@ -2325,8 +2325,11 @@ async function auditChapterMotivation(
       pushLog(`动机审计第 ${attempt}/2 次无法采信：${lastError}`)
     }
   }
+  // 审计员自己掉链子（JSON 结构坏/引证不原文）不该杀书——降级为"本章审计跳过"，
+  // 红标进日志与质量闸统计，正文按现有稿继续（真机 v13：审计两次无法采信整本判死）
   trackProgramGate('motivationAudit', 0, true)
-  throw new Error(`动机审计连续失败：${lastError}`)
+  pushLog(`动机审计两次无法采信，本章降级跳过审计（红标）：${lastError.slice(0, 80)}`)
+  return { ok: true, issues: [], degraded: true }
 }
 
 async function enforceChapterMotivation(

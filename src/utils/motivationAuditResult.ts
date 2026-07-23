@@ -10,6 +10,8 @@ export interface MotivationAuditIssue {
 export interface MotivationAuditResult {
   ok: boolean
   issues: MotivationAuditIssue[]
+  /** 审计员自身失败被降级跳过（结构坏/引证不原文）——红标，正文不受影响 */
+  degraded?: boolean
 }
 
 const SEVERITY_ALIASES: Record<string, MotivationIssueSeverity> = {
