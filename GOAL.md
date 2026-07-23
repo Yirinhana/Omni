@@ -50,6 +50,12 @@ canon schema 加 `foreshadowPlan: [{ content, plantAt(弧段id), payoffAt(弧段
 卷间对账加"本卷计划交汇点是否都露头、有无提前揭遮"核销（Auditor，与 endingConditions 同款）；
 然后真书实测一本（15 章内），验证 G1-G4 与明暗线全链路，产出阅读稿给公子。
 
+### G5 验收读数（v21，持续更新）
+里程碑：15/15 章完本、全部结构检查通过（canon 明暗线/卷 segments/对抗循环/三卷核销结构完整无执行失败/台账全覆盖/零泄露/零对比句式/伏笔台账/技能报告）。
+剩 2 项文风项：proseRhythmAcceptable（生成稿碎叙述占比 76-99%，作者实测 6-9%，v0.10.20 已补节奏指纹注入）、
+chapterLengthsWithinHardRange（红标收下机制的副作用，验收严于放行是预期张力，归精修域）。
+另：allAuditsPassed 的 missed 读数是真实质量发现（暗线漏埋），交定调层+期3复查。
+
 ### G6 项目会话隔离排查修复
 公子实测"不同项目会话之间隔离没做好"。排查 chatIndex bookId 归属边界（新书开会话/
 切换会话/删除级联遗留）、右栏资产的项目跟随、跨书串扰点。先复现再修。
