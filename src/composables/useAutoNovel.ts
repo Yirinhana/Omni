@@ -10,6 +10,7 @@ import { ref, computed, readonly } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import { useAgentStream } from './useAgentStream'
 import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
+import { salvageCanonSections } from '@/utils/canonSalvage'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
@@ -1164,6 +1165,14 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
   // 大 JSON 常带裸控制字符（字符串值里的字面换行/制表）——修复后再解一次（真机：canon 两次失败均此因）
   if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
     parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
+    // 分段打捞：整篇挂不等于每段都挂——能解的段保留，坏段降级缺省（真机 v14/v16 局部语法错整篇判死）
+    const salvage = salvageCanonSections(cleaned)
+    if (Array.isArray(salvage.sections.cards)) {
+      pushLog(`canon 整篇解析失败，分段打捞成功：保留 ${Object.keys(salvage.sections).join('、')}${salvage.dropped.length ? `；降级缺省 ${salvage.dropped.join('、')}` : ''}`)
+      parsed = { ...(typeof parsed === 'object' && parsed ? parsed : {}), ...salvage.sections }
+    }
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
     // 诊断落盘：解析两次都挂时把原文留下（后续排查语法错误位置用，不挡主流程）
