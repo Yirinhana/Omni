@@ -7,9 +7,9 @@ describe('salvageCanonSections', () => {
     const r = salvageCanonSections(text)
     expect(Array.isArray(r.sections.cards)).toBe(true)
     expect(Array.isArray(r.sections.brightLine)).toBe(true)
-    // 平衡扫描在语法错误处截断：darkLine 以合法前缀被打捞（丢后续条目但保住管线）
-    expect(Array.isArray(r.sections.darkLine)).toBe(true)
-    expect((r.sections.darkLine as any[]).length).toBe(1)
+    // 对象未闭合处的游离 ] 不是数组结束：darkLine 段打捞失败进 dropped，其余段保留
+    expect(r.sections.darkLine).toBeUndefined()
+    expect(r.dropped).toContain('darkLine')
   })
   it('cards 段坏：sections 无 cards（调用方判结构不符）', () => {
     const r = salvageCanonSections('{"cards":[{"name":"沈照}],"brightLine":[{"id":"B1"}]}')

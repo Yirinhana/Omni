@@ -36,6 +36,8 @@ function sliceSection(text: string, key: string, open: '[' | '{'): string | null
 }
 
 function tryParse(fragment: string): unknown {
+  // 片段本身是平衡切片：先直解（extractJsonFromText 会优先返回内部对象，数组段会被误判）
+  try { return JSON.parse(fragment) } catch { /* 走修复路径 */ }
   const direct = extractJsonFromText(fragment)
   if (direct) return direct
   return extractJsonFromText(escapeControlCharsInJsonStrings(fragment))
