@@ -58,6 +58,11 @@ canon schema 加 `foreshadowPlan: [{ content, plantAt(弧段id), payoffAt(弧段
 压缩触发点（配合 contextUsage 指示，接近 80% 时）+ 保留段策略（关键事实+最近 N 条+
 工作单状态）定稿后实施；现有"长观察入档截断/历史两段式压缩"是雏形，在其上收敛。
 
+### G7.5 定调追问层（公子 07-23 拍板，优先级同 G5）
+spec：`docs/superpowers/specs/2026-07-23-tuning-question-chain-spec.md`。
+种子→元素提取→五问链式定调（道路/凭啥/卖点具现/叙事策略/世界生态）→定调文档为锚→
+圣经与 canon 以其为不可推翻输入。先定调，后长世界——治"填槽式反推剧情薄"的根。
+
 ### G8 多书并行实施（G1-G7 完成后，且公子已过目设计稿）
 按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
 registry 地基（行为不变、测试平绿是验收线）→ 并行+任务面板 → 砚秋调度。
