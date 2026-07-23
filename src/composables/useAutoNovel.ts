@@ -2269,6 +2269,14 @@ ${chapter.darkSlice}`)
       finalLeaks.length ? `未到期暗线泄露 ${finalLeaks.length} 处` : '',
       finalDuplicate ? '章首复述上章原文' : ''
     ].filter(Boolean)
+    // 分级处置：剧情底线（泄露/对比模板/章首复述）不过就是废品，判死；
+    // 文风问题（字数/碎片化）判死不划算——红标收下，留给精修工厂（真机 v11：一章挂掉整本书）
+    const fatal = finalSurface.contrastFrames.length > 0 || finalLeaks.length > 0 || finalDuplicate
+    const styleOnly = !finalSurface.wordsInRange || finalSurface.rhythm.fragmented
+    if (!fatal && styleOnly) {
+      pushLog(`终末联合质量闸红标收下（文风遗留，待精修）：${problems.join('；')}`)
+      return out
+    }
     throw new Error(`终末联合质量闸未通过：${problems.join('；')}`)
   }
   return out
