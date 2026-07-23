@@ -2580,6 +2580,16 @@ async function runPipeline() {
         const canonGrill = await runStoryCanonGrillLoop(canon, seed, bibleText)
         canon = canonGrill.artifact
         announceGrillOutcome('canon', saveGrillReport('canon', 3, canonGrill))
+        // 明暗线程序校验升级修订轮（真机 v22：暗线被错写成明线段、darkLine 空，校验只进日志挡不住）
+        const plotViolations = checkPlotLines(canon)
+        if (plotViolations.length) {
+          try {
+            const repaired = await buildStoryCanonOnce(seed, bibleText, '【上轮 canon 的明暗线程序校验违规，本次必须逐条修正】' + String.fromCharCode(10) + plotViolations.map(v => '- ' + v).join(String.fromCharCode(10)))
+            const left = checkPlotLines(repaired)
+            pushLog(`明暗线校验修订轮：违规 ${plotViolations.length} → ${left.length} 处`)
+            canon = repaired
+          } catch (e: any) { pushLog(`明暗线校验修订轮失败（沿用首稿）：${e?.message || e}`) }
+        }
         state.value.canon = canon
         // 终局条件账本初始化（漏洞1）：全部未集齐，之后每卷收尾由 Auditor 核销
         state.value.endingConditions = (canon.endingPlan?.conditionList || []).map(text => ({ text, met: false }))
