@@ -103,12 +103,14 @@ describe('plot intersection audit', () => {
     expect(valid.valid).toBe(true)
     expect(valid.checks[0].evidence).toBe('纸灰里压着一截红线')
 
+    // 审计员自由解释（概述非引用）：状态采信但证据标未核验，记警告不判死（真机 v20 实证）
     const invented = parseVolumePlotAudit({
       checks: [{ key: targets[0].key, status: 'exposed', evidence: '这说明婆婆已经暴露真实身份' }],
       prematureReveals: []
     }, targets, ['D1'], [], source)
-    expect(invented.valid).toBe(false)
-    expect(invented.error).toContain('不是正文可定位原句')
+    expect(invented.valid).toBe(true)
+    expect(invented.checks[0].evidence).toBe('')
+    expect(invented.warnings?.some(w => w.includes('未核验'))).toBe(true)
   })
 
   it('同时遮蔽完整秘密与可识别长分句', () => {

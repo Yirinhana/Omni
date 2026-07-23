@@ -32,6 +32,8 @@ export interface ParsedVolumePlotAudit {
   checks: ParsedIntersectionCheck[]
   prematureReveals: ParsedPrematureReveal[]
   error?: string
+  /** 降级警告（审计员 sloppy 但已容忍）：未知 key 已丢弃 / 证据不可定位未核验 */
+  warnings?: string[]
 }
 
 export interface PlotIntersectionLedgerEntry {
@@ -171,6 +173,7 @@ export function parseVolumePlotAudit(
   const expectedKeys = new Set(targets.map(target => target.key))
   const checks: ParsedIntersectionCheck[] = []
   const seen = new Set<string>()
+  const warnings: string[] = []
   for (const item of raw.checks) {
     if (!item || typeof item !== 'object') return { valid: false, checks: [], prematureReveals: [], error: 'checks 含非对象条目' }
     const check = item as Record<string, unknown>
@@ -183,12 +186,14 @@ export function parseVolumePlotAudit(
         : null
     const grounded = status === 'missed' ? '本卷正文未找到公开露头证据' : groundedAuditEvidence(check.evidence, evidenceSource)
     const evidence = redactHiddenAuditEvidence(grounded, hiddenTexts)
-    if (!expectedKeys.has(key)) return { valid: false, checks: [], prematureReveals: [], error: `checks 含未知 key：${key || '（空 key）'}` }
+    // 审计员瞎编 key（真机 v20）：丢弃该条并记警告，不连坐全卷
+    if (!expectedKeys.has(key)) { warnings.push(`checks 含未知 key（已丢弃）：${key || '（空 key）'}`); continue }
     if (seen.has(key)) return { valid: false, checks: [], prematureReveals: [], error: `checks 重复 key：${key}` }
     if (!status) return { valid: false, checks: [], prematureReveals: [], error: `checks 状态无效：${key}=${statusRaw || '（空）'}` }
-    if (!evidence) return { valid: false, checks: [], prematureReveals: [], error: `checks 证据不是正文可定位原句：${key}` }
+    // 审计员在概述不在引用（模糊匹配也救不回）：状态采信、证据标未核验，不连坐全卷
+    if (!evidence) warnings.push(`checks 证据不可定位（未核验，状态仍采信）：${key}`)
     seen.add(key)
-    checks.push({ key, status, evidence })
+    checks.push({ key, status, evidence: evidence || '' })
   }
   if (seen.size !== expectedKeys.size || [...expectedKeys].some(key => !seen.has(key))) {
     return { valid: false, checks: [], prematureReveals: [], error: `checks 未逐项覆盖计划交汇点（${seen.size}/${expectedKeys.size}）` }
@@ -206,13 +211,13 @@ export function parseVolumePlotAudit(
     if (!allowed.has(eventId)) {
       return { valid: false, checks: [], prematureReveals: [], error: `提前揭遮引用了未知事件：${eventId || '（空）'}` }
     }
-    if (!evidence) return { valid: false, checks: [], prematureReveals: [], error: `提前揭遮证据不是正文可定位原句：${eventId}` }
+    if (!evidence) { warnings.push(`提前揭遮证据不可定位（已丢弃）：${eventId}`); continue }
     const key = `${eventId}:${evidence}`
     if (revealSeen.has(key)) continue
     revealSeen.add(key)
     prematureReveals.push({ eventId, evidence })
   }
-  return { valid: true, checks, prematureReveals }
+  return { valid: true, checks, prematureReveals, warnings: warnings.length ? warnings : undefined }
 }
 
 export function toIntersectionLedgerEntries(
