@@ -1130,13 +1130,16 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
   // 全卡司 canon 是大 JSON、思考型模型慢——实测 300s 会把已产出 1.7 万字符的
   // 正常生成掐断。放宽到 600s（与史官一致），并加重试
   let lastErr = ''
+  let parseFeedback = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      return await buildStoryCanonOnce(seed, bibleText)
+      // 第二次带错误反馈：真机实测模型会产"重复键+多余括号"类语法错，空重试只是再赌一次
+      return await buildStoryCanonOnce(seed, bibleText, parseFeedback || undefined)
     } catch (e: any) {
       lastErr = e?.message || String(e)
       if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
       pushLog(`总设定师第 ${attempt}/2 次失败：${lastErr.slice(0, 120)}`)
+      parseFeedback = `【上次输出有语法错误，本次必须输出严格合法 JSON】错误信息：${lastErr.slice(0, 200)}。常见错因：同一对象里重复键（如两个 mask）、数组/对象括号错配、字符串内未转义的引号。全部字段重写一遍，不要沿用上次的错误结构。`
     }
   }
   throw new Error(`故事 canon 两次尝试均失败：${lastErr}`)
