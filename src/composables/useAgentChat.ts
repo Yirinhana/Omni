@@ -577,6 +577,8 @@ async function runAgentTurn(
   const recentActionKeys: string[] = []
   // 复合指令标记（第一轮算一次）：单动作指令工具办完即收口，不多要一轮总结
   let multiIntentCommand = false
+  // 本轮是否已处理过种子兜底（她已 set_seed 或兜底已执行/督促过）
+  let seedFallbackFired = false
   const firstUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
   const externalPreauthorizations = preauthorizedExternalActions(firstUser)
   let autoDecisionNudgeStreak = 0
@@ -679,7 +681,7 @@ async function runAgentTurn(
       // ── seed 兜底（只在第一轮触发）──
       // 条件：手边没有待确认的种子、且当前可以开新书（空闲/完本/停止后的状态）。
       // 旧条件"没有 seed"会在上一本完本后失灵——完本书 seed 还在，开新书的空口应承就漏网了。
-      if (round === 1 && !pendingSeed.value && auto().canStart.value) {
+      if (!seedFallbackFired && !pendingSeed.value && !recentActionKeys.some(k => k.startsWith('set_seed:')) && auto().canStart.value) {
         // 种子来源：她本轮回复 + 最近几条她的发言 + 最近一条公子原话
         // （真机实测：她常只说"这便落种"，三要素全在公子那条原话里）
         const lastUserText = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
@@ -692,10 +694,12 @@ async function runAgentTurn(
           if (!seedDraft) {
             // 公子明明要开书，她却只聊不落种——合成不出完整种子就督促她补，不许沉默滑过
             // （真机：她先 remember 后长聊，"长回复=已作答"判定放过了 set_seed 缺失）
+            seedFallbackFired = true
             currentObservation = '公子要开书，但你刚才没有 set_seed——要么现在就用 set_seed 落种子（seedSentence/genre/targetChapters/marketStyle 必填，从公子的原话里取），要么明确告诉公子还缺哪一项。不要再空聊。'
             continue
           }
           if (seedDraft) {
+            seedFallbackFired = true
             const outcome = await runToolAndLog({ name: 'set_seed', args: { seed: seedDraft } })
             if (outcome.seedDraft) {
               // 她的原话被仪式性过滤且本轮要落卡：先把原话补出来，卡挂在新气泡上（不挂旧气泡，不沉底）
