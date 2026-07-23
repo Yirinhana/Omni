@@ -2232,10 +2232,20 @@ ${chapter.darkSlice}`)
     ].filter(Boolean)
     pushLog(`终末联合质量闸未过（${issues.join('；')}），返工第 ${attempt}/2 次`)
     try {
+      // 返工指令带实证：碎片给出原句示例、越界给出精确删补量——空喊"别碎/别超"救不回来（真机 9 次尝试全挂）
+      const evidence: string[] = []
+      if (surface.rhythm.fragmented && surface.rhythm.sample.length) {
+        evidence.push(`最碎的连续段落示例（必须合并或展开成自然完整句）：${surface.rhythm.sample.join(' / ')}`)
+      }
+      if (surface.wordCount > max) {
+        evidence.push(`当前 ${surface.wordCount} 字，超出上限至少 ${surface.wordCount - max} 字——优先删重复解释、氛围描写与心理复述，剧情事件一步不许删`)
+      } else if (surface.wordCount < min) {
+        evidence.push(`当前 ${surface.wordCount} 字，距下限还差至少 ${min - surface.wordCount} 字——给现有场景补动作、对话与感官细节，不许加新事件`)
+      }
       const redone = await invokeOnce(
         `【终末联合返工·每项都必须通过】当前稿仍有：${issues.join('；')}。重写完整章节，剧情事件、人物动机、信息边界与章尾钩子保持不变；` +
         `正文必须为 ${min}-${max} 字；叙述段通常用一两句自然完整的话，不得连续八段短碎句；删净“不是X而是Y”“不是X，是Y”及连排否定变体；` +
-        `未到揭示卷的谜底只能暗示，不能点破；章首不得复制上章结尾原句。只输出正文和最后一行【摘要】。`,
+        `未到揭示卷的谜底只能暗示，不能点破；章首不得复制上章结尾原句。${evidence.length ? '【实证】' + evidence.join('；') : ''}只输出正文和最后一行【摘要】。`,
         'terminal'
       )
       const stripped = stripContrastFrames(redone.body)
