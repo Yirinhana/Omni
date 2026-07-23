@@ -97,6 +97,11 @@ export function checkPlotLines(canon: StoryCanon): string[] {
   }
 
   // ── 暗线书 + 条件闭环 ──
+  // 空数组不是"没有暗线需求"——本书有谜题/反派计划却零暗线事件 = 暗线缺失（真机 v22：
+  // 暗线被错写成明线段 D1-D6、darkLine 空，校验放行、核销空转）
+  if (dark !== undefined && dark.length === 0 && ((canon.mysteries || []).length > 0 || canon.villainPlan?.truePlan)) {
+    violations.push('暗线书为空：本书有谜题/反派计划却没有一条暗线事件——暗线是剧情承重层，必须按谜题逐条立事件')
+  }
   if (dark) {
     const segIds = new Set((bright || []).map(s => s.id))
     for (const ev of dark) {
