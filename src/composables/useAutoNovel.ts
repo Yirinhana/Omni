@@ -1163,6 +1163,8 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
   }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
+    // 诊断落盘：解析两次都挂时把原文留下（后续排查语法错误位置用，不挡主流程）
+    try { await writeSharedFile('canon_last_failed.txt', cleaned) } catch { /* 落盘失败不拦截 */ }
     throw new Error(`canon 结构不符（非缺失即格式错）：头=${cleaned.slice(0, 120)}… 尾=${cleaned.slice(-120)}`)
   }
   return coerceCanon(parsed, seed)
