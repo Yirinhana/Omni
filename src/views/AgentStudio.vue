@@ -88,6 +88,12 @@
                       <span class="seed-label">题材</span><span class="seed-value highlight">{{ m.seedDraft.genre }}</span>
                       <span class="seed-label">章数</span><span class="seed-value">{{ m.seedDraft.targetChapters }}</span>
                       <span class="seed-label">每章字数</span><span class="seed-value">{{ m.seedDraft.targetWordsPerChapter || 2500 }}</span>
+                      <template v-if="m.seedDraft.targetVolumes">
+                        <span class="seed-label">卷数</span><span class="seed-value">{{ m.seedDraft.targetVolumes }}</span>
+                      </template>
+                      <template v-if="m.seedDraft.volumeChapterTargets?.length">
+                        <span class="seed-label">逐卷章数</span><span class="seed-value">{{ m.seedDraft.volumeChapterTargets.join(' / ') }}</span>
+                      </template>
                       <span class="seed-label">风格档</span><span class="seed-value highlight">{{ m.seedDraft.marketStyle || 'tomato' }}</span>
                     </div>
                     <div class="seed-estimate">{{ seedEstimateText(m.seedDraft) }}</div>

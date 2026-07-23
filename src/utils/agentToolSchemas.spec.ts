@@ -54,6 +54,9 @@ describe('agentToolSchemas', () => {
     // set_seed 内层必填：seedSentence/genre/targetChapters
     const seedReq = (schemaOf('set_seed').function.parameters as any).properties.seed.required
     expect(seedReq).toEqual(['seedSentence', 'genre', 'targetChapters'])
+    const seedProps = (schemaOf('set_seed').function.parameters as any).properties.seed.properties
+    expect(seedProps.targetVolumes.maximum).toBe(20)
+    expect(seedProps.volumeChapterTargets.items.minimum).toBe(1)
   })
 
   it('buildToolsParam 返回 tools 数组', () => {

@@ -5,9 +5,13 @@ import { findCard, type StoryCanon } from './storyCanon'
 
 /**
  * 渲染登场人物动机卡块。characterNames 为登场/关键角色名（正式名或别名均可）。
- * 只渲染有动机四件套（want/need/fear/arc）或 secret 的卡；一个都匹配不到返回 ''。
+ * 写作侧默认不暴露 secret；只有全知审计侧可显式开启。
  */
-export function buildMotivationBlock(canon: StoryCanon | null | undefined, characterNames: string[]): string {
+export function buildMotivationBlock(
+  canon: StoryCanon | null | undefined,
+  characterNames: string[],
+  opts: { includeSecrets?: boolean } = {}
+): string {
   if (!canon?.cards?.length || !characterNames?.length) return ''
   const seen = new Set<string>()
   const blocks: string[] = []
@@ -21,7 +25,7 @@ export function buildMotivationBlock(canon: StoryCanon | null | undefined, chara
     if (card.fear) lines.push(`  最怕失去：${card.fear}`)
     if (card.arc) lines.push(`  结局方向：${card.arc}`)
     // 信息差：角色自己掌握的幕后真相，其他登场人物与读者未必知道——写对手戏时的张力来源
-    if (card.secret) lines.push(`  只有TA知道（他人/读者未必知道）：${card.secret}`)
+    if (opts.includeSecrets && card.secret) lines.push(`  只有TA知道（他人/读者未必知道）：${card.secret}`)
     if (lines.length) blocks.push(`- ${card.name}\n${lines.join('\n')}`)
   }
   if (!blocks.length) return ''

@@ -30,10 +30,12 @@ import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
-import { stripContrastFrames } from '@/utils/aiTell'
-import { buildHiddenLineBlock, findEarlyLeaks } from '@/utils/hiddenLine'
+import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
+import { analyzeProseRhythm } from '@/utils/proseRhythm'
+import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
+import { buildHiddenLineBlock, buildMysteryRevealPlan, findEarlyLeaks, parseRevealVolume } from '@/utils/hiddenLine'
 import { buildMotivationBlock } from '@/utils/motivationCard'
-import { checkVolumeGuardrails } from '@/utils/volumeGuards'
+import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import {
   parseGrillAssessment,
@@ -75,7 +77,25 @@ import {
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
 import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks, safeForeshadowPlansForWriting } from '@/utils/plotLines'
+import {
+  buildVolumeAuditEvidence,
+  mergeIntersectionLedger,
+  parseVolumePlotAudit,
+  plannedIntersectionsForVolume,
+  removeVolumeAuditArtifacts,
+  shouldRetryVolumeAudit,
+  toIntersectionLedgerEntries,
+  type ParsedVolumePlotAudit,
+  type PlotIntersectionLedgerEntry,
+  type VolumePlotLineAudit
+} from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
+import {
+  blockingMotivationIssues,
+  motivationIssueScore,
+  parseMotivationAudit,
+  type MotivationAuditResult
+} from '@/utils/motivationAuditResult'
 import { formatPlotLinesForPrompt } from '@/utils/storyCanon'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
@@ -126,6 +146,10 @@ export interface AutoNovelSeed {
   themes: string[]
   targetChapters: number
   targetWordsPerChapter: number
+  /** 用户明确指定时才存在；卷纲不得改变。 */
+  targetVolumes?: number
+  /** 用户明确指定的逐卷章数；存在时每一项都是硬约束。 */
+  volumeChapterTargets?: number[]
   marketStyle?: MarketStyle   // 番茄爆款 / 通用网文 / 自由发挥，默认番茄
 }
 
@@ -302,6 +326,10 @@ export interface AutoNovelState {
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
   endingConditions: Array<{ text: string; met: boolean; metAtChapter?: number }>   // 终局条件账本（漏洞1）：canon 定稿时从 conditionList 初始化，每卷收尾由 Auditor 核销
+  /** 卷间明暗线交汇核销台账；只存交汇 key 与正文证据，不持久化 truth/readerBlind。 */
+  plotIntersectionLedger: PlotIntersectionLedgerEntry[]
+  /** 每卷交汇露头/漏埋/提前揭遮的汇总，供砚秋卷报告直接读取。 */
+  volumePlotLineAudits: VolumePlotLineAudit[]
   /** 拷问质量门报告：持久化供主界面、里程碑与后续技能效果报告读取。 */
   grillReports: Partial<Record<GrillScope, GrillGateReport>>
   /** 技能效果运行时计数。只存次数，不存隐藏真相文本。 */
@@ -345,6 +373,8 @@ function createInitialState(): AutoNovelState {
     chapterReview: false,
     driver: 'pipeline',
     endingConditions: [],
+    plotIntersectionLedger: [],
+    volumePlotLineAudits: [],
     grillReports: {},
     skillTelemetry: createSkillTelemetry(),
     skillReport: null,
@@ -400,7 +430,14 @@ function convergenceBlock(volumes: LongVolume[], volumeIndex: number): string {
   parts.push(`本卷是第 ${volumeIndex + 1}/${total} 卷${isFinal ? '（最后一卷）' : ''}，全书已写 ${state.value.chapters.length} 章。`)
   if (canon?.endingDirection) parts.push(`结局走向（全书必须收束到此，不得偏离）：${canon.endingDirection}`)
   if (canon?.mysteries?.length) {
-    parts.push('核心谜底（揭示节奏自定，答案不得偏离）：\n' + canon.mysteries.map(m => `- ${m.question} → ${m.answer}`).join('\n'))
+    const currentVolume = volumes[volumeIndex]?.number ?? volumeIndex + 1
+    const schedule = canon.mysteries.map(m => {
+      const revealVolume = parseRevealVolume(m.revealBy)
+      return revealVolume !== null && revealVolume <= currentVolume
+        ? `- ${m.question}｜本卷已到揭示窗口，可按既定答案推进：${m.answer}`
+        : `- ${m.question}｜本卷未到揭示窗口（${m.revealBy || '后文'}），章纲只能放可见线索，禁止答案、结论或同义解释`
+    })
+    parts.push(`核心谜题揭示日程：\n${schedule.join('\n')}`)
   }
   const ws: any = state.value.worldState
   if (Array.isArray(ws?.resolved_foreshadowing) && ws.resolved_foreshadowing.length) {
@@ -433,6 +470,14 @@ async function loadPersistedState() {
     state.value = {
       ...createInitialState(),
       ...parsed,
+      chapters: Array.isArray(parsed.chapters)
+        ? parsed.chapters.map((chapter: AutoNovelChapter) => ({
+            ...chapter,
+            wordCount: countProseCharacters(chapter?.content || '')
+          }))
+        : [],
+      plotIntersectionLedger: Array.isArray(parsed.plotIntersectionLedger) ? parsed.plotIntersectionLedger : [],
+      volumePlotLineAudits: Array.isArray(parsed.volumePlotLineAudits) ? parsed.volumePlotLineAudits : [],
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
       skillReport: parsed.skillReport && typeof parsed.skillReport === 'object' ? parsed.skillReport : null
@@ -880,9 +925,14 @@ async function callVolumeArchitect(
   let lastErr = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const result = await callVolumeArchitectOnce(seed, profileText, bibleText)
+      const repairNote = lastErr
+        ? `【上次卷纲被程序拒绝】${lastErr}\n请完整重做卷纲，用户给出的规模数字不得放宽。`
+        : undefined
+      const result = await callVolumeArchitectOnce(seed, profileText, bibleText, repairNote)
       const planned = result.volumes.reduce((s, v) => s + v.chapters_target, 0)
       assertOutlineCoverage(planned, seed.targetChapters)
+      const exactIssues = checkExactVolumeConstraints(result.volumes, seed)
+      if (exactIssues.length) throw new Error(exactIssues.join('；'))
       return result
     } catch (e: any) {
       lastErr = e?.message || String(e)
@@ -910,8 +960,10 @@ async function callVolumeArchitectOnce(
         tone: seed.tone,
         themes: seed.themes.join('、') || '无',
         targetChapters: seed.targetChapters,
+        targetVolumes: seed.targetVolumes,
+        volumeChapterTargets: seed.volumeChapterTargets,
         projectProfile: profileText,
-        bible: canonPromptBlock() + formatPlotLinesForPrompt(state.value.canon, { includeTruth: true }) + bibleText
+        bible: canonPromptBlock() + buildMysteryRevealPlan(state.value.canon) + formatPlotLinesForPrompt(state.value.canon, { includeTruth: true }) + bibleText
       }) + (repairNote ? `\n\n${repairNote}` : '')
     }],
     temperature: 0.75,
@@ -1581,7 +1633,11 @@ async function runVolumeGrillLoop(
     maxRounds: 2,
     critic: async artifact => {
       const modelAssessment = await grillVolumes(artifact.volumes, state.value.canon)
-      const guardIssues: GrillIssue[] = checkVolumeGuardrails(artifact.volumes, seed.targetChapters).map(problem => ({
+      const guardProblems = [
+        ...checkVolumeGuardrails(artifact.volumes, seed.targetChapters),
+        ...checkExactVolumeConstraints(artifact.volumes, seed)
+      ]
+      const guardIssues: GrillIssue[] = guardProblems.map(problem => ({
         severity: '高', branch: '程序护栏', where: '卷纲结构', problem, fix: '按护栏原文修正卷纲结构'
       }))
       if (guardIssues.length === 0) return modelAssessment
@@ -1602,6 +1658,8 @@ async function runVolumeGrillLoop(
     repair: async (_artifact, context) => {
       const repaired = await callVolumeArchitectOnce(seed, profileText, bibleText, context.summary)
       assertOutlineCoverage(repaired.volumes.reduce((sum, volume) => sum + volume.chapters_target, 0), seed.targetChapters)
+      const exactIssues = checkExactVolumeConstraints(repaired.volumes, seed)
+      if (exactIssues.length) throw new Error(exactIssues.join('；'))
       return repaired
     },
     onAssessment: (round, maxRounds) => logGrillRound('卷纲', round, maxRounds),
@@ -1646,6 +1704,216 @@ async function auditEndingConditions(finishedVolumeIndex: number): Promise<void>
     pushLog(`终局条件核销：第 ${finishedVolumeIndex + 1} 卷新集齐 ${hits.length} 条（${hits.map(t => t.slice(0, 30)).join('；')}）`)
     await persistState()
   } catch { /* 核销失败静默跳过：pending 仍在，下卷收尾再试 */ }
+}
+
+function finishedVolumeChapterRange(finishedVolumeIndex: number): { start: number; length: number } {
+  let start = 0
+  for (let index = 0; index < finishedVolumeIndex; index++) {
+    start += state.value.volumes[index]?.chapters?.length || state.value.volumes[index]?.chapters_target || 0
+  }
+  const volume = state.value.volumes[finishedVolumeIndex]
+  return { start, length: volume?.chapters?.length || volume?.chapters_target || 0 }
+}
+
+function invalidateVolumePlotLineAuditForChapter(chapterIndex: number): void {
+  if (!state.value.volumes.length) return
+  const { volumeIndex } = locateChapterInVolumes(state.value.volumes, chapterIndex)
+  const volumeNumber = state.value.volumes[volumeIndex]?.number || volumeIndex + 1
+  const next = removeVolumeAuditArtifacts(state.value.plotIntersectionLedger || [], state.value.volumePlotLineAudits || [], volumeNumber)
+  if (!next.changed) return
+  state.value.volumePlotLineAudits = next.audits
+  state.value.plotIntersectionLedger = next.ledger
+  pushLog(`第 ${volumeNumber} 卷正文已变化：旧明暗线核销作废，需在下次完卷/续跑时重审`)
+}
+
+async function saveVolumePlotLineAudit(report: VolumePlotLineAudit): Promise<void> {
+  state.value.volumePlotLineAudits = [
+    ...(state.value.volumePlotLineAudits || []).filter(item => item.volumeNumber !== report.volumeNumber),
+    report
+  ].sort((a, b) => a.volumeNumber - b.volumeNumber)
+  const quality = report.status === 'passed'
+    ? `计划交汇点 ${report.exposedCount}/${report.targetCount} 已露头，未发现提前揭遮`
+    : `漏埋 ${report.missedCount}，提前揭遮 ${report.prematureRevealCount}，程序泄露命中 ${report.deterministicLeakCount}`
+  pushLog(`第 ${report.volumeNumber} 卷明暗线核销：${quality}`)
+  await persistState()
+}
+
+/**
+ * 卷末明暗线核销：Auditor 可见完整隐藏侧，以正文证据逐项确认计划交汇点是否露头，
+ * 并查找提前揭遮。核销结果只存 key/正文证据，truth 与 readerBlind 不进入史官或台账。
+ */
+async function auditVolumePlotLines(finishedVolumeIndex: number): Promise<void> {
+  const canon = state.value.canon
+  const volume = state.value.volumes[finishedVolumeIndex]
+  if (!canon || !volume) return
+
+  const volumeNumber = volume.number || finishedVolumeIndex + 1
+  const { start, length } = finishedVolumeChapterRange(finishedVolumeIndex)
+  const chapters = state.value.chapters.slice(start, start + length)
+  const targets = plannedIntersectionsForVolume(canon, volume.segments || [])
+  const evidence = buildVolumeAuditEvidence(chapters)
+  const deterministicKeys = new Set<string>()
+  const deterministicIssues: string[] = []
+  const recordDeterministicIssue = (key: string, issue: string) => {
+    if (deterministicKeys.has(key)) return
+    deterministicKeys.add(key)
+    deterministicIssues.push(issue)
+  }
+  for (let position = 0; position < chapters.length; position++) {
+    const chapter = chapters[position]
+    for (const marker of findEarlyLeaks(chapter.content, canon, finishedVolumeIndex, volumeNumber, { includeVillainPlan: false })) {
+      recordDeterministicIssue(
+        `early:${chapter.index}:${marker}`,
+        `第 ${chapter.index + 1} 章提前点破未解锁谜底片段（隐藏侧证据已遮蔽）`
+      )
+    }
+    for (const marker of findMaskLeaks(chapter.content, canon, state.value.volumes, finishedVolumeIndex, position, length)) {
+      recordDeterministicIssue(
+        `mask:${chapter.index}:${marker}`,
+        `第 ${chapter.index + 1} 章越过暗线遮罩片段（隐藏侧证据已遮蔽）`
+      )
+    }
+  }
+
+  const now = new Date().toISOString()
+  const previousExecutionAttempts = (state.value.volumePlotLineAudits || [])
+    .find(item => item.volumeNumber === volumeNumber)?.executionAttempts || 0
+  const baseReport = {
+    volumeNumber,
+    targetCount: targets.length,
+    deterministicLeakCount: deterministicKeys.size,
+    auditedAtChapter: state.value.chapters.length,
+    updatedAt: now,
+    executionFailed: false,
+    executionAttempts: 0
+  }
+  if (!evidence) {
+    await saveVolumePlotLineAudit({
+      ...baseReport,
+      executionFailed: true,
+      executionAttempts: previousExecutionAttempts + 1,
+      status: 'failed',
+      exposedCount: 0,
+      missedCount: 0,
+      prematureRevealCount: 0,
+      issues: ['卷末没有可审计的正文证据', ...deterministicIssues]
+    })
+    return
+  }
+
+  const darkEvents = canon.darkLine || []
+  if (!darkEvents.length) {
+    const issues = [...deterministicIssues]
+    await saveVolumePlotLineAudit({
+      ...baseReport,
+      status: issues.length ? 'failed' : 'passed',
+      exposedCount: 0,
+      missedCount: 0,
+      prematureRevealCount: 0,
+      issues
+    })
+    return
+  }
+
+  try {
+    const system = [
+      '你是网文长篇的明暗线卷间核销员。你只做审计，不续写剧情。',
+      '逐项核对 plannedIntersections：exposed 只要求正文落实公开的 surface/form/note/readerSees，不得要求出现 truth 或 readerBlind；暗示就是合理异常露头，不是揭开真相。计划或摘要声称会出现不算证据。',
+      '检查 darkEvents：若正文在 revealBy 之前直接泄露 truth 或 readerBlind，记入 prematureReveals；正常的 surface、readerSees 与合理暗示不算泄露。',
+      'checks 必须按给定 key 每项恰好返回一次，不得增删、改写 key。prematureReveals 只能引用给定 eventId。',
+      'status 只允许 exposed 或 missed。exposed/prematureReveals 的 evidence 只能逐字复制正文中一小句，不加章节号、引号或解释；missed 的 evidence 固定写“未找到”。',
+      '输出严格 JSON：{"checks":[{"key":"原 key","status":"exposed|missed","evidence":"正文原句或未找到"}],"prematureReveals":[{"eventId":"原 id","evidence":"正文原句"}]}。'
+    ].join('\n')
+    const baseContent = [
+      `【核销卷】第 ${volumeNumber} 卷《${volume.title}》`,
+      `【公开露头要求】\n${JSON.stringify(targets.map(target => ({ key: target.key, eventId: target.eventId, segmentId: target.segmentId, surface: target.surface, form: target.form, note: target.note, readerSees: target.readerSees })), null, 2)}`,
+      `【完整暗线事件（仅供审计，禁止改写）】\n${JSON.stringify(darkEvents.map(event => ({ id: event.id, surface: event.surface, truth: event.truth, revealBy: event.revealBy, mask: event.mask })), null, 2)}`,
+      `【本卷正文证据】\n${evidence}`
+    ].join('\n\n')
+    let parsed: ParsedVolumePlotAudit | null = null
+    let parseError = ''
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      streamClient.reset()
+      const result = await streamClient.invokeStream('Auditor_Prime', {
+        system,
+        messages: [{
+          role: 'user',
+          content: `${baseContent}${parseError ? `\n\n【上次输出校验失败】${parseError}。这是最后一次纠正：严格按枚举和 key 重答完整 JSON。` : ''}`
+        }],
+        temperature: 0.1,
+        maxTokens: Math.max(4096, targets.length * 320 + 2048)
+      }, 180_000, `auto-plot-intersection-audit-${attempt}`)
+      if (!result.success) {
+        parseError = result.error || 'Auditor 调用失败'
+        continue
+      }
+      parsed = parseVolumePlotAudit(
+        extractJsonFromText(filterThinkingContent(result.content)),
+        targets,
+        darkEvents.map(event => event.id),
+        [
+          ...darkEvents.flatMap(event => [event.truth, event.mask?.readerBlind || '']),
+          ...(canon.mysteries || []).map(mystery => mystery.answer),
+          canon.villainPlan?.truePlan || ''
+        ],
+        chapters.map(chapter => chapter.content || '').join('\n\n')
+      )
+      if (parsed.valid) break
+      parseError = parsed.error || 'Auditor 输出无法核验'
+      parsed = null
+    }
+    if (!parsed) throw new Error(parseError || 'Auditor 两次均未完成核销')
+
+    state.value.plotIntersectionLedger = mergeIntersectionLedger(
+      state.value.plotIntersectionLedger || [],
+      toIntersectionLedgerEntries(targets, parsed.checks, volumeNumber, state.value.chapters.length, now)
+    )
+    const missed = parsed.checks.filter(check => check.status === 'missed')
+    const semanticIssues = [
+      ...missed.map(check => `计划交汇点漏埋 ${check.key}：${check.evidence}`),
+      ...parsed.prematureReveals.map(reveal => `暗线 ${reveal.eventId} 提前揭遮：${reveal.evidence}`)
+    ]
+    const issues = [...semanticIssues, ...deterministicIssues]
+    await saveVolumePlotLineAudit({
+      ...baseReport,
+      status: issues.length ? 'failed' : 'passed',
+      exposedCount: parsed.checks.length - missed.length,
+      missedCount: missed.length,
+      prematureRevealCount: parsed.prematureReveals.length,
+      issues
+    })
+  } catch (error) {
+    await saveVolumePlotLineAudit({
+      ...baseReport,
+      executionFailed: true,
+      executionAttempts: previousExecutionAttempts + 1,
+      status: 'failed',
+      exposedCount: 0,
+      missedCount: 0,
+      prematureRevealCount: 0,
+      issues: [`明暗线 Auditor 未完成核销：${error instanceof Error ? error.message : String(error)}`, ...deterministicIssues]
+    })
+  }
+}
+
+function volumeAuditNeedsExecution(volumeNumber: number): boolean {
+  const report = (state.value.volumePlotLineAudits || []).find(item => item.volumeNumber === volumeNumber)
+  return shouldRetryVolumeAudit(report)
+}
+
+/** 断点续跑先修复缺失/执行失败的卷审计；语义上确实漏埋的失败报告保留，不反复烧模型。 */
+async function auditCompletedVolumesNeedingRetry(): Promise<void> {
+  let chapterEnd = 0
+  for (let index = 0; index < state.value.volumes.length; index++) {
+    const volume = state.value.volumes[index]
+    const length = volume.chapters?.length || volume.chapters_target || 0
+    chapterEnd += length
+    if (length <= 0 || chapterEnd > state.value.chapters.length) break
+    const volumeNumber = volume.number || index + 1
+    if (!volumeAuditNeedsExecution(volumeNumber)) continue
+    pushLog(`第 ${volumeNumber} 卷明暗线核销缺失或上次执行失败，续跑前自动补审`)
+    await auditVolumePlotLines(index)
+  }
 }
 
 /**
@@ -1786,7 +2054,21 @@ ${chapter.darkSlice}`)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
-  const invokeOnce = async (rework?: string): Promise<{ body: string; summary: string }> => {
+  let optionalReworks = 0
+  let terminalReworks = 0
+  const invokeOnce = async (
+    rework?: string,
+    priority: 'optional' | 'terminal' = 'optional'
+  ): Promise<{ body: string; summary: string }> => {
+    if (rework) {
+      if (priority === 'optional') {
+        if (optionalReworks >= 1) throw new Error('专项返工预算已用完，交给终末联合闸')
+        optionalReworks++
+      } else {
+        if (terminalReworks >= 2) throw new Error('终末联合返工预算已用完')
+        terminalReworks++
+      }
+    }
     client.reset()
     const result = await client.invokeStream('Chronicler', {
       system: systemMsg,
@@ -1803,8 +2085,9 @@ ${chapter.darkSlice}`)
     body = body.replace(/^#{1,4}\s+[^\n]*\n+/, '').trim()
     // 卷末章模型爱写"第X卷《…》完。"——绕过了完结标记禁令，剥掉
     body = body.replace(/\n+第[〇零一二三四五六七八九十百0-9]{1,4}卷[^\n]{0,30}完[。.！]?\s*$/, '').trim()
-    if (!body || body.length < 300) {
-      throw new Error(`史官输出过短（${body.length}字），疑似失败`)
+    const bodyWords = countProseCharacters(body)
+    if (!body || bodyWords < 300) {
+      throw new Error(`史官输出过短（${bodyWords}字），疑似失败`)
     }
     if (!summary) {
       // 摘要行缺失会让后续章节的衔接输入变薄（实测 ~6% 章缺摘要），降级自动生成
@@ -1814,41 +2097,37 @@ ${chapter.darkSlice}`)
   }
 
   // 字数硬闸门：prompt 层约束已被黑盒实测证明无效（目标 1000 字写出 2720 字）。
-  // 越界超过 20% 就带具体反馈重写一次，取两稿中更接近区间的；仍越界按最近稿
-  // 收下并留日志——不让整章报废（正确性 > 成本，但可用性 > 完美）
-  const inRange = (n: number) => n >= min * 0.8 && n <= max * 1.2
+  // min/max 本身已经是目标字数的 ±20% 容差，不能再二次放宽。
+  const inRange = (n: number) => n >= min && n <= max
   const distance = (n: number) => (n < min ? min - n : n > max ? n - max : 0)
   let out = await invokeOnce()
   // 模型天生写长、一轮压不到位（尤其目标字数偏小时）——最多带反馈重写 2 次，每次取更接近区间的稿
-  for (let wc = 1; !inRange(out.body.length) && wc <= 2; wc++) {
-    pushLog(`字数越界（${out.body.length} 字，硬性区间 ${min}-${max}），第 ${wc}/2 次带反馈重写`)
+  for (let wc = 1; !inRange(countProseCharacters(out.body)) && wc <= 2; wc++) {
+    const currentWords = countProseCharacters(out.body)
+    pushLog(`字数越界（${currentWords} 字，硬性区间 ${min}-${max}），第 ${wc}/2 次带反馈重写`)
     try {
       const retry = await invokeOnce(
-        `【字数返工】你上一稿写了 ${out.body.length} 字，硬性区间是 ${min}-${max} 字，这是不合格的。` +
-        (out.body.length > max
+        `【字数返工】你上一稿写了 ${currentWords} 字，硬性区间是 ${min}-${max} 字，这是不合格的。` +
+        (currentWords > max
           ? `重写全章并大幅压缩到区间内：砍掉副线场景、合并对话、删除装饰性描写，只保留细纲要求的核心事件与钩子。宁可短，绝不能超 ${max} 字。`
           : `重写全章并扩写到区间内：增加事件密度与对话，不要注水描写。`) +
         `只输出正文和最后一行【摘要】。`
       )
-      if (distance(retry.body.length) < distance(out.body.length)) out = retry
+      if (distance(countProseCharacters(retry.body)) < distance(currentWords)) out = retry
     } catch { break /* 返工失败就用当前稿 */ }
   }
-  if (!inRange(out.body.length)) {
-    pushLog(`重写后仍越界（${out.body.length} 字），按最接近区间的一稿收下`)
+  if (!inRange(countProseCharacters(out.body))) {
+    pushLog(`字数返修后仍越界（${countProseCharacters(out.body)} 字），交给终末联合质量闸继续收敛`)
   }
 
   // 开头复述检测：本章开头原样复读上一章结尾（衔接铁律的机械兜底——prompt 明禁仍屡犯，
   // 真机实例：第二章开头逐字复制第一章末句"脚步声消失在走廊尽头"）。
   // 归一化去空白后，上一章结尾 80 字内任何 ≥12 字片段出现在本章开头 100 字即判复读。
-  const prevTail = (previousChapters[previousChapters.length - 1]?.content || '').replace(/\s+/g, '').slice(-80)
+  const previousContent = previousChapters[previousChapters.length - 1]?.content || ''
+  const openingDuplicate = (body: string) => findOpeningDuplicate(previousContent, body)
+  const prevTail = previousContent.replace(/\s+/g, '').slice(-80)
   if (prevTail.length >= 12) {
-    const head = out.body.slice(0, 100).replace(/\s+/g, '')
-    let dupFrag = ''
-    for (let len = Math.min(40, prevTail.length); len >= 12 && !dupFrag; len--) {
-      for (let i = 0; i + len <= prevTail.length && !dupFrag; i++) {
-        if (head.includes(prevTail.slice(i, i + len))) dupFrag = prevTail.slice(i, i + len)
-      }
-    }
+    const dupFrag = openingDuplicate(out.body)
     if (dupFrag) {
       pushLog('检出章首复述上一章结尾，返工重写开头')
       try {
@@ -1861,10 +2140,31 @@ ${chapter.darkSlice}`)
     }
   }
 
+  // 短段落不是碎句瀑布。实跑后半卷出现连续上百段 2-8 字叙述，阅读感比长段更差。
+  // 两次返工都只在确定性指标改善时采纳，避免为修分段改坏剧情后还倒退。
+  let rhythm = analyzeProseRhythm(out.body)
+  for (let attempt = 1; rhythm.fragmented && attempt <= 2; attempt++) {
+    pushLog(`段落节奏硬闸：短叙述占 ${Math.round(rhythm.shortNarrativeRatio * 100)}%，最长连排 ${rhythm.maxConsecutiveShortNarrative} 段，返工第 ${attempt}/2 次`)
+    try {
+      const redone = await invokeOnce(
+        `【段落节奏返工·必须修正】上一稿把短段落机械化成了碎句瀑布：短叙述占 ${Math.round(rhythm.shortNarrativeRatio * 100)}%，最长连续 ${rhythm.maxConsecutiveShortNarrative} 段。` +
+        `${rhythm.sample.length ? `典型片段：${rhythm.sample.join(' / ')}。` : ''}` +
+        `重写全章并保持剧情、信息、人物行为和章尾钩子不变。每个叙述段用一两句自然完整的话承载一个动作或意思，通常 20-80 字；把“她知道。然后。她转身。”这类相邻碎句合并，紧张处可以偶发短句，但不许连续八段。对话仍可独占一段。只输出正文和最后一行【摘要】。`
+      )
+      const nextRhythm = analyzeProseRhythm(redone.body)
+      if (nextRhythm.penalty < rhythm.penalty) {
+        out = redone
+        rhythm = nextRhythm
+      }
+    } catch { break }
+  }
+  if (rhythm.fragmented) {
+    pushLog(`段落节奏返修后仍偏碎（短叙述 ${Math.round(rhythm.shortNarrativeRatio * 100)}%，最长 ${rhythm.maxConsecutiveShortNarrative} 段），已保留指标较优稿并记入复核`)
+  }
+
   // 去AI腔硬闸门：★★★★ prompt 禁令实测摁不住（实跑 20 章 77 处「不是A。是B。」），
   // 与字数同款——机械检测 + 引用原句返工重写（最多 2 次），取命中最少的稿
-  const AI_TELL_RE = /不是[^。！？\n，]{1,30}[。！？\n]\s*(?:而?是|那是)[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，\s*而?是[^。！？\n]{1,30}|不是[^。！？\n]{1,30}，也不是[^。！？\n]{1,30}/g
-  const tellsOf = (t: string) => t.match(AI_TELL_RE) || []
+  const tellsOf = findContrastFrames
   let tells = tellsOf(out.body)
   for (let ta = 1; tells.length > 0 && ta <= 2; ta++) {
     pushLog(`AI 腔硬闸门：检出 ${tells.length} 处「否定—肯定」对比句，返工第 ${ta}/2 次`)
@@ -1910,7 +2210,152 @@ ${chapter.darkSlice}`)
       }
     } catch { /* 返工失败用当前稿 */ }
   }
+
+  // 后一道 LLM 返工可能重新引入前一道缺陷。最终稿统一复检全部硬条件；两轮仍
+  // 不合格就抛给外层整章重试，不能把“已经返工过”误当成“最终已经通过”。
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const surface = assessChapterSurfaceQuality(out.body, min, max)
+    const finalLeaks = findEarlyLeaks(out.body, state.value.canon, state.value.currentVolumeIndex)
+    const duplicate = openingDuplicate(out.body)
+    if (surface.failureCount === 0 && finalLeaks.length === 0 && !duplicate) return out
+
+    const issues = [
+      !surface.wordsInRange ? `字数 ${surface.wordCount}，必须落在 ${min}-${max}` : '',
+      surface.rhythm.fragmented
+        ? `短叙述占 ${Math.round(surface.rhythm.shortNarrativeRatio * 100)}%，最长连续 ${surface.rhythm.maxConsecutiveShortNarrative} 段`
+        : '',
+      surface.contrastFrames.length ? `否定—肯定模板 ${surface.contrastFrames.length} 处` : '',
+      finalLeaks.length ? `未到期暗线泄露 ${finalLeaks.length} 处` : '',
+      duplicate ? `章首复述上章原文「${duplicate}」` : ''
+    ].filter(Boolean)
+    pushLog(`终末联合质量闸未过（${issues.join('；')}），返工第 ${attempt}/2 次`)
+    try {
+      const redone = await invokeOnce(
+        `【终末联合返工·每项都必须通过】当前稿仍有：${issues.join('；')}。重写完整章节，剧情事件、人物动机、信息边界与章尾钩子保持不变；` +
+        `正文必须为 ${min}-${max} 字；叙述段通常用一两句自然完整的话，不得连续八段短碎句；删净“不是X而是Y”“不是X，是Y”及连排否定变体；` +
+        `未到揭示卷的谜底只能暗示，不能点破；章首不得复制上章结尾原句。只输出正文和最后一行【摘要】。`,
+        'terminal'
+      )
+      const stripped = stripContrastFrames(redone.body)
+      if (stripped.count) redone.body = stripped.text
+      const nextSurface = assessChapterSurfaceQuality(redone.body, min, max)
+      const nextLeaks = findEarlyLeaks(redone.body, state.value.canon, state.value.currentVolumeIndex)
+      const currentScore = surface.score + finalLeaks.length * 10_000_000 + (duplicate ? 10_000_000 : 0)
+      const nextScore = nextSurface.score + nextLeaks.length * 10_000_000 + (openingDuplicate(redone.body) ? 10_000_000 : 0)
+      if (nextScore < currentScore) out = redone
+    } catch { /* 终末返工失败由最终复检统一报错 */ }
+  }
+
+  const finalSurface = assessChapterSurfaceQuality(out.body, min, max)
+  const finalLeaks = findEarlyLeaks(out.body, state.value.canon, state.value.currentVolumeIndex)
+  const finalDuplicate = openingDuplicate(out.body)
+  if (finalSurface.failureCount || finalLeaks.length || finalDuplicate) {
+    const problems = [
+      !finalSurface.wordsInRange ? `字数 ${finalSurface.wordCount}/${min}-${max}` : '',
+      finalSurface.rhythm.fragmented ? `段落碎片化 penalty=${finalSurface.rhythm.penalty}` : '',
+      finalSurface.contrastFrames.length ? `否定—肯定模板 ${finalSurface.contrastFrames.length} 处` : '',
+      finalLeaks.length ? `未到期暗线泄露 ${finalLeaks.length} 处` : '',
+      finalDuplicate ? '章首复述上章原文' : ''
+    ].filter(Boolean)
+    throw new Error(`终末联合质量闸未通过：${problems.join('；')}`)
+  }
   return out
+}
+
+async function auditChapterMotivation(
+  chapterText: string,
+  chapter: AutoOutlineChapter,
+  volumeIndex: number
+): Promise<MotivationAuditResult> {
+  const canon = state.value.canon
+  if (!canon) return { ok: true, issues: [] }
+
+  const volumeNames = state.value.volumes[volumeIndex]?.key_characters || []
+  const mentionedNames = canon.cards
+    .filter(card => chapterText.includes(card.name) || (card.aliases || []).some(alias => chapterText.includes(alias)))
+    .map(card => card.name)
+  const motivationBlock = buildMotivationBlock(canon, [...new Set([...volumeNames, ...mentionedNames])], { includeSecrets: true })
+  if (!motivationBlock) return { ok: true, issues: [] }
+
+  let lastError = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      streamClient.reset()
+      const response = await streamClient.invokeStream('Auditor_Prime', {
+        system: buildMotivationAuditSystemPrompt(),
+        messages: [{ role: 'user', content: buildMotivationAuditUserPrompt({
+          chapterText,
+          motivationBlock,
+          conflictSides: chapter.conflictSides
+        }) }],
+        temperature: 0.1,
+        maxTokens: 1536
+      }, 120_000, 'auto-motivation-audit')
+      if (!response.success) throw new Error(response.error || '动机审计调用失败')
+      const parsed = parseMotivationAudit(
+        extractJsonFromText(filterThinkingContent(response.content)),
+        chapterText
+      )
+      if (!parsed) throw new Error('动机审计结果结构无效或证据不在正文中')
+      trackProgramGate('motivationAudit', parsed.issues.length)
+      return parsed
+    } catch (error: any) {
+      lastError = error?.message || String(error)
+      if (cancelRequested || classifyErrorKind(lastError) !== 'other') throw error
+      pushLog(`动机审计第 ${attempt}/2 次无法采信：${lastError}`)
+    }
+  }
+  trackProgramGate('motivationAudit', 0, true)
+  throw new Error(`动机审计连续失败：${lastError}`)
+}
+
+async function enforceChapterMotivation(
+  initial: { body: string; summary: string },
+  chapter: AutoOutlineChapter,
+  act: AutoOutlineAct,
+  actIndex: number,
+  outline: AutoOutline,
+  previousChapters: AutoNovelChapter[],
+  targetWords: number,
+  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined,
+  seed: AutoNovelSeed,
+  volumeIndex: number
+): Promise<{ body: string; summary: string }> {
+  let best = initial
+  let audit = await auditChapterMotivation(best.body, chapter, volumeIndex)
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const blocking = blockingMotivationIssues(audit)
+    if (!blocking.length) {
+      for (const issue of audit.issues) {
+        pushLog(`动机审计低风险：${issue.who}：${issue.problem}`)
+      }
+      return best
+    }
+
+    pushLog(`动机质量闸发现 ${blocking.length} 项中高风险，返工第 ${attempt}/2 次`)
+    const directive = `【动机返工·必须修正】上一稿有以下经正文原句作证的中高风险：\n${blocking.map(issue =>
+      `- [${issue.severity}] ${issue.who}：正文证据「${issue.quote}」；请修正该行为的动机因果`
+    ).join('\n')}\n重写完整章节：让行为服务人物已定动机与底线，需要越线时必须先给出足以说服读者的铺垫。保留已定剧情事件、信息边界和章尾钩子。`
+    const candidate = await callChronicler(
+      chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, directive
+    )
+    if (state.value.canon) {
+      const correction = correctChapterAgainstCanon(candidate.body, state.value.canon)
+      candidate.body = correction.corrected
+    }
+    const nextAudit = await auditChapterMotivation(candidate.body, chapter, volumeIndex)
+    if (motivationIssueScore(nextAudit.issues) < motivationIssueScore(audit.issues)) {
+      best = candidate
+      audit = nextAudit
+    }
+  }
+
+  const remaining = blockingMotivationIssues(audit)
+  if (remaining.length) {
+    throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(issue => `${issue.who}-${issue.problem}`).join('；')}`)
+  }
+  return best
 }
 
 /**
@@ -1945,8 +2390,9 @@ async function applyChapterDraft(index: number, draft: { body: string; summary: 
   const next = [...st.chapters]
   // 重写覆盖前留存旧稿供撤销（首次写入无旧稿则不留）
   const prev = st.chapters[index]?.content
-  next[index] = { index, title, content: draft.body, summary: draft.summary, wordCount: draft.body.length, writtenAt: new Date().toISOString(), previousContent: prev && prev.trim() ? prev : undefined }
+  next[index] = { index, title, content: draft.body, summary: draft.summary, wordCount: countProseCharacters(draft.body), writtenAt: new Date().toISOString(), previousContent: prev && prev.trim() ? prev : undefined }
   st.chapters = next
+  if (prev && prev !== draft.body) invalidateVolumePlotLineAuditForChapter(index)
   await persistState()
   try { await mirrorToPublishingState() } catch { /* 忽略 */ }
 }
@@ -1969,7 +2415,7 @@ async function regenerateChapterCore(index: number, directive?: string) {
   const written = await callChronicler(chap, st.outline.acts[actIndex], actIndex, st.outline, prev, st.seed.targetWordsPerChapter, undefined, st.seed, directive)
   if (st.canon) { const fix = correctChapterAgainstCanon(written.body, st.canon); written.body = fix.corrected }
   await applyChapterDraft(index, written, chap.title)
-  pushLog(`第 ${index + 1} 章已重写（${written.body.length} 字）`)
+  pushLog(`第 ${index + 1} 章已重写（${countProseCharacters(written.body)} 字）`)
 }
 
 const DRAW_CANDIDATE_MAX = 3
@@ -2140,6 +2586,10 @@ async function runPipeline() {
         let volResult = await callVolumeArchitect(seed, profileText, bibleText)
         const volumeGrill = await runVolumeGrillLoop(volResult, seed, profileText, bibleText)
         volResult = volumeGrill.artifact
+        const exactIssues = checkExactVolumeConstraints(volResult.volumes, seed)
+        if (exactIssues.length) {
+          throw new Error(`卷纲违反用户不可改规模约束：${exactIssues.join('；')}`)
+        }
         state.value.volumes = volResult.volumes
         announceGrillOutcome('卷纲', saveGrillReport('outline', 2, volumeGrill))
         state.value.outline = flattenLongOutline({
@@ -2225,6 +2675,7 @@ async function runPipeline() {
     if (isLong) {
       const plannedTotal = state.value.volumes.reduce((s, v) => s + v.chapters_target, 0)
       state.value.totalChapters = plannedTotal
+      await auditCompletedVolumesNeedingRetry()
     } else {
       state.value.totalChapters = flat.length
     }
@@ -2235,13 +2686,17 @@ async function runPipeline() {
     }
 
     // resume：跳过已写过的章
-    // 续跑先补占位坏章（content 空或摘要标失败）——注入 canon 重生成，与全书一致
+    // 兼容旧版占位坏章：必须先补齐才能续写，否则后文会在断章上继续。
     for (let k = 0; k < state.value.chapters.length; k++) {
       if (stale() || cancelRequested) break
       const c = state.value.chapters[k]
       if ((!c.content || c.summary === '[生成失败]') && state.value.outline) {
         pushLog(`发现占位坏章第 ${k + 1}，重生成`)
-        try { await regenerateChapterCore(k) } catch (e: any) { pushLog(`补第 ${k + 1} 章失败：${e?.message || e}`) }
+        try {
+          await regenerateChapterCore(k)
+        } catch (e: any) {
+          throw new Error(`补第 ${k + 1} 章失败，不能跳过续写：${e?.message || e}`)
+        }
       }
     }
 
@@ -2303,6 +2758,9 @@ async function runPipeline() {
                 // 少交章超过 20% 直接重试：收下会让 locateVolume（按目标数）
                 // 和 flat（按实际数）从这卷起整体错位
                 assertOutlineCoverage(candidate.length, currentVolume.chapters_target)
+                if (seed.volumeChapterTargets?.length && candidate.length !== currentVolume.chapters_target) {
+                  throw new Error(`用户指定本卷 ${currentVolume.chapters_target} 章，细纲实际仅 ${candidate.length} 章`)
+                }
                 expanded = candidate
                 break
               } catch (e: any) {
@@ -2405,9 +2863,29 @@ async function runPipeline() {
       let lastErrKind: ReturnType<typeof classifyErrorKind> = 'other'
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          written = await callChronicler(
+          let candidate = await callChronicler(
             chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras, seed
           )
+          if (state.value.canon) {
+            const fix = correctChapterAgainstCanon(candidate.body, state.value.canon)
+            if (fix.changes.length) {
+              candidate.body = fix.corrected
+              pushLog(`canonGuard 校正第 ${i + 1} 章 ${fix.changes.length} 处：${fix.changes.slice(0, 3).map(c => `${c.before}→${c.after}`).join('；')}`)
+            }
+          }
+          candidate = await enforceChapterMotivation(
+            candidate,
+            chapter,
+            act,
+            actIndex,
+            outline,
+            state.value.chapters,
+            seed.targetWordsPerChapter,
+            chronicerExtras,
+            seed,
+            state.value.currentVolumeIndex
+          )
+          written = candidate
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break
         } catch (e: any) {
@@ -2417,7 +2895,7 @@ async function runPipeline() {
           if (cancelRequested || stale()) break
           pushLog(`第${i + 1}章第 ${attempt}/${maxRetries} 次尝试失败：${lastErr}`)
           // 余额不足 / auth 错重试没用，立刻跳出
-          if (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth') break
+          if (lastErrKind === 'insufficient-balance' || lastErrKind === 'auth' || lastErr.startsWith('动机审计连续失败')) break
           if (attempt < maxRetries) {
             // 指数退避 2s / 4s
             await new Promise(r => setTimeout(r, 2000 * attempt))
@@ -2451,14 +2929,6 @@ async function runPipeline() {
       }
 
       if (written) {
-        // canonGuard：机械校正本章对 canon 实体的字面错配（关系错名/序列错号）
-        if (state.value.canon) {
-          const fix = correctChapterAgainstCanon(written.body, state.value.canon)
-          if (fix.changes.length) {
-            written.body = fix.corrected
-            pushLog(`canonGuard 校正第 ${i + 1} 章 ${fix.changes.length} 处：${fix.changes.slice(0, 3).map(c => `${c.before}→${c.after}`).join('；')}`)
-          }
-        }
         const durMs = Date.now() - startMs
         state.value.chapterDurationsMs = [
           ...state.value.chapterDurationsMs.slice(-9), // 保留最近 10 章
@@ -2469,7 +2939,7 @@ async function runPipeline() {
           title: chapter.title,
           content: written.body,
           summary: written.summary,
-          wordCount: written.body.length,
+          wordCount: countProseCharacters(written.body),
           writtenAt: new Date().toISOString()
         }
         state.value.chapters = [...state.value.chapters, finished]
@@ -2480,41 +2950,13 @@ async function runPipeline() {
         const paceWarnings = checkChapterPace(chapter.pace, written.body)
         trackProgramGate('chapterPace', paceWarnings.length)
         for (const w of paceWarnings) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
-        // 章级动机审计（软肋②补丁，硬记录软处置）：行为是否服务动机/破底线/冲突单边工具人化
-        try {
-          streamClient.reset()
-          const ma = await streamClient.invokeStream('Auditor_Prime', {
-            system: buildMotivationAuditSystemPrompt(),
-            messages: [{ role: 'user', content: buildMotivationAuditUserPrompt({
-              chapterText: written.body.slice(0, 6000),
-              motivationBlock: buildMotivationBlock(state.value.canon, state.value.volumes[locateVolume(i).volumeIndex]?.key_characters || []),
-              conflictSides: chapter.conflictSides
-            }) }],
-            temperature: 0.2, maxTokens: 1536
-          }, 120_000, 'auto-motivation-audit')
-          if (ma.success) {
-            const mp = extractJsonFromText(filterThinkingContent(ma.content)) as any
-            if (mp && typeof mp === 'object') {
-              const mIssues = Array.isArray(mp.issues) ? mp.issues : []
-              trackProgramGate('motivationAudit', mIssues.length)
-              for (const mi of mIssues.slice(0, 5)) pushLog(`第${i + 1}章动机审计⚠ [${mi.severity || '?'}]${(mi.who || '')}：${(mi.problem || '').slice(0, 50)}`)
-            } else {
-              trackProgramGate('motivationAudit', 0, true)
-            }
-          } else {
-            trackProgramGate('motivationAudit', 0, true)
-          }
-        } catch {
-          trackProgramGate('motivationAudit', 0, true)
-          /* 动机审计失败不挡管线 */
-        }
         // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
         const leakLoc = locateVolume(i)
         const leakVol = state.value.volumes[leakLoc.volumeIndex]
         const maskLeaks = findMaskLeaks(written.body, state.value.canon, state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)
         trackProgramGate('maskLeak', maskLeaks.length)
         for (const leak of maskLeaks) pushLog(`第${i + 1}章遮罩泄露⚠ 暗线不可见侧片段「${leak}」出现在正文`)
-        pushLog(`第${i + 1}章完成（${written.body.length}字，用时 ${Math.round(durMs / 1000)}s）`)
+        pushLog(`第${i + 1}章完成（${countProseCharacters(written.body)}字，用时 ${Math.round(durMs / 1000)}s）`)
         await persistState()
 
         // 每章实时镜像到出版状态：阅读器（藏本）随时能翻看已写部分，不用等全书完成
@@ -2563,16 +3005,16 @@ async function runPipeline() {
 
           let nextWorldState: any = await runArchivist(written.body)
 
-          // 批二：动机冲突 → 带反馈重写本章（最多 2 次），只采纳最终稿的分析结果
+          // 档案师作为第二视角只补一次返工；入库前的专用动机闸已是主防线。
           let motivationRework = 0
-          while (nextWorldState && state.value.canon && motivationRework < 2 && !cancelRequested && !stale()) {
+          while (nextWorldState && state.value.canon && motivationRework < 1 && !cancelRequested && !stale()) {
             const conflicts = Array.isArray(nextWorldState.motivation_conflicts)
               ? nextWorldState.motivation_conflicts.filter((x: any) => x?.who && x?.why)
               : []
             if (!conflicts.length) break
             motivationRework++
             const detail = conflicts.slice(0, 3).map((x: any) => `${x.who}：${x.action || ''}（${x.conflictsWith || ''}——${x.why}）`).join('；')
-            pushLog(`第 ${i + 1} 章动机冲突 ${conflicts.length} 处，返工第 ${motivationRework}/2 次：${detail}`)
+            pushLog(`第 ${i + 1} 章档案师复核发现动机冲突 ${conflicts.length} 处，补充返工：${detail}`)
             try {
               const directive = `【动机返工·必须修正】上一稿中以下行动违反了角色的动机主线/底线：\n${conflicts.map((x: any) => `- ${x.who}：${x.action || ''} → ${x.why}`).join('\n')}\n重写本章：让这些角色的行为回到其动机与底线之内（或给出充分的剧情铺垫），其余剧情尽量保留。`
               const redo = await callChronicler(chapter, act, actIndex, outline, state.value.chapters.slice(Math.max(0, i - 3), i), seed.targetWordsPerChapter, chronicerExtras, seed, directive)
@@ -2581,8 +3023,9 @@ async function runPipeline() {
                 redo.body = fix2.corrected
               }
               const nextChs = [...state.value.chapters]
-              nextChs[i] = { ...nextChs[i], content: redo.body, summary: redo.summary, wordCount: redo.body.length }
+              nextChs[i] = { ...nextChs[i], content: redo.body, summary: redo.summary, wordCount: countProseCharacters(redo.body) }
               state.value.chapters = nextChs
+              written = redo
               await persistState()
               try { await mirrorToPublishingState() } catch { /* 忽略 */ }
               nextWorldState = await runArchivist(redo.body)
@@ -2591,10 +3034,10 @@ async function runPipeline() {
               break
             }
           }
-          // 2 次返工后仍有冲突：如实记档进复核队列，不再烧
-          if (nextWorldState && Array.isArray(nextWorldState.motivation_conflicts) && nextWorldState.motivation_conflicts.length && motivationRework >= 2) {
-            state.value.errors = [...state.value.errors, `第${i + 1}章动机冲突未消（已返工2次）：${nextWorldState.motivation_conflicts.slice(0, 2).map((x: any) => `${x.who}-${x.why}`).join('；')}`]
-            pushLog(`第 ${i + 1} 章动机冲突返工 2 次未消，记入复核队列继续`)
+          // 独立复核仍不同意时如实记档，不在已入库章节上无限嵌套重写。
+          if (nextWorldState && Array.isArray(nextWorldState.motivation_conflicts) && nextWorldState.motivation_conflicts.length && motivationRework >= 1) {
+            state.value.errors = [...state.value.errors, `第${i + 1}章动机复核分歧未消（已补充返工1次）：${nextWorldState.motivation_conflicts.slice(0, 2).map((x: any) => `${x.who}-${x.why}`).join('；')}`]
+            pushLog(`第 ${i + 1} 章动机复核分歧仍在，已记入复核队列`)
           }
 
           if (nextWorldState) {
@@ -2668,18 +3111,13 @@ async function runPipeline() {
           }
         }
       } else {
-        pushLog(`第${i + 1}章 ${maxRetries} 次尝试全部失败，标记 error 后跳过`)
+        pushLog(`第${i + 1}章 ${maxRetries} 次尝试全部失败，已暂停管线，不跳章`)
         state.value.errors = [...state.value.errors, `第${i + 1}章：${lastErr}`]
         state.value.lastError = lastErr
-        state.value.chapters = [...state.value.chapters, {
-          index: i,
-          title: chapter.title,
-          content: '',
-          summary: '[生成失败]',
-          wordCount: 0,
-          writtenAt: new Date().toISOString()
-        }]
+        state.value.phase = 'error'
         await persistState()
+        running.value = false
+        return
       }
 
       // 逐章停靠：仅当用户显式开了 chapterReview（默认关——自主写作是连续写、
@@ -2701,6 +3139,7 @@ async function runPipeline() {
         // 终局条件账本核销（漏洞1）：本卷最后一章写完，所有模式都跑（不止停靠模式）
         if (volLen > 0 && locEnd.positionInVolume === volLen - 1) {
           await auditEndingConditions(locEnd.volumeIndex)
+          await auditVolumePlotLines(locEnd.volumeIndex)
         }
         if (state.value.approvalMode !== 'auto' && state.value.volumeReview
           && shouldGateAfterChapter(locEnd.positionInVolume, volLen, i, state.value.totalChapters, true)) {
@@ -2994,11 +3433,12 @@ export function useAutoNovel() {
     if (at < 0) return false
     const next = [...state.value.chapters]
     const prev = next[at].content
-    next[at] = { ...next[at], content, wordCount: content.length, previousContent: prev && prev.trim() && prev !== content ? prev : next[at].previousContent }
+    next[at] = { ...next[at], content, wordCount: countProseCharacters(content), previousContent: prev && prev.trim() && prev !== content ? prev : next[at].previousContent }
     state.value.chapters = next
+    if (prev !== content) invalidateVolumePlotLineAuditForChapter(index)
     await persistState()
     try { await mirrorToPublishingState() } catch { /* 镜像失败不拦截 */ }
-    pushLog(`第 ${index + 1} 章正文已手动修订（${content.length} 字）`)
+    pushLog(`第 ${index + 1} 章正文已手动修订（${countProseCharacters(content)} 字）`)
     return true
   }
 
@@ -3009,11 +3449,12 @@ export function useAutoNovel() {
     const ch = state.value.chapters[at]
     if (!ch.previousContent || !ch.previousContent.trim()) return false
     const next = [...state.value.chapters]
-    next[at] = { ...ch, content: ch.previousContent, wordCount: ch.previousContent.length, previousContent: ch.content }
+    next[at] = { ...ch, content: ch.previousContent, wordCount: countProseCharacters(ch.previousContent), previousContent: ch.content }
     state.value.chapters = next
+    invalidateVolumePlotLineAuditForChapter(index)
     await persistState()
     try { await mirrorToPublishingState() } catch { /* 忽略 */ }
-    pushLog(`第 ${index + 1} 章已恢复上一版（${ch.previousContent.length} 字）`)
+    pushLog(`第 ${index + 1} 章已恢复上一版（${countProseCharacters(ch.previousContent)} 字）`)
     return true
   }
 

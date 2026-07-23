@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { dialogueRatio, checkChapterPace } from './chapterPaceCheck'
 
 describe('dialogueRatio', () => {
-  it('以「"」「「」开头的非空行算对白段', () => {
-    const body = '"来了。"\n旁白一段。\n「嗯」\n\n又一屏旁白。'
-    expect(dialogueRatio(body)).toBe(0.5)
+  it('常见中英文引号开头的非空行都算对白段', () => {
+    const body = '"来了。"\n旁白一段。\n「嗯」\n“确实。”\n『走吧。』\n又一屏旁白。'
+    expect(dialogueRatio(body)).toBe(4 / 6)
   })
   it('空正文返回 0', () => {
     expect(dialogueRatio('')).toBe(0)

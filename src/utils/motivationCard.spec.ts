@@ -25,7 +25,7 @@ function makeCanon(): StoryCanon {
 }
 
 describe('buildMotivationBlock', () => {
-  it('渲染匹配角色的 want/need/fear/arc/信息差', () => {
+  it('写作侧渲染 want/need/fear/arc，默认隔离 secret', () => {
     const out = buildMotivationBlock(makeCanon(), ['甲'])
     expect(out).toContain('【登场人物动机卡')
     expect(out).toContain('- 甲')
@@ -33,6 +33,12 @@ describe('buildMotivationBlock', () => {
     expect(out).toContain('深层动机：缺Y')
     expect(out).toContain('最怕失去：怕失去Z')
     expect(out).toContain('结局方向：最终成为W')
+    expect(out).not.toContain('只有TA知道')
+    expect(out).not.toContain('他的真实身份')
+  })
+
+  it('全知审计侧可显式读取 secret', () => {
+    const out = buildMotivationBlock(makeCanon(), ['甲'], { includeSecrets: true })
     expect(out).toContain('只有TA知道')
     expect(out).toContain('他的真实身份')
   })

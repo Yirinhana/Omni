@@ -1,5 +1,4 @@
-// 章级动机审计（软肋②补丁）：每章写完快检一次"行为像不像他的动机"。
-// 硬记录、软处置（期 3 再定是否升级为返工闸）——与 chapterPaceCheck 同款日志级。
+// 章级动机审计：中高风险将触发入库前返工，低风险只记录。
 // 纯字符串 builder（§5.5 不单测）。
 
 export function buildMotivationAuditSystemPrompt(): string {
@@ -10,7 +9,7 @@ export function buildMotivationAuditSystemPrompt(): string {
 3. 本章冲突是否真的双边都有"想要"在推进——一方全程被动挨打/纯送信息，就是工具人化。
 输出：严格 JSON，禁止 markdown，直接以 { 开头。
 { "ok": true|false, "issues": [ {"severity":"高|中|低","who":"角色名或'冲突'","problem":"一句话","quote":"正文原句（≤30字）"} ] }
-issues 最多 5 条，quote 必须从正文原样复制。没有问题就 {"ok":true,"issues":[]}，不许为凑数找茬。`
+issues 最多 5 条，severity 只能是“高”“中”“低”，quote 必须从正文连续原样复制，不超过 30 字。没有问题就 {"ok":true,"issues":[]}，不许为凑数找茬。`
 }
 
 export function buildMotivationAuditUserPrompt(opts: {

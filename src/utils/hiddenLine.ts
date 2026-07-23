@@ -1,6 +1,7 @@
 // 暗线台账：结局反推与明线/暗线分层。
 // canon 管"真相是什么"（mysteries/villainPlan），本模块管"什么时候许写到哪层"——
-// 史官写每章时拿到：本卷暗线任务（hiddenBeat）+ 已解锁可写的谜底 + 未到期禁写清单；
+// 史官写每章时只拿到：已解锁可写的谜底 + 未到期禁写清单。
+// 卷纲 hiddenBeat 属于全知规划层，可能包含 truth，永不进入史官 prompt；公开露头由 plotLines.darkSlice 单独提供。
 // 写完后用 findEarlyLeaks 确定性检查有没有提前点破。数据全部来自运行时 canon/卷纲，通用化。
 import type { StoryCanon } from './storyCanon'
 
@@ -30,7 +31,16 @@ interface MysteryLite {
   revealBy?: string
 }
 
-/** 渲染给史官的暗线指导块：本卷暗线任务 + 可写谜底 + 未到期禁写清单。canon 空返回 ''。 */
+/** 只供全书规划模型：答案可见，但每条都绑定最早揭示卷，早一卷都算硬违规。 */
+export function buildMysteryRevealPlan(canon: StoryCanon | null | undefined): string {
+  const mysteries: MysteryLite[] = (canon?.mysteries || []) as MysteryLite[]
+  if (!mysteries.length) return ''
+  return `【谜题揭示日程（全书规划硬约束）】\n${mysteries.map(m =>
+    `- ${m.question}｜最早揭示：${m.revealBy || '末卷'}｜既定答案：${m.answer}`
+  ).join('\n')}\n任何早于“最早揭示”卷的 opening/midpoint/climax/hook/hiddenBeat 与章纲，只能放可见线索，不得写出答案、结论或同义解释。`
+}
+
+/** 渲染给史官的暗线指导块：可写谜底 + 未到期禁写清单，不读取卷纲 hiddenBeat。 */
 export function buildHiddenLineBlock(
   canon: StoryCanon | null | undefined,
   volumes: HiddenLineVolume[],
@@ -38,9 +48,6 @@ export function buildHiddenLineBlock(
 ): string {
   const lines: string[] = []
   const vol = volumes[currentVolumeIndex]
-  if (vol?.hiddenBeat) {
-    lines.push(`【本卷暗线任务】${vol.hiddenBeat}`)
-  }
   const mysteries: MysteryLite[] = (canon?.mysteries || []) as MysteryLite[]
   if (mysteries.length) {
     const currentVol = (vol?.number ?? currentVolumeIndex + 1)
@@ -60,8 +67,8 @@ export function buildHiddenLineBlock(
     }
   }
   const vp = canon?.villainPlan
-  if (vp?.truePlan) {
-    lines.push(`【明暗两层】明面（读者可见）：${vp.publicCover || '（未设）'}；暗面（未到期只许暗示不许点破）：${vp.who} 的真实计划——${vp.truePlan}`)
+  if (vp?.publicCover) {
+    lines.push(`【反派可见侧】${vp.who} 当前对外呈现：${vp.publicCover}。只按正文证据写，不推演其真实计划。`)
   }
   if (!lines.length) return ''
   return `【暗线状态（写作时遵守：明线事件铺在暗线上，未到期只埋不揭）】\n${lines.join('\n\n')}`
@@ -81,12 +88,13 @@ export function findEarlyLeaks(
   text: string,
   canon: StoryCanon | null | undefined,
   currentVolumeIndex: number,
-  currentVolumeNumber?: number
+  currentVolumeNumber?: number,
+  options: { includeVillainPlan?: boolean } = {}
 ): string[] {
-  if (!text || !canon?.mysteries?.length) return []
+  if (!text || !canon) return []
   const currentVol = currentVolumeNumber ?? currentVolumeIndex + 1
   const hits = new Set<string>()
-  for (const m of canon.mysteries as MysteryLite[]) {
+  for (const m of (canon.mysteries || []) as MysteryLite[]) {
     const rv = parseRevealVolume(m.revealBy)
     if (rv !== null && rv <= currentVol) continue // 已解锁，许写
     for (const marker of answerMarkers(m.answer || '')) {
@@ -94,9 +102,11 @@ export function findEarlyLeaks(
     }
   }
   // 反派暗面：truePlan 的片段同样未到期禁写
-  const tp = canon.villainPlan?.truePlan || ''
-  for (const marker of answerMarkers(tp)) {
-    if (text.includes(marker)) hits.add(marker)
+  if (options.includeVillainPlan !== false) {
+    const tp = canon.villainPlan?.truePlan || ''
+    for (const marker of answerMarkers(tp)) {
+      if (text.includes(marker)) hits.add(marker)
+    }
   }
   return [...hits]
 }

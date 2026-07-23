@@ -13,7 +13,7 @@
 export function buildVolumeArchitectSystemPrompt(): string {
   return `你是番茄小说平台的长篇网文总编剧。
 输入：一句话故事种子 + 题材 / 基调 / 主题 / 目标章数 / 已有设定圣经。
-输出：严格 JSON 对象，先规划【卷纲】（5-15 卷），每卷用一段话概括整卷的开篇、中转、高潮、卷末钩子。不要下钻到章节。
+  输出：严格 JSON 对象，先规划【卷纲】。用户明确指定卷数时严格照办；未指定时通常规划 5-15 卷。每卷用一段话概括整卷的开篇、中转、高潮、卷末钩子，不要下钻到章节。
 
 JSON schema（严格遵守，不要 markdown 代码块）：
 {
@@ -43,7 +43,7 @@ JSON schema（严格遵守，不要 markdown 代码块）：
 }
 
 要求：
-- volumes 数量根据总章数决定：<100 章 = 3-5 卷；100-300 章 = 5-10 卷；>300 章 = 10-15 卷
+- 用户给出【不可改规模约束】时，卷数与逐卷 chapters_target 必须逐项完全一致；未给出时再按总章数决定：<100 章 = 3-5 卷；100-300 章 = 5-10 卷；>300 章 = 10-15 卷
 - 每卷 chapters_target 之和必须等于 total_target_chapters
 - ★ 结局反推：先写 final_convergence，再倒推每卷——每卷必须回答"本卷为终局贡献了什么"，
   hiddenBeat 必填；暗线揭示按揭示窗口排布，前期卷只埋不揭（读者只觉"哪里不对"，不给答案）
@@ -72,6 +72,8 @@ export function buildVolumeArchitectUserPrompt(opts: {
   tone: string
   themes: string
   targetChapters: number
+  targetVolumes?: number
+  volumeChapterTargets?: readonly number[]
   projectProfile: string
   bible: string
 }): string {
@@ -81,6 +83,11 @@ export function buildVolumeArchitectUserPrompt(opts: {
   const bibleBlock = opts.bible.trim()
     ? `\n【已有设定圣经（须严格一致，不可推翻）】\n${opts.bible.trim()}\n`
     : ''
+  const exactVolumeBlock = opts.volumeChapterTargets?.length
+    ? `- 不可改规模约束：严格 ${opts.volumeChapterTargets.length} 卷，逐卷章数依次为 [${opts.volumeChapterTargets.join(', ')}]；不得重分配`
+    : opts.targetVolumes
+      ? `- 不可改规模约束：严格 ${opts.targetVolumes} 卷；逐卷可自行分配，但总和必须等于 ${opts.targetChapters}`
+      : `- 卷数建议：预计 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷上下（每卷 4-8 章）`
   return `一句话故事种子：${opts.seedSentence}
 
 项目元数据：
@@ -88,7 +95,8 @@ export function buildVolumeArchitectUserPrompt(opts: {
 - 基调：${opts.tone}
 - 主题：${opts.themes}
 - 目标总章数：${opts.targetChapters}
-- 卷数约束：预计 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷上下（每卷 4-8 章），各卷 chapters_target 之和必须贴近目标总章数（误差不超过 ±30%）。卷是节奏单元不是章节别名——${opts.targetChapters} 章的书绝不许拆成 ${opts.targetChapters} 卷，也不许给每卷虚报章数把总章数乘上去。
+${exactVolumeBlock}
+- 各卷 chapters_target 之和必须严格等于 ${opts.targetChapters}。卷是节奏单元不是章节别名——${opts.targetChapters} 章的书绝不许拆成 ${opts.targetChapters} 卷，也不许给每卷虚报章数把总章数乘上去。
 ${profileBlock}${bibleBlock}
 
 请直接输出符合 schema 的卷纲 JSON。`

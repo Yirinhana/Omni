@@ -12,6 +12,12 @@ export interface VolumeGuardInput {
   chapters_target?: number
 }
 
+export interface ExactVolumeConstraints {
+  targetChapters: number
+  targetVolumes?: number
+  volumeChapterTargets?: readonly number[]
+}
+
 /** 连续同节奏卷数上限：fast/slow 连排都防（疲劳/拖沓），mixed 不限 */
 const MAX_CONSECUTIVE_SAME_PACE = 2
 
@@ -89,5 +95,38 @@ export function checkVolumeGuardrails(volumes: readonly VolumeGuardInput[], targ
     }
   }
 
+  return violations
+}
+
+/**
+ * 用户明确给出的规模数字是开工单硬约束，和上面的创作质量警告分开处理。
+ * 返回非空时，卷纲必须返工，完全访问模式也不能自行放宽。
+ */
+export function checkExactVolumeConstraints(
+  volumes: readonly VolumeGuardInput[],
+  constraints: ExactVolumeConstraints
+): string[] {
+  const violations: string[] = []
+  const actualTargets = volumes.map(volume => Math.max(0, Math.round(Number(volume.chapters_target) || 0)))
+  const actualTotal = actualTargets.reduce((sum, value) => sum + value, 0)
+
+  if (constraints.targetVolumes !== undefined && volumes.length !== constraints.targetVolumes) {
+    violations.push(`用户指定 ${constraints.targetVolumes} 卷，卷纲实际为 ${volumes.length} 卷`)
+  }
+  if (constraints.volumeChapterTargets?.length) {
+    const expected = [...constraints.volumeChapterTargets]
+    if (volumes.length !== expected.length) {
+      violations.push(`用户指定逐卷章数 ${expected.join('/')}，卷纲卷数 ${volumes.length} 无法对应`)
+    } else {
+      for (let index = 0; index < expected.length; index++) {
+        if (actualTargets[index] !== expected[index]) {
+          violations.push(`第 ${index + 1} 卷应为 ${expected[index]} 章，卷纲实际为 ${actualTargets[index]} 章`)
+        }
+      }
+    }
+  }
+  if (actualTotal !== constraints.targetChapters) {
+    violations.push(`卷纲总章数必须为 ${constraints.targetChapters}，实际为 ${actualTotal}`)
+  }
   return violations
 }

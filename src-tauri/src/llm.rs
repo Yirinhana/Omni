@@ -503,7 +503,6 @@ async fn call_minimax_stream(
     futures_util::pin_mut!(stream);
 
     let mut full_content = String::new();
-    let mut full_reasoning = String::new(); // ★ 推理内容累积（思考过程展示用，不进正文）
     let mut stream_aborted = false; // ★ 标记流是否异常中断
     let mut line_buffer = String::new(); // ★ 行缓冲：处理 TCP 分包导致的 SSE 行截断
     // ★ 字节缓冲：TCP 分包会把多字节 UTF-8 字符（中文 3 字节）切在 chunk 边界上，
@@ -561,30 +560,17 @@ async fn call_minimax_stream(
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("");
                                 if !delta_reasoning.is_empty() {
-                                    full_reasoning.push_str(delta_reasoning);
-                                }
-                                let _ = app.emit("llm-reasoning", serde_json::json!({
-                                    "taskId": task_id,
-                                    "streamId": effective_id,
-                                    "content": delta_reasoning,
-                                    "fullReasoning": &full_reasoning,
-                                }));
-                                if delta_content.is_empty() {
-                                    // 无正文只有推理时，补一个空 content 的 chunk，确保前端 llm-chunk 监听器也重置
-                                    let _ = app.emit("llm-chunk", serde_json::json!({
+                                    let _ = app.emit("llm-reasoning", serde_json::json!({
                                         "taskId": task_id,
                                         "streamId": effective_id,
-                                        "content": "",
-                                        "fullContent": clean_minimax_content(&full_content),
+                                        "content": delta_reasoning,
                                     }));
                                 }
                             }
                             if !delta_content.is_empty() {
                                 full_content.push_str(delta_content);
-                                let cleaned_sofar = clean_minimax_content(&full_content);
                                 let chunk_payload = serde_json::json!({
                                     "taskId": task_id, "streamId": effective_id, "content": delta_content,
-                                    "fullContent": &cleaned_sofar,
                                 });
                                 let emit_result = app.emit("llm-chunk", chunk_payload);
                                 write_stream_log(&format!("[EMIT CHUNK] full_len={} status={}", full_content.len(), if emit_result.is_ok() { "ok" } else { "err" }));
@@ -721,31 +707,18 @@ async fn call_minimax_stream(
                                         .unwrap_or("");
                                     if !delta_reasoning.is_empty() {
                                         // 推理内容透传（思考过程展示）+ 心跳
-                                        full_reasoning.push_str(delta_reasoning);
                                         let _ = app.emit("llm-reasoning", serde_json::json!({
                                             "taskId": task_id,
                                             "streamId": effective_id,
                                             "content": delta_reasoning,
-                                            "fullReasoning": &full_reasoning,
-                                        }));
-                                    }
-                                    if !delta_reasoning.is_empty() && delta_content.is_empty() {
-                                        let _ = app.emit("llm-chunk", serde_json::json!({
-                                            "taskId": task_id,
-                                            "streamId": effective_id,
-                                            "content": "",
-                                            "fullContent": clean_minimax_content(&format!("{}{}", full_content, continue_content)),
                                         }));
                                     }
                                     if !delta_content.is_empty() {
                                         continue_content.push_str(delta_content);
-                                        let combined = format!("{}{}", full_content, continue_content);
-                                        let cleaned_combined = clean_minimax_content(&combined);
                                         let _ = app.emit("llm-chunk", serde_json::json!({
                                             "taskId": task_id,
                                             "streamId": effective_id,
                                             "content": delta_content,
-                                            "fullContent": &cleaned_combined,
                                         }));
                                     }
                                 }

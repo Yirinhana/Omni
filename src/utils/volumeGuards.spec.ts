@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { checkVolumeGuardrails, type VolumeGuardInput } from './volumeGuards'
+import { checkExactVolumeConstraints, checkVolumeGuardrails, type VolumeGuardInput } from './volumeGuards'
 
 // 造一卷：默认值全部合规，按用例覆盖差异字段
 function vol(n: number, patch: Partial<VolumeGuardInput> = {}): VolumeGuardInput {
@@ -82,5 +82,41 @@ describe('checkVolumeGuardrails', () => {
     expect(v.some(x => x.includes('第1卷') && x.includes('节奏单元'))).toBe(true)
     // 单卷书不受此限
     expect(checkVolumeGuardrails([vol(1, { chapters_target: 1 })], 1)).toEqual([])
+  })
+})
+
+describe('checkExactVolumeConstraints', () => {
+  it('严格核对卷数、逐卷章数与总章数', () => {
+    const volumes = [
+      vol(1, { chapters_target: 5 }),
+      vol(2, { chapters_target: 6 }),
+      vol(3, { chapters_target: 4 })
+    ]
+    const issues = checkExactVolumeConstraints(volumes, {
+      targetChapters: 15,
+      targetVolumes: 3,
+      volumeChapterTargets: [5, 5, 5]
+    })
+    expect(issues).toEqual([
+      '第 2 卷应为 5 章，卷纲实际为 6 章',
+      '第 3 卷应为 5 章，卷纲实际为 4 章'
+    ])
+  })
+
+  it('未指定逐卷章数时仍严格核对卷数与总章数', () => {
+    expect(checkExactVolumeConstraints([
+      vol(1, { chapters_target: 7 }),
+      vol(2, { chapters_target: 8 })
+    ], { targetChapters: 15, targetVolumes: 3 })).toEqual([
+      '用户指定 3 卷，卷纲实际为 2 卷'
+    ])
+  })
+
+  it('完全符合硬约束时放行', () => {
+    expect(checkExactVolumeConstraints([
+      vol(1, { chapters_target: 5 }),
+      vol(2, { chapters_target: 5 }),
+      vol(3, { chapters_target: 5 })
+    ], { targetChapters: 15, targetVolumes: 3, volumeChapterTargets: [5, 5, 5] })).toEqual([])
   })
 })

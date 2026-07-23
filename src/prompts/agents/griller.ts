@@ -51,6 +51,7 @@ export function buildGrillOutlineSystemPrompt(): string {
 四、双边冲突：每卷 key_conflicts 是否双方都有"想要"？有没有哪场冲突是一方工具人化（反派单纯来送经验）？
 五、节奏带与章分配：各卷 pace（fast/slow/mixed）连起来是否符合 canon pacingCurve 的分段意图？快慢有没有扎堆（连续三卷 fast 没有蓄势，或中段连续慢卷拖死）？
 六、卷间钩子：hook_to_next 是否给读者一个"必须点开下一卷"的具体悬念（不是空泛的"更大的危机"）？
+七、揭示时序：逐条对照 canon.mysteries 的 revealBy。早于揭示卷的 opening/midpoint/climax/hook_to_next/hiddenBeat 若写出 answer、结论或同义解释，必须记为高危；前期只能出现可见线索与合理异常。
 ${GRILL_RULES}`
 }
 

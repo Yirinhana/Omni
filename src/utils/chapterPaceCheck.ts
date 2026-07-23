@@ -2,11 +2,11 @@
 // 这里做确定性检查——不调用 LLM、只产出警告文案进日志，不打回重写。
 // 快章看对白密度（对白段占比过低说明"快"没落地）；慢章看章尾（末段过短且"！"收尾 = 强钩收，违背慢章余韵）。
 
-/** 非空行里以「"」「「」开头的对白段占比（0~1），空正文返回 0 */
+/** 非空行里以常见中英文引号开头的对白段占比（0~1），空正文返回 0 */
 export function dialogueRatio(body: string): number {
   const lines = (body || '').split('\n').map(l => l.trim()).filter(Boolean)
   if (!lines.length) return 0
-  const dialogue = lines.filter(l => l.startsWith('"') || l.startsWith('「')).length
+  const dialogue = lines.filter(l => ['"', '“', '「', '『'].some(opener => l.startsWith(opener))).length
   return dialogue / lines.length
 }
 

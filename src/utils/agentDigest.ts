@@ -68,6 +68,16 @@ export interface VolumeReportInput {
   arcCheck?: { promisedArcState?: string; irreversible?: string }
   /** 终局条件进度：X 由 world_state 推断不出来时按"已写章节数/总章数"近似，需注明 */
   endingConditionProgress?: { gatheredApprox: number; total: number; approximate: boolean }
+  /** Auditor 卷末明暗线核销；程序泄露命中与模型提前揭遮分别计数。 */
+  plotLineAudit?: {
+    status: 'passed' | 'failed'
+    targetCount: number
+    exposedCount: number
+    missedCount: number
+    prematureRevealCount: number
+    deterministicLeakCount: number
+    issues: readonly string[]
+  }
   /** 卷纲校验违规（弧状态相叠/不可逆变量/节奏带），来自 checkVolumeGuardrails */
   paceWarnings?: string[]
 }
@@ -102,6 +112,15 @@ export function buildVolumeReport(r: VolumeReportInput): string {
   if (r.endingConditionProgress && r.endingConditionProgress.total > 0) {
     const p = r.endingConditionProgress
     lines.push(`终局条件进度：已集约 ${p.gatheredApprox}/${p.total}${p.approximate ? '（按已写章节数近似估算，非精确账本，供参考）' : ''}`)
+  }
+  if (r.plotLineAudit) {
+    const audit = r.plotLineAudit
+    if (audit.status === 'passed') {
+      lines.push(`明暗线交汇核销：计划交汇点 ${audit.exposedCount}/${audit.targetCount} 已露头；未发现漏埋或提前揭遮。`)
+    } else {
+      lines.push(`明暗线交汇核销【需处理】：计划交汇点 ${audit.exposedCount}/${audit.targetCount} 已露头；漏埋 ${audit.missedCount}；模型发现提前揭遮 ${audit.prematureRevealCount}；程序泄露闸命中 ${audit.deterministicLeakCount}。`)
+      if (audit.issues.length) lines.push(`明暗线核销问题：\n${audit.issues.slice(0, 5).map(issue => `- ${issue}`).join('\n')}`)
+    }
   }
   if (r.arcCheck?.irreversible) {
     lines.push(`不可逆变量落地：本卷承诺的不可逆改变是「${r.arcCheck.irreversible}」——核对正文是否真的落地；没落地的卷等于原地踏步，下卷开篇前要先补。`)

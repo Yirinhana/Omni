@@ -100,6 +100,7 @@ export function useAgentStream() {
   let explicitlyCancelled = false
   let attemptStartedMs = 0
   let firstSignalMs: number | null = null
+  let streamedContent = ''
 
   // ★ 超时参数
   const IDLE_TIMEOUT_MS = 600_000   // 10分钟无任何输出（chunk/reasoning）→ 判定超时
@@ -209,6 +210,7 @@ export function useAgentStream() {
 
     // 重置状态
     content.value = ''
+    streamedContent = ''
     reasoning.value = ''
     error.value = null
     isStreaming.value = true
@@ -229,17 +231,18 @@ export function useAgentStream() {
       resetIdleTimer()
 
       // 注册事件监听 — 按 streamId 过滤（工厂隔离）
-      unlistenChunk = await listen<{ taskId: string; streamId?: string; content: string; fullContent: string }>(
+      unlistenChunk = await listen<{ taskId: string; streamId?: string; content: string; fullContent?: string }>(
         'llm-chunk',
         (event) => {
           if (isOurEvent(event.payload)) {
             markFirstSignal()
-            // ★ 只要有任何输出就重置空闲计时器
-            // content="" 的 chunk 是 reasoning 心跳，也重置
             resetIdleTimer()
-            if (event.payload.fullContent) {
-              content.value = filterThinkingContent(event.payload.fullContent)
-            }
+            // 常规流只跨 IPC 传 delta，避免大输出每个 token 都重发全文造成 O(n²)。
+            // fullContent 仅用于断线续传/兼容旧后端，出现时视为权威替换。
+            streamedContent = typeof event.payload.fullContent === 'string'
+              ? event.payload.fullContent
+              : streamedContent + (event.payload.content || '')
+            content.value = streamedContent
           }
         }
       )
@@ -249,6 +252,7 @@ export function useAgentStream() {
           if (isOurEvent(event.payload)) {
             markFirstSignal()
             const filteredContent = filterThinkingContent(event.payload.content)
+            streamedContent = filteredContent
             content.value = filteredContent
             isStreaming.value = false
             if (maxTotalHandle) clearTimeout(maxTotalHandle)
@@ -383,6 +387,7 @@ export function useAgentStream() {
     explicitlyCancelled = true
     cleanup()
     content.value = ''
+    streamedContent = ''
     error.value = null
     isStreaming.value = false
     currentTaskId.value = null

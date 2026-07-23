@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions, shouldAutoPackageBook, isExternalActionAllowed, parseRewriteCommand, parseRememberCommand } from './agentActions'
+import { parseAgentTurn, validateAction, escapeControlCharsInJsonStrings, synthesizeChoiceOptions, shouldAutoPackageBook, shouldAutoResolveAgentOptions, isExternalActionAllowed, preauthorizedExternalActions, parseRewriteCommand, parseRememberCommand } from './agentActions'
 
 describe('escapeControlCharsInJsonStrings', () => {
   it('转义字符串内的裸换行/制表符，字符串外不动', () => {
@@ -304,6 +304,32 @@ describe('isExternalActionAllowed', () => {
   it('拒绝外部资料发起本地文件和写入型工具', () => {
     expect(isExternalActionAllowed({ name: 'import_skill', args: { path: 'C:\\notes\\skill.md' } }, allowed)).toBe(false)
     expect(isExternalActionAllowed({ name: 'delete_book', args: { id: 'book-1' } }, allowed)).toBe(false)
+  })
+
+  it('只延续搜索前明确授权的开书确认卡', () => {
+    const preauthorized = preauthorizedExternalActions('先查番茄市场，再直接给我落种开书')
+    expect(preauthorized).toEqual(['set_seed'])
+    expect(isExternalActionAllowed({ name: 'set_seed', args: { seed: {} } }, allowed, preauthorized)).toBe(true)
+    expect(isExternalActionAllowed({ name: 'delete_book', args: { id: 'book-1' } }, allowed, preauthorized)).toBe(false)
+    expect(isExternalActionAllowed({ name: 'import_skill', args: { path: 'C:\\notes\\skill.md' } }, allowed, preauthorized)).toBe(false)
+  })
+
+  it('普通题材调研和否定开书不会预授权 set_seed', () => {
+    expect(preauthorizedExternalActions('分析一下现在的热门题材')).toEqual([])
+    expect(preauthorizedExternalActions('先查市场，不要开书')).toEqual([])
+    expect(preauthorizedExternalActions('查完先别发车')).toEqual([])
+  })
+})
+
+describe('shouldAutoResolveAgentOptions', () => {
+  it('完全访问下由砚秋自行消化普通创作选项', () => {
+    expect(shouldAutoResolveAgentOptions('auto', 3)).toBe(true)
+  })
+
+  it('逐步审批、讨论态和无选项场景仍停给用户', () => {
+    expect(shouldAutoResolveAgentOptions('step', 3)).toBe(false)
+    expect(shouldAutoResolveAgentOptions('discuss', 3)).toBe(false)
+    expect(shouldAutoResolveAgentOptions('auto', 0)).toBe(false)
   })
 })
 

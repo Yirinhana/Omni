@@ -90,6 +90,21 @@ describe('buildVolumeReport', () => {
     })
     expect(t).not.toContain('终局条件进度')
   })
+  it('卷末汇报明暗线交汇核销与提前揭遮问题', () => {
+    const t = buildVolumeReport({
+      volumeNumber: 2, volumeTitle: '灰烬', chaptersWritten: 10, totalChapters: 15, lastSummaries: [],
+      plotLineAudit: {
+        status: 'failed', targetCount: 3, exposedCount: 2, missedCount: 1,
+        prematureRevealCount: 1, deterministicLeakCount: 1,
+        issues: ['计划交汇点漏埋 D1::B2::1', '第 8 章越过暗线遮罩']
+      }
+    })
+    expect(t).toContain('明暗线交汇核销【需处理】')
+    expect(t).toContain('2/3 已露头')
+    expect(t).toContain('漏埋 1')
+    expect(t).toContain('程序泄露闸命中 1')
+    expect(t).toContain('D1::B2::1')
+  })
 })
 
 describe('buildCanonDigest', () => {

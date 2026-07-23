@@ -165,8 +165,29 @@ export interface AgentAction {
   args: Record<string, unknown>
 }
 
-/** 外部网页内容只能继续读取搜索结果中的公开链接，不能借提示注入调用本地/写入工具。 */
-export function isExternalActionAllowed(action: AgentAction, allowedFetchUrls: readonly string[]): boolean {
+/** 完全访问只自动消化模型提出的普通创作选项；系统工具确认卡不走这里。 */
+export function shouldAutoResolveAgentOptions(approvalMode: string, optionCount: number): boolean {
+  return approvalMode === 'auto' && optionCount > 0
+}
+
+/**
+ * 从搜索前的用户原话中提取可延续到外部资料阶段的动作。
+ * 这里只允许 set_seed：它只生成待确认的开工卡，不会直接写书；其余本地/写入工具仍一律隔离。
+ */
+export function preauthorizedExternalActions(userText: string): AgentActionName[] {
+  const text = userText || ''
+  const seedIntent = /开[一的本新]*书|落[下棵]?种|发车/
+  const deniedSeedIntent = /(?:不要|别|先不|暂不|不用|禁止)[^，。！？\n]{0,10}(?:开[一的本新]*书|落[下棵]?种|发车)/
+  return seedIntent.test(text) && !deniedSeedIntent.test(text) ? ['set_seed'] : []
+}
+
+/** 外部网页只能触发搜索结果读取，或用户搜索前明确授权且不直接落盘的动作。 */
+export function isExternalActionAllowed(
+  action: AgentAction,
+  allowedFetchUrls: readonly string[],
+  preauthorizedActions: readonly AgentActionName[] = []
+): boolean {
+  if (action.name === 'set_seed' && preauthorizedActions.includes('set_seed')) return true
   if (action.name !== 'web_fetch') return false
   try {
     const requested = new URL(String(action.args.url)).href
@@ -429,8 +450,8 @@ export function parseAgentTurn(raw: string): ParsedAgentTurn {
     let args = (rawAction.args && typeof rawAction.args === 'object') ? rawAction.args as Record<string, unknown> : {}
     // set_seed 宽容归一：模型爱把 seed 字段扁平给出（少一层嵌套少一分错），这里收拢成嵌套结构
     if (name === 'set_seed' && !args.seed && typeof args.seedSentence === 'string') {
-      const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } = args
-      args = { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter } }
+      const { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter, targetVolumes, volumeChapterTargets } = args
+      args = { seed: { seedSentence, genre, targetChapters, marketStyle, title, tone, themes, targetWordsPerChapter, targetVolumes, volumeChapterTargets } }
     }
     const problem = validateAction(name, args)
     if (problem) turn.problems.push(problem)

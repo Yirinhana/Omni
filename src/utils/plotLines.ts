@@ -16,23 +16,48 @@ export interface PlotLineVolume {
 /** stateDelta 四维硬结构（与不可逆变量同源） */
 const DELTA_KEYS = ['地位', '关系', '能力', '真相'] as const
 
-function foreshadowLeakSources(canon: StoryCanon, plan: CanonForeshadowPlan): string[] {
-  const content = norm(plan.content)
-  if (!content) return []
-  const hidden = [
+function hiddenKnowledge(canon: StoryCanon): Array<{ label: string; text: string }> {
+  return [
     ...(canon.mysteries || []).map(mystery => ({ label: 'mystery.answer', text: mystery.answer })),
     ...(canon.darkLine || []).flatMap(event => [
       { label: `${event.id || '?'} truth`, text: event.truth },
       { label: `${event.id || '?'} mask.readerBlind`, text: event.mask?.readerBlind || '' }
-    ])
+    ]),
+    { label: 'villainPlan.truePlan', text: canon.villainPlan?.truePlan || '' }
   ]
-  return hidden
+}
+
+function hiddenFragments(text: string): string[] {
+  const compacted = norm(text)
+  const clauses = String(text || '')
+    .split(/[，。；、！？：\s]/)
+    .map(norm)
+    .filter(fragment => fragment.length >= 6)
+  return [...new Set([...(compacted.length >= 6 ? [compacted] : []), ...clauses])]
+}
+
+export function hiddenKnowledgeLeakSources(canon: StoryCanon, text: string): string[] {
+  const content = norm(text)
+  if (!content) return []
+  return hiddenKnowledge(canon)
     .filter(item => {
       const hiddenText = norm(item.text)
-      return hiddenText.length > 0
-        && (content === hiddenText || (hiddenText.length >= 4 && content.includes(hiddenText)))
+      if (content === hiddenText && hiddenText) return true
+      if (content.length < 6) return false
+      return hiddenFragments(item.text).some(fragment =>
+        content.includes(fragment) || fragment.includes(content)
+      )
     })
     .map(item => item.label)
+}
+
+function foreshadowLeakSources(canon: StoryCanon, plan: CanonForeshadowPlan): string[] {
+  return hiddenKnowledgeLeakSources(canon, plan.content)
+}
+
+function publicWritingField(canon: StoryCanon, value: string, fallback: string): string {
+  const text = String(value || '').trim()
+  return text && hiddenKnowledgeLeakSources(canon, text).length === 0 ? text : fallback
 }
 
 /** 写作侧安全边界：直接携带谜底/truth/readerBlind 的计划不许进入伏笔台账与史官。 */
@@ -169,6 +194,48 @@ export function segmentsForChapter(
   return [volSegs[segIdx]]
 }
 
+/** 交汇 note 只把可观察动作交给写作侧；破折号后的解释通常就是作者真相。 */
+export function publicIntersectionNote(note: string): string {
+  const visible = String(note || '').split(/——|--/)[0]
+    .split(/[，；](?=(?:实际|实则|真正|这说明|这意味着|原因是|因为))/)[0]
+    .trim()
+  return visible || '以读者可观察的异常动作露头，不解释原因'
+}
+
+/**
+ * 同一明线段跨多章时，把该段的暗线交汇点按 canon 顺序轮转分配，每项只交给一章。
+ * 这样史官拿到的是本章明确交付项，而不是整卷每章重复的一长串暗示。
+ */
+export function darkIntersectionsForChapter(
+  canon: StoryCanon | null | undefined,
+  volumes: PlotLineVolume[],
+  volumeIndex: number,
+  chapterPosInVolume: number,
+  chapterCountInVolume: number
+): Array<{ surface: string; form: string; note: string; readerSees: string }> {
+  const segmentIds = segmentsForChapter(canon, volumes, volumeIndex, chapterPosInVolume, chapterCountInVolume)
+  if (!canon?.darkLine?.length || !segmentIds.length) return []
+  const assigned: Array<{ surface: string; form: string; note: string; readerSees: string }> = []
+  for (const segmentId of segmentIds) {
+    const chapterPositions = Array.from({ length: chapterCountInVolume }, (_, index) => index)
+      .filter(index => segmentsForChapter(canon, volumes, volumeIndex, index, chapterCountInVolume).includes(segmentId))
+    const localPosition = chapterPositions.indexOf(chapterPosInVolume)
+    if (localPosition < 0 || !chapterPositions.length) continue
+    const intersections = canon.darkLine.flatMap(event => (event.intersections || [])
+      .filter(intersection => intersection.withSegment === segmentId)
+      .map(intersection => ({
+        surface: publicWritingField(canon, event.surface, '可观察的反常现象'),
+        form: intersection.form,
+        note: publicWritingField(canon, publicIntersectionNote(intersection.note), '用动作露头，不解释原因'),
+        readerSees: publicWritingField(canon, event.mask?.readerSees || '', '读者只看到表面异常')
+      })))
+    for (let index = 0; index < intersections.length; index++) {
+      if (index % chapterPositions.length === localPosition) assigned.push(intersections[index])
+    }
+  }
+  return assigned
+}
+
 /**
  * 本章暗线切片：本章落进的弧段所命中的暗线交汇点，渲染给史官。
  * 只含 surface/露头形式/读者可见侧——truth 与 mask.readerBlind 绝不进输出。无命中 → ''。
@@ -180,16 +247,9 @@ export function buildDarkSlice(
   chapterPosInVolume: number,
   chapterCountInVolume: number
 ): string {
-  const segIds = new Set(segmentsForChapter(canon, volumes, volumeIndex, chapterPosInVolume, chapterCountInVolume))
-  if (!segIds.size || !canon?.darkLine?.length) return ''
-  const lines: string[] = []
-  for (const ev of canon.darkLine) {
-    for (const x of ev.intersections || []) {
-      if (!segIds.has(x.withSegment)) continue
-      lines.push(`- 暗线涌动：${ev.surface}（露头形式：${x.form}——${x.note}；此处读者只见：${ev.mask?.readerSees || ''}）`)
-    }
-  }
-  return lines.join('\n')
+  return darkIntersectionsForChapter(canon, volumes, volumeIndex, chapterPosInVolume, chapterCountInVolume)
+    .map(item => `- 本章必须落实的暗线露头：${item.surface}（形式：${item.form}；正文动作：${item.note}；读者此时只可见：${item.readerSees}）`)
+    .join('\n')
 }
 
 /** 把 mask.readerBlind 切成泄露 marker：按标点切分取 ≥6 字片段（最多 3 段）——同 hiddenLine.answerMarkers 的思路 */

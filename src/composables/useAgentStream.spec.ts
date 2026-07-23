@@ -55,4 +55,23 @@ describe('useAgentStream telemetry', () => {
     expect(result).toMatchObject({ success: true, content: '{"ok":true}', firstTokenMs: 125 })
     expect(mocks.addApiUsage).toHaveBeenCalledWith({ prompt_tokens: 2 })
   })
+
+  it('accumulates delta-only chunks without requiring fullContent', async () => {
+    mocks.invokeAgentStream.mockImplementation(async (...args: unknown[]) => {
+      const streamId = args[4] as string
+      mocks.listeners.get('llm-chunk')?.({ payload: { taskId: 'task-2', streamId, content: '你' } })
+      mocks.listeners.get('llm-chunk')?.({ payload: { taskId: 'task-2', streamId, content: '好' } })
+      mocks.listeners.get('llm-error')?.({ payload: { taskId: 'task-2', streamId, error: 'test stop' } })
+      return 'task-2'
+    })
+
+    const stream = useAgentStream()
+    const result = await stream.invokeStream('planner', {
+      system: 'system',
+      messages: [{ role: 'user', content: 'prompt' }]
+    }, 10_000, undefined, 1)
+
+    expect(result).toMatchObject({ success: false, content: '你好', error: 'test stop' })
+    expect(stream.content.value).toBe('你好')
+  })
 })

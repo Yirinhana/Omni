@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { stripContrastFrames } from './aiTell'
+import { findContrastFrames, stripContrastFrames } from './aiTell'
 
 describe('stripContrastFrames', () => {
   it('拆段形：删「不是X。」段与段首系词', () => {
@@ -16,6 +16,24 @@ describe('stripContrastFrames', () => {
     const r = stripContrastFrames('他不是不知道，而是不敢说。')
     expect(r.count).toBe(1)
     expect(r.text).toBe('他不敢说。')
+  })
+
+  it('同段省略“而”以及连排否定后的肯定落点也必须清除', () => {
+    const first = '声音不是耳朵听见的，是从颈椎深处震出来的。'
+    expect(findContrastFrames(first)).toEqual(['不是耳朵听见的，是从颈椎深处震出来的'])
+    expect(stripContrastFrames(first)).toEqual({ text: '声音从颈椎深处震出来的。', count: 1 })
+
+    const second = '不是迁出，不是死亡，是从档案里消失了。'
+    expect(findContrastFrames(second)).toContain('不是迁出，不是死亡，是从档案里消失了')
+    expect(stripContrastFrames(second)).toEqual({ text: '从档案里消失了。', count: 1 })
+  })
+
+  it('破折号变体同样检测并机械切除', () => {
+    const text = '她母亲不是被动消失——而是主动选择。'
+    expect(findContrastFrames(text)).toEqual(['不是被动消失——而是主动选择'])
+    const r = stripContrastFrames(text)
+    expect(r.count).toBe(1)
+    expect(r.text).toBe('她母亲主动选择。')
   })
 
   it('同段拆句形：「不是A。而是B。」', () => {

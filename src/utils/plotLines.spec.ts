@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { checkPlotLines, safeForeshadowPlansForWriting } from './plotLines'
+import { checkPlotLines, publicIntersectionNote, safeForeshadowPlansForWriting } from './plotLines'
 import { formatForeshadowsForPrompt, syncForeshadowPlan } from './foreshadow'
 import { createEmptyCanon, type StoryCanon, type BrightSegment, type DarkEvent } from './storyCanon'
 
@@ -163,6 +163,18 @@ describe('checkPlotLines', () => {
     expect(prompt).not.toContain('泥印来自密道守门人')
   })
 
+  it('伏笔计划携带隐藏知识的长句片段或反派真实计划时也拦截', () => {
+    const leaked = canon({
+      villainPlan: { who: '顾泊川', truePlan: '用遗忘收割维持城市运转，再销毁旧档案' },
+      darkLine: [ev('D1', { truth: '他在祭奠青娘，因为她是地下密道的守门人' })],
+      foreshadowPlan: [
+        { content: '他在祭奠青娘', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' },
+        { content: '用遗忘收割维持城市运转', plantAt: 'B1', payoffAt: 'B2', servesMystery: '第二双脚印是谁留下的？' }
+      ]
+    })
+    expect(safeForeshadowPlansForWriting(leaked)).toEqual([])
+  })
+
   it('极短隐藏值与伏笔内容完全相同时也拦截', () => {
     const leaked = canon({
       darkLine: [ev('D1', { truth: '内鬼' })],
@@ -188,7 +200,7 @@ describe('checkPlotLines', () => {
 })
 
 // ─── 期 2：章级切片与遮罩泄露闸 ───
-import { segmentsForChapter, buildDarkSlice, findMaskLeaks } from './plotLines'
+import { segmentsForChapter, buildDarkSlice, darkIntersectionsForChapter, findMaskLeaks } from './plotLines'
 
 const canon2 = {
   protagonist: '甲', cards: [], roster: [], mysteries: [], ledger: [], version: 1, updatedAt: '',
@@ -225,9 +237,54 @@ describe('buildDarkSlice', () => {
     expect(s).not.toContain('祭奠青娘')
     expect(s).not.toContain('嫁衣残片')
   })
-  it('后半卷章拿到 D2；无命中段返回空', () => {
-    expect(buildDarkSlice(canon2, vols2, 0, 3, 4)).toContain('主角捡到银针')
+  it('后半卷 D2 只分给一个章节；无命中段返回空', () => {
+    expect(buildDarkSlice(canon2, vols2, 0, 2, 4)).toContain('主角捡到银针')
+    expect(buildDarkSlice(canon2, vols2, 0, 3, 4)).toBe('')
     expect(buildDarkSlice(canon2, [{ number: 1, segments: [] }] as any, 0, 0, 4)).toBe('')
+  })
+
+  it('公开字段若错误复制隐藏知识，写作侧用通用描述替换', () => {
+    const polluted = {
+      ...canon2,
+      darkLine: [{
+        ...canon2.darkLine![0],
+        surface: '她在祭奠青娘',
+        intersections: [{ withSegment: 'B1', form: '暗示', note: '烧的是青娘的嫁衣残片' }],
+        mask: { readerSees: '烧的是青娘的嫁衣残片', readerBlind: '烧的是青娘的嫁衣残片' }
+      }]
+    } as StoryCanon
+    const slice = buildDarkSlice(polluted, vols2, 0, 0, 4)
+    expect(slice).toContain('可观察的反常现象')
+    expect(slice).not.toContain('祭奠青娘')
+    expect(slice).not.toContain('嫁衣残片')
+  })
+})
+
+describe('publicIntersectionNote', () => {
+  it('只保留读者可观察动作，切掉破折号后的作者解释', () => {
+    expect(publicIntersectionNote('左眼在暗处微微发光——这是灯芯燃烧的特征')).toBe('左眼在暗处微微发光')
+    expect(publicIntersectionNote('总问她在找什么，实际是通过电脑向上汇报')).toBe('总问她在找什么')
+  })
+})
+
+describe('darkIntersectionsForChapter', () => {
+  it('同一段跨多章时每个交汇点只分配一次，不向每章重复整卷任务', () => {
+    const oneSegment = [{ number: 1, segments: ['B1'] }] as any
+    const many = {
+      ...canon2,
+      darkLine: Array.from({ length: 4 }, (_, index) => ({
+        id: `D${index + 1}`,
+        surface: `表面${index + 1}`,
+        truth: `真相${index + 1}`,
+        intersections: [{ withSegment: 'B1', form: '暗示', note: `动作${index + 1}` }],
+        mask: { readerSees: `可见${index + 1}`, readerBlind: `不可见${index + 1}` }
+      }))
+    } as unknown as StoryCanon
+    const perChapter = Array.from({ length: 5 }, (_, chapter) => darkIntersectionsForChapter(many, oneSegment, 0, chapter, 5))
+    expect(perChapter.map(items => items.length)).toEqual([1, 1, 1, 1, 0])
+    expect(perChapter.flat().map(item => item.note)).toEqual(['动作1', '动作2', '动作3', '动作4'])
+    expect(JSON.stringify(perChapter)).not.toContain('真相')
+    expect(JSON.stringify(perChapter)).not.toContain('不可见')
   })
 })
 

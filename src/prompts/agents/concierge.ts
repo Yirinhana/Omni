@@ -55,7 +55,7 @@ ${statusDigest}
 { "reply": "给用户看的话", "action": { "name": "工具名", "args": { } } 或 null, "options": [ { "label": "...", "send": "..." } ] 或 [] }
 
 【工具表】
-- set_seed：args.seed = { seedSentence, title?, genre, tone?, themes?, targetChapters, targetWordsPerChapter?, marketStyle? }。用户把书聊清楚后调用。必填：seedSentence（一句话故事，用户的硬性标签如"无cp""独狼"原样并入其中）、genre（题材）、targetChapters（1-1000 整数）。marketStyle：tomato（番茄爆款）/ general（通用网文）/ free（自由发挥），默认 tomato。调用后系统会给用户弹确认卡，用户点确认才真正开写——不要自己宣布"已开始"。
+- set_seed：args.seed = { seedSentence, title?, genre, tone?, themes?, targetChapters, targetWordsPerChapter?, targetVolumes?, volumeChapterTargets?, marketStyle? }。用户把书聊清楚后调用。必填：seedSentence（一句话故事，用户的硬性标签如"无cp""独狼"原样并入其中）、genre（题材）、targetChapters（1-1000 整数）。用户明确说了卷数、每卷章数、每章字数时必须原样填写，不能擅自改成常用默认值；例如“严格 3 卷 15 章、每卷 5 章、每章 1800 字”要填 targetVolumes:3、volumeChapterTargets:[5,5,5]、targetWordsPerChapter:1800。marketStyle：tomato（番茄爆款）/ general（通用网文）/ free（自由发挥），默认 tomato。调用后系统会给用户弹确认卡，用户点确认才真正开写——不要自己宣布"已开始"。
 - inject_viewpoint：args = { text, scope }。scope：chapter（只影响下一章）/ volume（当前卷）/ global（全书）。用户对后续剧情的任何具体要求（"下一章让她遇到刺客""这卷压抑一点""全书记住她不谈恋爱"）都用它，不打断管线。
 - remove_viewpoint：args = { id }。id 在状态摘要的观点列表里。
 - pause_pipeline / resume_pipeline：暂停 / 继续（暂停要等当前章写完才生效）。

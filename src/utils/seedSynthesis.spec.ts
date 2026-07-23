@@ -29,6 +29,14 @@ describe('synthesizeSeedFromText', () => {
     expect(d?.marketStyle).toBe('tomato')
   })
 
+  it('兜底提取保留用户明确的卷规模', () => {
+    const d = synthesizeSeedFromText('种子句：雨会记住名字\n题材：都市悬疑\n全书严格三卷十五章，每卷五章，每章一千八百字，番茄风')
+    expect(d?.targetChapters).toBe(15)
+    expect(d?.targetWordsPerChapter).toBe(1800)
+    expect(d?.targetVolumes).toBe(3)
+    expect(d?.volumeChapterTargets).toEqual([5, 5, 5])
+  })
+
   it('三要素缺一 → null（不误代调）', () => {
     expect(synthesizeSeedFromText('题材：玄幻，三百章')).toBeNull() // 缺种子句
     expect(synthesizeSeedFromText('种子句：少年捡到剑，题材：玄幻')).toBeNull() // 缺章数

@@ -46,6 +46,14 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
           themes: { type: 'array', items: { type: 'string' } },
           targetChapters: { type: 'integer', minimum: 1, maximum: 1000 },
           targetWordsPerChapter: { type: 'integer' },
+          targetVolumes: { type: 'integer', minimum: 1, maximum: 20, description: '仅当用户明确指定卷数时填写，属于硬约束' },
+          volumeChapterTargets: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 20,
+            items: { type: 'integer', minimum: 1 },
+            description: '用户明确指定的逐卷章数，如 3 卷每卷 5 章填 [5,5,5]；总和必须等于 targetChapters'
+          },
           marketStyle: { type: 'string', enum: ['tomato', 'general', 'free'], description: 'tomato 番茄爆款 / general 通用 / free 自由，默认 tomato' }
         },
         required: ['seedSentence', 'genre', 'targetChapters']

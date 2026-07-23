@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseRevealVolume, buildHiddenLineBlock, findEarlyLeaks } from './hiddenLine'
+import { parseRevealVolume, buildHiddenLineBlock, buildMysteryRevealPlan, findEarlyLeaks } from './hiddenLine'
 
 const canon = {
   version: 2 as const,
@@ -35,16 +35,17 @@ describe('parseRevealVolume', () => {
 })
 
 describe('buildHiddenLineBlock', () => {
-  it('渲染暗线任务与禁写清单', () => {
+  it('隔离卷纲暗面，只渲染解锁状态与禁写清单', () => {
     const block = buildHiddenLineBlock(canon, volumes, 0)
-    expect(block).toContain('本卷暗线任务')
-    expect(block).toContain('只埋：钥匙生锈与第二只碗')
+    expect(block).not.toContain('本卷暗线任务')
+    expect(block).not.toContain('只埋：钥匙生锈与第二只碗')
     expect(block).toContain('【未到期禁写清单')
     expect(block).toContain('姐姐去哪了')
     expect(block).toContain('【已解锁可写的真相】')
     expect(block).toContain('乔姨为什么摆两只碗：她记得有人陪她吃饭')
-    expect(block).toContain('明暗两层')
+    expect(block).toContain('反派可见侧')
     expect(block).toContain('档案修复处的老好人')
+    expect(block).not.toContain('用遗忘收割维持城市运转')
   })
 
   it('已到揭示窗口的进可写区', () => {
@@ -53,10 +54,18 @@ describe('buildHiddenLineBlock', () => {
     expect(block).toContain('林晚主动把自己从城市记忆中删除了')
   })
 
-  it('空 canon 时只有卷任务块；全空才空串', () => {
-    const onlyBeat = buildHiddenLineBlock(null, volumes, 0)
-    expect(onlyBeat).toContain('本卷暗线任务')
+  it('空 canon 时即使卷纲有 hiddenBeat 也不向史官暴露', () => {
+    expect(buildHiddenLineBlock(null, volumes, 0)).toBe('')
     expect(buildHiddenLineBlock(null, [], 0)).toBe('')
+  })
+})
+
+describe('buildMysteryRevealPlan', () => {
+  it('规划侧把答案与最早揭示卷绑定成硬约束', () => {
+    const text = buildMysteryRevealPlan(canon)
+    expect(text).toContain('最早揭示：第4卷')
+    expect(text).toContain('既定答案：林晚主动把自己从城市记忆中删除了')
+    expect(text).toContain('不得写出答案、结论或同义解释')
   })
 })
 
@@ -75,10 +84,16 @@ describe('findEarlyLeaks', () => {
     const text = '顾泊川用遗忘收割维持城市运转，没人知道。'
     const hits = findEarlyLeaks(text, canon, 0)
     expect(hits.length).toBeGreaterThan(0)
+    expect(findEarlyLeaks(text, canon, 0, 1, { includeVillainPlan: false })).toEqual([])
   })
 
   it('空 canon/空文本安全', () => {
     expect(findEarlyLeaks('', canon, 0)).toEqual([])
     expect(findEarlyLeaks('随便什么', null, 0)).toEqual([])
+  })
+
+  it('没有 mysteries 时仍检查反派真计划泄露', () => {
+    const onlyVillain = { ...canon, mysteries: [], villainPlan: { who: '顾泊川', truePlan: '用遗忘收割维持城市运转' } }
+    expect(findEarlyLeaks('他一直用遗忘收割维持城市运转。', onlyVillain, 0)).toContain('用遗忘收割维持城市运转')
   })
 })
