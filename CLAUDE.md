@@ -122,6 +122,24 @@
   G7.6 爽感节奏引擎（beatSheet/爽点配额/信息密度闸）→ G7.8（拷问瘦身/滚动快照/文风模式层）→
   G7.9 技能飞轮（批准制）→ G6 会话隔离排查 → G7 会话压缩策略 → G8 多书并行实施。
   明暗线期 4 候选：核销 missed→自动补写。
+- **⚡ 2026-07-24 晚（Claude 会话，接 Kimi 卡住处续）**：
+  - **v0.12.8 canon 交汇点密度收口（G7.7 拆层回归修复）**：V27 真书实测暴露拆层后暗线层
+    独立生成、无密度上限/无卷数约束 → 交汇点暴涨（34 vs 正常约 11）、后置堆末章（B15 计划露头 7 个，
+    1800 字一章写不下）、revealBy 引用不存在的第 15 卷（全书才 3 卷）→ 核销 47% 漏埋（三卷全 failed）。
+    修：`src/utils/canonPlotDensity.ts`（18 测）+ coerceCanon 收口调用——每明线段被交汇引用≤2、
+    超额丢弃且保每事件≥1、revealBy 夹到 [1,卷数]；canon.ts 核心/暗线 prompt 传真实 targetVolumes+段数收紧。
+    V27 真实数据实测 34→21、revealBy 16 处夹回。**期4 auto-rewrite（核销 missed→自动补写）待 V28 残余量定粒度**。
+  - **v0.12.9 活跃工作单固定面板**：AgentStudio 把活跃工作单钉在输入框上方（像常驻 todo，随勾单实时更新、
+    不随聊天滚走）；内联卡收窄为仅渲染已终结的（`state!=='active'`）。useAgentChat 导出 `activePlanCard`。
+  - **v0.12.10 导航加「对话」返回入口**：公子实测进藏本等工具页后回不到对话——根因 toolNav 无「对话」入口、
+    openChat 有 busy 守卫（跑批中项目树锁死）。修：sidebar-nav 顶部加始终可用的 `to="/"` router-link。
+  - **⚠️ M2.7 网络挂起（真实生产隐患，未修）**：V28 真书复验时 canon 核心层（M2.7，32768 大 JSON）
+    在 building-canon 三次连挂——minimax 网络抖动导致 stream trickle，**600s 超时没能硬中止挂死的 stream，
+    管线死等**（网络一抖整本书卡死）。绕行：把 V28 测试工作区的 Architect 路由（=config `analyst` 键，
+    见 factory_config.rs::resolve_role_key）改走 deepseek-v4-flash（仅测试区，生产默认仍 M2.7）。
+    **待补：给 canon 调用加真·硬超时兜底（挂死自动失败→重试/降级），别死等。**
+  - **待办**：v0.12.8/9/10 均 vue-tsc+vitest+vite build 过，但**真机视觉/行为验证未做**（V28 测试实例锁着
+    release 二进制，cargo 重建需先停 V28）；V28 走 DeepSeek 重跑中，出核销漏埋读数后推进期4。
 - **藏书项目语义（2026-07-22 晚落地）**：完本播报带"备份到 GitHub 私库"选项；**删除=全删**
   （deleteArchivedBook/__confirm_delete_current__/书架删除均级联删名下项目对话，不再挪闲话）；
   **归档=收起不删**（library_index 的 archived 标记，书架已归档折叠区可恢复）。
