@@ -1184,6 +1184,14 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       const draft = mergeExplicitSeedConstraints((a.seed || {}) as SeedDraft, latestUserText)
       const missing = seedMissingFields(draft)
       if (missing.length) return { observation: `种子还缺：${missing.join('、')}。继续向用户确认这些项`, followUp: true }
+      // 幂等：已落未确认的同种子不再出新卡（真机 v24：她连调三次 set_seed，三张确认卡刷屏）
+      const pending = pendingSeed.value
+      if (pending && pending.seedSentence === draft.seedSentence) {
+        return { observation: '种子已经落在确认卡上了，正等着公子点「确认发车」——不用重复落。若公子想改种子，让他直接说要改哪项。' }
+      }
+      if (pending && pending.seedSentence !== draft.seedSentence) {
+        push({ role: 'note', text: '（种子卡已换新版：旧卡作废，以最新这张为准）' })
+      }
       pendingSeed.value = draft
       return { seedDraft: draft }
     }
