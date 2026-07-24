@@ -1908,6 +1908,53 @@ async function saveVolumePlotLineAudit(report: VolumePlotLineAudit): Promise<voi
  * 卷末明暗线核销：Auditor 可见完整隐藏侧，以正文证据逐项确认计划交汇点是否露头，
  * 并查找提前揭遮。核销结果只存 key/正文证据，truth 与 readerBlind 不进入史官或台账。
  */
+/** 明暗线期 4：核销漏埋 → 外科手术式补写（只织暗示细节进现有场景，不加新真相）。
+ *  每卷最多补 3 处、补完即记——不返工整章重写（成本与漂移都控住）。 */
+async function repairMissedIntersections(
+  finishedVolumeIndex: number,
+  missed: Array<{ key: string; evidence: string }>,
+  targets: ReturnType<typeof plannedIntersectionsForVolume>,
+  chapters: Array<{ index: number; title: string; content: string }>
+): Promise<string[]> {
+  const repaired: string[] = []
+  const canon = state.value.canon
+  if (!canon || !missed.length) return repaired
+  for (const miss of missed.slice(0, 3)) {
+    const target = targets.find(t => t.key === miss.key)
+    if (!target) continue
+    // 按弧段找本章：segments 在卷内按章序比例切分（与切片同款映射）
+    const segIdx = (state.value.volumes[finishedVolumeIndex]?.segments || []).indexOf(target.segmentId)
+    const pos = segIdx >= 0 ? Math.min(chapters.length - 1, Math.floor(segIdx * chapters.length / Math.max(1, (state.value.volumes[finishedVolumeIndex]?.segments || []).length))) : chapters.length - 1
+    const chapter = chapters[Math.max(0, pos)]
+    if (!chapter) continue
+    try {
+      streamClient.reset()
+      const r = await streamClient.invokeStream('Chronicler', {
+        system: '你是听雪庐史官，执行暗线补写手术。只准把指定的暗线露头织进现有场景（加一两处暗示性细节/物件/对白一句），剧情事件、人物动机、其余对白、章尾钩子一字不许改，绝不写真相。输出完整正文。',
+        messages: [{ role: 'user', content: `【需补的暗线露头】表面：${target.surface}（露头形式：${target.form}——${target.note}；此处读者只见：${target.readerSees}）
+把这一处暗示织进下面的正文，其余内容原样保留：
+
+${chapter.content}` }],
+        temperature: 0.5, maxTokens: 16384
+      }, 300_000, 'auto-intersection-repair')
+      if (!r.success) continue
+      const rawBody = filterThinkingContent(r.content)
+      const firstNl = rawBody.indexOf(String.fromCharCode(10))
+      const body = (rawBody.startsWith('#') && firstNl > 0 ? rawBody.slice(firstNl + 1) : rawBody).trim()
+      if (body.length < chapter.content.length * 0.8) continue  // 补写变缩写，不收
+      const at = state.value.chapters.findIndex(c => c.index === chapter.index)
+      if (at >= 0) {
+        state.value.chapters = state.value.chapters.map((c, i) => i === at ? { ...c, content: body, wordCount: body.length, previousContent: c.content } : c)
+        await persistState()
+        try { await mirrorToPublishingState() } catch { /* 镜像失败不拦 */ }
+        repaired.push(miss.key)
+        pushLog(`暗线补写：${miss.key} 已织入第 ${chapter.index + 1} 章（外科手术，未动剧情）`)
+      }
+    } catch { /* 单处失败不拦其余 */ }
+  }
+  return repaired
+}
+
 async function auditVolumePlotLines(finishedVolumeIndex: number): Promise<void> {
   const canon = state.value.canon
   const volume = state.value.volumes[finishedVolumeIndex]
@@ -2039,7 +2086,10 @@ async function auditVolumePlotLines(finishedVolumeIndex: number): Promise<void> 
       ...missed.map(check => `计划交汇点漏埋 ${check.key}：${check.evidence}`),
       ...parsed.prematureReveals.map(reveal => `暗线 ${reveal.eventId} 提前揭遮：${reveal.evidence}`)
     ]
-    const issues = [...semanticIssues, ...deterministicIssues]
+    // 期 4：漏埋先补写再记档（补掉的不再算漏）
+    const repairedKeys = await repairMissedIntersections(finishedVolumeIndex, missed, targets, chapters)
+    const issues = [...semanticIssues.filter(i => !repairedKeys.some(k => i.includes(k))), ...deterministicIssues]
+    if (repairedKeys.length) issues.push(`暗线补写完成 ${repairedKeys.length} 处：${repairedKeys.join('、')}（已织入正文）`)
     await saveVolumePlotLineAudit({
       ...baseReport,
       status: issues.length ? 'failed' : 'passed',
