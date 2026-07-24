@@ -260,6 +260,8 @@ export interface AutoOutlineChapter {
   pace?: ChapterPace
   /** 本章暗线切片（程序从暗线书切出：表面+露头形式+读者可见侧；truth/readerBlind 永不进） */
   darkSlice?: string
+  /** 本章节拍表（G7.6：3-5 拍，情绪+功能+预估字数+爽点类型——章内节奏的载体） */
+  beats?: Array<{ emotion: string; function: string; estWords: number; satisfactionType?: string }>
 }
 
 export interface AutoOutlineAct {
@@ -1186,6 +1188,11 @@ async function callVolumeExpansion(
         ? { a: String(c.conflictSides.a || ''), b: String(c.conflictSides.b || '') }
         : undefined,
       pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined,
+      beats: Array.isArray(c.beats) ? c.beats.slice(0, 5).map((b: any) => ({
+        emotion: String(b?.emotion || ''), function: String(b?.function || ''),
+        estWords: Math.max(0, Number(b?.estWords) || 0),
+        satisfactionType: b?.satisfactionType ? String(b.satisfactionType) : undefined
+      })).filter((b: any) => b.emotion && b.function) : undefined,
       // 明暗线期 2：本章暗线切片由程序从暗线书切出（不走模型，truth/readerBlind 不进）
       darkSlice: buildDarkSlice(effectiveCanon(volumeIndex), volumes, volumeIndex, j, target.chapters_target) || undefined
     }
@@ -2207,6 +2214,8 @@ async function callChronicler(
   if (chapter.pace) threeLayerParts.push(`【本章节奏】${PACE_RULES[chapter.pace]}`)
   if (chapter.darkSlice) threeLayerParts.push(`【本章暗线切片（按露头形式暗示即可，切片之外的暗线信息你不掌握、不许编）】
 ${chapter.darkSlice}`)
+  if (chapter.beats?.length) threeLayerParts.push(`【本章节拍表（按拍写，每拍做到位再进下一拍；爽点拍必须写出对应爽感）】
+${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.function}·情绪=${b.emotion}${b.satisfactionType ? `·爽点=${b.satisfactionType}` : ''}）`).join(String.fromCharCode(10))}`)
   const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
   if (motivationBlock) threeLayerParts.push(motivationBlock)
   const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''

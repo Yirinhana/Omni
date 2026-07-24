@@ -119,7 +119,10 @@ JSON schema：
     "hook": "章末钩子/悬念",
     "cool_point": "本章爽点/装逼点",
     "conflictSides": { "a": "本章冲突甲方想要什么（一句）", "b": "本章冲突乙方想要什么（一句）" },
-    "pace": "fast|slow|breath（fast=快章；slow=慢章；breath=换气章）"
+    "pace": "fast|slow|breath（fast=快章；slow=慢章；breath=换气章）",
+    "beats": [
+      { "emotion": "读者此刻该感到什么（压抑|愤怒|期待|爽|震惊|心疼|好奇）", "function": "本拍功能（铺垫|冲突|反转|爽点|沉淀|钩子）", "estWords": 预估字数（数字）, "satisfactionType": "爽点类型（信息差反转|实力碾压|社交胜利|情感冲击，仅爽点拍填）" }
+    ]
   }
 ]
 
@@ -131,7 +134,7 @@ JSON schema：
 - 每章 hook 和 cool_point 都不能空
 - ★ 双边冲突卡必填：每章 conflictSides 写明冲突双方各想要什么——没有双边卡的章不许排进来
   （纯过渡/单人章就把"主角想要什么 vs 阻碍他的力量想要什么"填上）
-- ★ pace 标注：fast=快章（冲突密、推进快）/ slow=慢章（蓄势、氛围、关系）/ breath=换气章（大战后沉淀过渡）；
+- ★ beats 节拍表必填：每章 3-5 拍，每拍标 emotion/function/estWords；各拍 estWords 之和≈本章目标字数；每章至少 1 拍是爽点（satisfactionType 必填，连续两章不许同类型）；- ★ pace 标注：fast=快章（冲突密、推进快）/ slow=慢章（蓄势、氛围、关系）/ breath=换气章（大战后沉淀过渡）；
   连续 fast ≤3 章、连续 slow ≤2 章；大战/高潮之后排一章 breath 沉淀
 - ★ 明线之下必有暗线：每章 summary 里只写明线事件，但排章时要让 hiddenBeat 在暗处推进——
   前期只埋（读者觉得"哪里不对"）、到揭示窗口才揭；未到期谜底一个都不许在章纲里点破
