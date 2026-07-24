@@ -176,10 +176,11 @@ export function buildCanonCoreSystemPrompt(): string {
 }
 
 export function buildCanonCoreUserPrompt(opts: {
-  seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; bible: string
+  seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; targetVolumes: number; bible: string
 }): string {
   return `种子：${opts.seedSentence}
-题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}（预计约 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷）
+题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}
+**全书共 ${opts.targetVolumes} 卷（硬约束，不是约数）**：pacingCurve 按 ${opts.targetVolumes} 卷分段；mysteries.revealBy 的卷号必须 ∈ [1, ${opts.targetVolumes}]，**禁止出现第 ${opts.targetVolumes + 1} 卷及以上**（写不存在的卷 = 揭示永不发生）。
 ${opts.bible ? `已有设定圣经参考（只取世界规则/派系/物品，人物以你的角色卡为准）：\n${opts.bible}\n` : ''}
 请产出核心层 canon JSON（protagonist/cards/villainPlan/mysteries/endingDirection/endingPlan/brightLine），务必列全所有主次角色卡。`
 }
@@ -211,16 +212,19 @@ export function buildCanonDarkSystemPrompt(): string {
 - 暗线事件必须挂至少一个交汇点，withSegment 必须引用给定 brightLine 的真实 id；mask.readerSees 与 readerBlind 都必填且不得相同。
 - 每条终局条件（conditionList）至少有一个 darkLine 的 servesCondition 指向它（闭环）；每条谜题至少一条 foreshadowPlan 服务。
 - 暗线只写真相+事件，不写台词场景；truth 不许写进 surface 或 mask.readerSees。
-- 暗线事件不许缺席：有谜题/反派计划的书，darkLine 至少与 mysteries 等量的条目。`
+- 暗线事件不许缺席：有谜题/反派计划的书，darkLine 至少与 mysteries 等量的条目。
+- **交汇点密度硬约束**：交汇点在全书均匀铺开、宁少勿多——**每个明线段（withSegment）被引用不超过 2 次**，最后一段（末章）不许堆积（≤2）；全书交汇点总数约等于明线段数，只挑最有戏的碰撞，不要给每个暗线事件都堆一串交汇点。一段被塞 5-7 个交汇点，写正文的一章根本露不完，核销必判漏埋。
+- **revealBy 卷号必须落在全书卷数以内**（见下方用户消息给定的卷数），与谜题 revealBy 对齐且不得超出；不确定就写「末卷」，禁止写超过全书卷数的卷号。`
 }
 
 export function buildCanonDarkUserPrompt(opts: {
-  seedSentence: string; targetChapters: number; coreCanonJson: string
+  seedSentence: string; targetChapters: number; targetVolumes: number; segmentCount: number; coreCanonJson: string
 }): string {
-  return `种子：${opts.seedSentence}（目标 ${opts.targetChapters} 章）
+  return `种子：${opts.seedSentence}（目标 ${opts.targetChapters} 章 · **全书共 ${opts.targetVolumes} 卷**）
 
 【核心层设定（不可推翻的锚）】
 ${opts.coreCanonJson}
 
-请产出暗线层 JSON（darkLine/foreshadowPlan），交汇点与伏笔必须引用核心层 brightLine 的真实 id。`
+请产出暗线层 JSON（darkLine/foreshadowPlan），交汇点与伏笔必须引用核心层 brightLine 的真实 id。
+硬性提醒：明线共 ${opts.segmentCount} 个段，**交汇点总数控制在约 ${opts.segmentCount} 个（宁少勿多）、每段被引用不超过 2 次、末段不堆积**；revealBy 卷号 ∈ [1, ${opts.targetVolumes}]，超出即无效。`
 }

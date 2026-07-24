@@ -99,6 +99,7 @@ import {
   type MotivationAuditResult
 } from '@/utils/motivationAuditResult'
 import { formatPlotLinesForPrompt } from '@/utils/storyCanon'
+import { normalizeCanonPlotDensity, resolveVolumeCount } from '@/utils/canonPlotDensity'
 import { coerceActions, appendActions, recentActionsFor, formatActionsForPrompt, type ChapterAction } from '@/utils/actionLog'
 import { createViewpoint, applicableViewpoints, formatViewpointsForPrompt, consumeChapterViewpointsById, type Viewpoint } from '@/utils/viewpoints'
 import {
@@ -1179,7 +1180,8 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     system: buildCanonCoreSystemPrompt(),
     messages: [{ role: 'user', content: buildCanonCoreUserPrompt({
       seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
-      themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
+      themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters,
+      targetVolumes: resolveVolumeCount(seed), bible: bibleText
     }) + (repairNote ? `\n\n${repairNote}` : '') }],
     temperature: 0.7, maxTokens: 32768
   }, 600_000, 'auto-canon-core')
@@ -1195,6 +1197,7 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     system: buildCanonDarkSystemPrompt(),
     messages: [{ role: 'user', content: buildCanonDarkUserPrompt({
       seedSentence: seed.seedSentence, targetChapters: seed.targetChapters,
+      targetVolumes: resolveVolumeCount(seed), segmentCount: (coreParsed.brightLine || []).length,
       coreCanonJson: JSON.stringify({ cards: coreParsed.cards, mysteries: coreParsed.mysteries, villainPlan: coreParsed.villainPlan, endingPlan: coreParsed.endingPlan, brightLine: coreParsed.brightLine }, null, 2)
     }) }],
     temperature: 0.7, maxTokens: 32768
@@ -1391,6 +1394,13 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
       payoffAt: String(item?.payoffAt || '').trim(),
       servesMystery: item?.servesMystery ? String(item.servesMystery).trim() : undefined
     }))
+  }
+  // 交汇点密度与揭示卷号确定性收口（G7.7 拆层回归兜底，覆盖全部 canon 生成路径）
+  const density = normalizeCanonPlotDensity(canon, { maxVolume: resolveVolumeCount(seed), maxPerSegment: 2 })
+  canon.mysteries = density.canon.mysteries
+  if (density.canon.darkLine) canon.darkLine = density.canon.darkLine
+  if (density.droppedIntersections || density.clampedRevealBy) {
+    pushLog(`canon 交汇点收口：丢弃后置堆积交汇点 ${density.droppedIntersections} 个、揭示卷号夹回全书卷内 ${density.clampedRevealBy} 处（防末章写不下、防引用不存在的卷）`)
   }
   canon.updatedAt = new Date().toISOString()
   return canon
