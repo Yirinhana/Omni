@@ -105,6 +105,14 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { enabled: { type: 'boolean' } },
     required: ['enabled']
   }),
+  tool('propose_skill_revision', '技能飞轮：把公子纠正过的问题提炼成泛用规律，提技能修订提案（需公子批准才入库）。', {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: '规律标题' },
+      content: { type: 'string', description: '泛用规律正文' }
+    },
+    required: ['name', 'content']
+  }),
   tool('add_skill', '把一条长期规矩/写作技巧存进庐中技能，此后每轮都带上。', {
     type: 'object',
     properties: {

@@ -84,6 +84,8 @@ const busy = ref(false)
 // 落种子/点按钮/导文风是秒级真实写操作，打断可能留下半成品，沿用原来的"忙时拒发"。
 const busyOwner = ref<'turn' | 'option' | 'seed' | 'import' | null>(null)
 const pendingSeed = ref<SeedDraft | null>(null)
+// G7.9：技能修订提案（批准制飞轮）——批准前挂起，批准才入库
+const pendingSkillRevision = ref<{ name: string; content: string } | null>(null)
 // 当前工作单：复杂任务的结构化计划。她立单、系统勾单（工具真办成才推进），
 // 收口时单上还有未办步骤就确定性驳回——治"空口应承"的结构件，不靠猜措辞。
 const activePlan = ref<AgentPlan | null>(null)
@@ -989,6 +991,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   set_chapter_review: ['auto_novel_state.json'],
   update_plan: [],
   add_skill: ['agent_skills.json'],
+  propose_skill_revision: ['agent_skills.json'],
   remove_skill: ['agent_skills.json'],
   toggle_skill: ['agent_skills.json'],
   update_role_config: ['factory_config.json'],
@@ -1036,6 +1039,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'set_chapter_review': return a.enabled ? '开启逐章停靠' : '关闭逐章停靠'
     case 'update_plan': return Array.isArray(a.steps) && a.steps.length ? `立下工作单（${a.steps.length} 步）` : '收起工作单'
     case 'add_skill': return `录入庐规「${String(a.name ?? '')}」`
+    case 'propose_skill_revision': return `技能修订提案「${String(a.name ?? '')}」`
     case 'remove_skill': return '删除庐规'
     case 'toggle_skill': return a.enabled ? '启用庐规' : '停用庐规'
     case 'update_role_config': return `调整角色配置（${String(a.role ?? '')}）`
@@ -1270,6 +1274,17 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       skills.value = [...skills.value, skill]
       await persistSkills()
       return { observation: `技能已纳：${skill.name}。此后每轮都会带上这条规矩` }
+    }
+    case 'propose_skill_revision': {
+      // G7.9 技能飞轮（批准制）：她提炼的泛用规律不进技能库，先给公子过目——点头才纳
+      pendingSkillRevision.value = { name: String(a.name), content: String(a.content) }
+      return {
+        observation: `技能修订提案（教训→泛用规律）：【${String(a.name)}】${String(a.content)}。公子点头，这条规矩就进庐中技能库，往后每轮都带着。`,
+        options: [
+          { label: '采纳入库', send: `__approve_skill_revision__` },
+          { label: '驳回', send: '这条技能提案驳回，不用入库' }
+        ]
+      }
     }
     case 'remove_skill': {
       const before = skills.value.length
@@ -2596,6 +2611,19 @@ async function clickOption(opt: AgentQuickOption) {
     if (beforePhase === 'awaiting-canon-review') await ctl.approveCanon()
     else if (beforePhase === 'awaiting-outline-review' || beforePhase === 'awaiting-agent-step') await ctl.resume()
     push({ role: 'note', text: `${resolved.message}，质量门已放行，管线继续` })
+    return
+  }
+  if (opt.send === '__approve_skill_revision__') {
+    const pending = pendingSkillRevision.value
+    if (!pending) {
+      push({ role: 'note', text: '这张技能提案卡已过期（没有待批准的提案）' })
+      return
+    }
+    const skill = createSkill(pending.name, pending.content)
+    skills.value = [...skills.value, skill]
+    await persistSkills()
+    pendingSkillRevision.value = null
+    push({ role: 'note', text: `技能已入库：${skill.name}。此后每轮都会带上这条规矩`, tool: { name: '技能飞轮', status: 'ok', detail: '提案批准入库' } })
     return
   }
   if (opt.send === '__approve_canon__') {

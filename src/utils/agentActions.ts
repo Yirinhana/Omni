@@ -22,6 +22,7 @@ export type AgentActionName =
   | 'update_volume_outline'
   | 'set_volume_review'
   | 'add_skill'
+  | 'propose_skill_revision'
   | 'remove_skill'
   | 'toggle_skill'
   | 'update_role_config'
@@ -238,6 +239,11 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     case 'add_skill': {
       if (typeof args.name !== 'string' || !args.name.trim()) return 'add_skill 缺少 name'
       if (typeof args.content !== 'string' || !args.content.trim()) return 'add_skill 缺少 content'
+      return null
+    }
+    case 'propose_skill_revision': {
+      if (typeof args.name !== 'string' || !args.name.trim()) return 'propose_skill_revision 缺少 name（规律标题）'
+      if (typeof args.content !== 'string' || !args.content.trim()) return 'propose_skill_revision 缺少 content（泛用规律正文）'
       return null
     }
     case 'remove_skill':
