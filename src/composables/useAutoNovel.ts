@@ -113,7 +113,8 @@ import {
 import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
-  buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt
+  buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt,
+  buildCanonCoreSystemPrompt, buildCanonCoreUserPrompt, buildCanonDarkSystemPrompt, buildCanonDarkUserPrompt
 } from '@/prompts/agents/canon'
 import {
   buildGrillCanonSystemPrompt, buildGrillCanonUserPrompt,
@@ -1148,43 +1149,63 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
 }
 
 async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repairNote?: string): Promise<StoryCanon> {
+  // G7.7 canon 拆层（期 1）：核心层与暗线层两次较小调用——一次 32768 定全书是截断/语法错根因
+  // （真机 v14-v20 实证）。两相各自走四层解析防线，暗线层以核心层 JSON 为锚。
+  const parseWithFallbacks = (cleaned: string, requiredKey: string, tag: string): any => {
+    let parsed = extractJsonFromText(cleaned) as any
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      const salvage = salvageCanonSections(cleaned)
+      if (Array.isArray((salvage.sections as any)[requiredKey])) {
+        pushLog(`canon ${tag}整篇解析失败，分段打捞成功：保留 ${Object.keys(salvage.sections).join('、')}${salvage.dropped.length ? `；降级缺省 ${salvage.dropped.join('、')}` : ''}`)
+        parsed = { ...(typeof parsed === 'object' && parsed ? parsed : {}), ...salvage.sections }
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      void writeSharedFile(`canon_last_failed_${tag}.txt`, cleaned).catch(() => { /* 诊断落盘失败不拦 */ })
+      throw new Error(`canon ${tag}结构不符（非缺失即格式错）：头=${cleaned.slice(0, 120)}… 尾=${cleaned.slice(-120)}`)
+    }
+    return parsed
+  }
+
+  // ── 相 1：核心层（角色/反派/谜题/终局/明线骨架）──
   streamClient.reset()
-  const result = await streamClient.invokeStream('Architect', {
-    system: buildCanonSystemPrompt(),
-    messages: [{ role: 'user', content: buildCanonUserPrompt({
+  const coreResult = await streamClient.invokeStream('Architect', {
+    system: buildCanonCoreSystemPrompt(),
+    messages: [{ role: 'user', content: buildCanonCoreUserPrompt({
       seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
       themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, bible: bibleText
     }) + (repairNote ? `\n\n${repairNote}` : '') }],
-    temperature: 0.7, maxTokens: 65536  // 明暗线+伏笔表后体量再翻倍（真机 v18 实测 25.9k 截断）；provider 上限 384K，G7.7 拆层后回调
-  }, 600_000, 'auto-canon')
-  if (!result.success) throw new Error(`故事 canon 生成失败：${result.error || '未知错误'}`)
-  const cleaned = filterThinkingContent(result.content)
-  if (isTruncatedJson(cleaned)) {
-    throw new Error(`canon 输出被截断（${cleaned.length} 字，未闭合），需重试或分段`)
-  }
-  let parsed = extractJsonFromText(cleaned) as any
-  // 大 JSON 常带裸控制字符（字符串值里的字面换行/制表）——修复后再解一次（真机：canon 两次失败均此因）
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
-    parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
-  }
-  // 字符串内未转义 ASCII 双引号（真机 v16/v19 实证，cards 段不能靠打捞降级）——启发式修复再解
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
-    parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
-  }
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
-    // 分段打捞：整篇挂不等于每段都挂——能解的段保留，坏段降级缺省（真机 v14/v16 局部语法错整篇判死）
-    const salvage = salvageCanonSections(cleaned)
-    if (Array.isArray(salvage.sections.cards)) {
-      pushLog(`canon 整篇解析失败，分段打捞成功：保留 ${Object.keys(salvage.sections).join('、')}${salvage.dropped.length ? `；降级缺省 ${salvage.dropped.join('、')}` : ''}`)
-      parsed = { ...(typeof parsed === 'object' && parsed ? parsed : {}), ...salvage.sections }
-    }
-  }
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cards)) {
-    // 诊断落盘：解析两次都挂时把原文留下（后续排查语法错误位置用，不挡主流程）
-    try { await writeSharedFile('canon_last_failed.txt', cleaned) } catch { /* 落盘失败不拦截 */ }
-    throw new Error(`canon 结构不符（非缺失即格式错）：头=${cleaned.slice(0, 120)}… 尾=${cleaned.slice(-120)}`)
-  }
-  return coerceCanon(parsed, seed)
+    temperature: 0.7, maxTokens: 32768
+  }, 600_000, 'auto-canon-core')
+  if (!coreResult.success) throw new Error(`canon 核心层生成失败：${coreResult.error || '未知错误'}`)
+  const coreCleaned = filterThinkingContent(coreResult.content)
+  if (isTruncatedJson(coreCleaned)) throw new Error(`canon 核心层输出被截断（${coreCleaned.length} 字，未闭合）`)
+  const coreParsed = parseWithFallbacks(coreCleaned, 'cards', '核心层')
+  pushLog(`canon 核心层定稿：${(coreParsed.cards || []).length} 张角色卡，明线段 ${(coreParsed.brightLine || []).length} 条`)
+
+  // ── 相 2：暗线层（darkLine/foreshadowPlan，以核心层为锚）──
+  streamClient.reset()
+  const darkResult = await streamClient.invokeStream('Architect', {
+    system: buildCanonDarkSystemPrompt(),
+    messages: [{ role: 'user', content: buildCanonDarkUserPrompt({
+      seedSentence: seed.seedSentence, targetChapters: seed.targetChapters,
+      coreCanonJson: JSON.stringify({ cards: coreParsed.cards, mysteries: coreParsed.mysteries, villainPlan: coreParsed.villainPlan, endingPlan: coreParsed.endingPlan, brightLine: coreParsed.brightLine }, null, 2)
+    }) }],
+    temperature: 0.7, maxTokens: 32768
+  }, 600_000, 'auto-canon-dark')
+  if (!darkResult.success) throw new Error(`canon 暗线层生成失败：${darkResult.error || '未知错误'}`)
+  const darkCleaned = filterThinkingContent(darkResult.content)
+  if (isTruncatedJson(darkCleaned)) throw new Error(`canon 暗线层输出被截断（${darkCleaned.length} 字，未闭合）`)
+  const darkParsed = parseWithFallbacks(darkCleaned, 'darkLine', '暗线层')
+  pushLog(`canon 暗线层定稿：暗线事件 ${(darkParsed.darkLine || []).length} 条，伏笔计划 ${(darkParsed.foreshadowPlan || []).length} 条`)
+
+  return coerceCanon({ ...coreParsed, ...darkParsed }, seed)
 }
 
 /** 译官分段翻译一段，返回解析后的 raw 对象；截断则对该段补写一次。 */

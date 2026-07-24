@@ -126,3 +126,101 @@ export function buildCanonReviewSystemPrompt(): string {
 export function buildCanonReviewUserPrompt(canonJson: string): string {
   return `待审 canon 表：\n${canonJson}\n\n请输出问题清单 JSON。`
 }
+
+// ─── G7.7 canon 拆层：核心层（一次定死）+ 暗线层（以核心为锚）──
+// 一次 32768 tokens 定全书是截断/语法错根因（真机 v14-v20 实证），拆成两个较小调用。
+
+/** 核心层：主角弧/角色卡/反派/谜题/终局/明线骨架——一次定死，不许每卷重编。 */
+export function buildCanonCoreSystemPrompt(): string {
+  return `你是长篇小说的总设定师。从一句话种子出发，把全书承重核心一次定死。
+**必须一次列全所有主要+次要角色**（先有全部主次角色，才能开书）；只有纯龙套/无戏份的才不建卡。
+输出：严格 JSON 对象，禁止 markdown 代码块，直接以 { 开头。schema：
+{
+  "protagonist": "主角正式名",
+  "cards": [ {
+    "name": "唯一正式名", "aliases": ["别名"], "role": "major|secondary",
+    "gender": "性别", "race": "种族",
+    "appearance": "样貌一句", "background": "出身来历一句",
+    "attributes": { "题材自适应的身份/力量键值": "值" },
+    "personality": "性格", "speechStyle": "惯用语·说话习惯",
+    "relationships": [ {"who":"另一角色名","as":"关系(如 兄长/母亲/宿敌)"} ],
+    "motivation": { "core":"核心动机一句", "root":"动机根源", "throughLine":"贯穿纲领", "redLine":"底线", "evolution":"允许的合理转变" },
+    "secret": "幕后真相",
+    "arc": "结局画面：他最终走到哪一步",
+    "want": "表层想要什么（配角不许只写功能位，须脱离主角也能成立）",
+    "need": "深层缺什么",
+    "fear": "最怕失去什么（须具体）"
+  } ],
+  "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装", "whyNow":"时机动机（为什么偏偏是现在引爆）" },
+  "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
+  "endingDirection": "结局走向一段",
+  "endingPlan": {
+    "finalState": "终局画面：主角结局状态",
+    "cost": "代价：主角为结局付出了什么",
+    "conditionList": ["终局条件：大结局前必须集齐的条件，逐条列出"],
+    "pacingCurve": "全书节奏带（按卷分段）"
+  },
+  "brightLine": [ {
+    "id": "B1", "volumeHint": "约第1卷",
+    "goal": "本段主角的目标", "actions": "关键行动线", "result": "本段结果",
+    "stateDelta": { "地位": "", "关系": "", "能力": "", "真相": "" },
+    "readerEvents": ["读者真能看见的事件1"]
+  } ]
+}
+硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
+- 关系双向自洽；血缘定名不改；villainPlan.truePlan 唯一。
+- 反派非脸谱（四件套+whyNow）；配角非功能位（want 脱离主角成立、arc 独立小弧非附属弧）。
+- 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；每段 stateDelta 四维至少一维实质变化。
+- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。`
+}
+
+export function buildCanonCoreUserPrompt(opts: {
+  seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; bible: string
+}): string {
+  return `种子：${opts.seedSentence}
+题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}（预计约 ${Math.max(1, Math.round(opts.targetChapters / 6))} 卷）
+${opts.bible ? `已有设定圣经参考（只取世界规则/派系/物品，人物以你的角色卡为准）：\n${opts.bible}\n` : ''}
+请产出核心层 canon JSON（protagonist/cards/villainPlan/mysteries/endingDirection/endingPlan/brightLine），务必列全所有主次角色卡。`
+}
+
+/** 暗线层：以核心层为锚，产 darkLine + foreshadowPlan（体量小，单独调用防截断）。 */
+export function buildCanonDarkSystemPrompt(): string {
+  return `你是长篇小说的暗线设计师。给你一本书的核心设定（角色/谜题/终局条件/明线弧段），
+你的任务是把暗线补齐：每个暗线事件服务某条终局条件或谜题，且必须与明线有具体交汇。
+输出：严格 JSON 对象，禁止 markdown，直接以 { 开头。schema：
+{
+  "darkLine": [ {
+    "id": "D1",
+    "surface": "表面发生了什么（明线可见的那层）",
+    "truth": "底下的真相（规划层全知，写正文的史官看不到）",
+    "intersections": [ {"withSegment": "明线弧段 id（必须引用给定 brightLine 的真实 id）", "form": "直接碰撞|暗示|巧合伪装", "note": "以什么具体形式露头"} ],
+    "mask": { "readerSees": "此点读者可见的内容", "readerBlind": "此点读者不可见的内容" },
+    "revealBy": "约第X卷（与谜题 revealBy 对齐）",
+    "servesCondition": "服务的终局条件（conditionList 条目原文，可空）"
+  } ],
+  "foreshadowPlan": [ {
+    "content": "读者能看见、当下合理且不泄谜底的线索细节",
+    "plantAt": "埋设所在的明线弧段 id",
+    "payoffAt": "兑现所在的明线弧段 id（严格晚于 plantAt；最终收束可写末卷）",
+    "servesMystery": "服务的 mysteries.question 原文（可空，但每条谜题至少一条伏笔服务）"
+  } ]
+}
+硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
+- 暗线事件必须挂至少一个交汇点，withSegment 必须引用给定 brightLine 的真实 id；mask.readerSees 与 readerBlind 都必填且不得相同。
+- 每条终局条件（conditionList）至少有一个 darkLine 的 servesCondition 指向它（闭环）；每条谜题至少一条 foreshadowPlan 服务。
+- 暗线只写真相+事件，不写台词场景；truth 不许写进 surface 或 mask.readerSees。
+- 暗线事件不许缺席：有谜题/反派计划的书，darkLine 至少与 mysteries 等量的条目。`
+}
+
+export function buildCanonDarkUserPrompt(opts: {
+  seedSentence: string; targetChapters: number; coreCanonJson: string
+}): string {
+  return `种子：${opts.seedSentence}（目标 ${opts.targetChapters} 章）
+
+【核心层设定（不可推翻的锚）】
+${opts.coreCanonJson}
+
+请产出暗线层 JSON（darkLine/foreshadowPlan），交汇点与伏笔必须引用核心层 brightLine 的真实 id。`
+}
