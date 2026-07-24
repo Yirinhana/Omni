@@ -58,7 +58,7 @@ export const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'author_setting', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
-  'add_skill', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
+  'add_skill', 'propose_skill_revision', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
   'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop', 'dispatch_subagent'
 ]
