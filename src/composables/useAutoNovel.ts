@@ -1029,7 +1029,7 @@ async function callVolumeArchitectOnce(
         targetVolumes: seed.targetVolumes,
         volumeChapterTargets: seed.volumeChapterTargets,
         projectProfile: profileText,
-        bible: canonPromptBlock() + buildMysteryRevealPlan(state.value.canon) + formatPlotLinesForPrompt(state.value.canon, { includeTruth: true }) + bibleText
+        bible: formatTuningForPrompt(state.value.tuning) + canonPromptBlock() + buildMysteryRevealPlan(state.value.canon) + formatPlotLinesForPrompt(state.value.canon, { includeTruth: true }) + bibleText
       }) + (repairNote ? `\n\n${repairNote}` : '')
     }],
     temperature: 0.75,

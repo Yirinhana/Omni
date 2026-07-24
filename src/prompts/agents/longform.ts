@@ -97,6 +97,7 @@ export function buildVolumeArchitectUserPrompt(opts: {
 - 目标总章数：${opts.targetChapters}
 ${exactVolumeBlock}
 - 各卷 chapters_target 之和必须严格等于 ${opts.targetChapters}。卷是节奏单元不是章节别名——${opts.targetChapters} 章的书绝不许拆成 ${opts.targetChapters} 卷，也不许给每卷虚报章数把总章数乘上去。
+- ★ 若用户消息附了【定调文档】：分卷路线必须执行它的 narrativeStrategy（首卷锚点、反派立威位置、揭示次序、钩子排序），每卷 arcState 沿它的 road 反推台阶。
 ${profileBlock}${bibleBlock}
 
 请直接输出符合 schema 的卷纲 JSON。`

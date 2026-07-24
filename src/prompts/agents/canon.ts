@@ -172,7 +172,13 @@ export function buildCanonCoreSystemPrompt(): string {
 - 关系双向自洽；血缘定名不改；villainPlan.truePlan 唯一。
 - 反派非脸谱（四件套+whyNow）；配角非功能位（want 脱离主角成立、arc 独立小弧非附属弧）。
 - 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；每段 stateDelta 四维至少一维实质变化。
-- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。`
+- 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
+- ★ 定调文档是宪法（若用户消息附了【定调文档】，以下每条都必须从它直接推导，不许另起炉灶）：
+  · endingPlan.finalState 必须就是定调 road 的同义表述（代价 cost 也要对应）；
+  · 主角卡的 secret/attributes 必须兑现定调 justification（"凭啥"落到可写设定的形态）；
+  · 至少一条 mysteries 或 brightLine 段落兑现 sellingPoint.manifestation（卖点画面必须进设定层）；
+  · 定调 worldEcology.factions 的每个势力必须转成角色卡或反派/盟友阵营（backing 母题写进 motivation.root）；
+  · brightLine 的展开节奏服从 narrativeStrategy（揭示次序/钩子排序）。`
 }
 
 export function buildCanonCoreUserPrompt(opts: {
