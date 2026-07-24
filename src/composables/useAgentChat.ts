@@ -2830,6 +2830,11 @@ export function useAgentChat() {
     streamingText: readonly(streamingText),
     reasoningText: readonly(reasoningText),
     activeToolLabel: readonly(activeToolLabel),
+    /** 当前活跃工作单快照（固定面板绑定）：活跃时返回实时快照（勾单原位更新），收单/搁下即 null */
+    activePlanCard: computed(() => {
+      if (!activePlan.value || !activePlanNoteId.value) return null
+      return messages.value.find(m => m.id === activePlanNoteId.value)?.plan ?? null
+    }),
     libraryCache: readonly(libraryCache),
     refreshLibraryCache,
     activeChatId: readonly(activeChatId),

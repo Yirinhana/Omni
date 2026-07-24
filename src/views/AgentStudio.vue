@@ -62,8 +62,8 @@
           <template v-else>
           <div class="load-more-hint" v-if="hasMoreMessages">上拉查看更早的对话</div>
           <template v-for="m in visibleMessages" :key="m.id">
-            <!-- 工作单状态机卡：note + plan 字段 -->
-            <PlanStateCard v-if="m.role === 'note' && m.plan" :plan="m.plan" />
+            <!-- 工作单状态机卡：仅渲染已终结的（活跃工单钉在输入框上方固定面板，不随聊天滚走） -->
+            <PlanStateCard v-if="m.role === 'note' && m.plan && m.plan.state !== 'active'" :plan="m.plan" />
             <!-- 工具日志卡：note + tool 字段，现代 agent 日志（进行中/耗时/文件变更） -->
             <ToolLogCard v-else-if="m.role === 'note' && m.tool" :tool="m.tool" @delete="chat.removeMessage(m.id)" />
 
@@ -145,6 +145,11 @@
             </div>
           </div>
           </template>
+        </div>
+
+        <!-- 活跃工作单：钉在对话框上方固定位置（像常驻 todo，随勾单实时更新，不随聊天滚走） -->
+        <div class="pinned-plan" v-if="chat.activePlanCard.value">
+          <PlanStateCard :plan="chat.activePlanCard.value" />
         </div>
 
         <div class="input-area">
@@ -1503,6 +1508,22 @@ onUnmounted(() => {
 }
 
 /* Input area — floating capsule card */
+/* 活跃工作单固定面板：钉在输入框上方，顶部墨线与聊天分隔，限高可滚 */
+.pinned-plan {
+  flex-shrink: 0;
+  padding: 8px 24px;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  max-height: 38%;
+  overflow-y: auto;
+}
+.pinned-plan::-webkit-scrollbar { width: 5px; }
+.pinned-plan::-webkit-scrollbar-track { background: transparent; }
+.pinned-plan::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-full); }
+/* 固定面板里的工作单卡：去气泡左边距、占满宽、不做 hover 位移 */
+.pinned-plan :deep(.plan-card) { margin: 0; max-width: 100%; }
+.pinned-plan :deep(.plan-card):hover { transform: none; box-shadow: var(--shadow-sm); }
+
 .input-area {
   flex-shrink: 0;
   padding: 0 24px 16px;
@@ -1880,6 +1901,7 @@ onUnmounted(() => {
 @media (max-width: 767px) {
   .task-header { padding-left: 24px; }
   .chat-area { padding: 16px; }
+  .pinned-plan { padding: 8px 16px; }
   .input-area { padding: 10px 16px 14px; }
   .msg { max-width: 100%; }
 }
