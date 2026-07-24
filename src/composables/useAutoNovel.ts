@@ -12,6 +12,8 @@ import { useAgentStream } from './useAgentStream'
 import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
 import { salvageCanonSections } from '@/utils/canonSalvage'
 import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
+import { buildElementExtractSystemPrompt, buildElementExtractUserPrompt, buildTuningSystemPrompt, buildTuningUserPrompt, formatTuningForPrompt } from '@/prompts/agents/tuning'
+import { coerceTuningDoc, checkTuningDoc, type TuningDoc } from '@/utils/tuning'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
@@ -159,6 +161,7 @@ export interface AutoNovelSeed {
 
 export type AutoPhase =
   | 'idle'
+  | 'building-tuning'     // ★ G7.5：定调追问层（圣经之前先定调）
   | 'building-world'      // ★ 无 bible 时先跑世界构建师
   | 'building-canon'      // ★ 前置定稿故事 canon（家谱/角色/动机/反派计划）
   | 'awaiting-canon-review' // ★ 评审闸门：等用户过目 canon
@@ -318,6 +321,8 @@ export interface AutoNovelState {
   currentVolumeIndex: number
   worldState: unknown | null   // 档案师维护，JSON 对象
   // ★ 故事 canon（权威事实层）
+  /** 定调文档（G7.5：全书不可推翻的创作锚，圣经/canon 之前定稿） */
+  tuning: TuningDoc | null
   canon: StoryCanon | null
   canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
@@ -366,6 +371,7 @@ function createInitialState(): AutoNovelState {
     volumes: [],
     currentVolumeIndex: 0,
     worldState: null,
+    tuning: null,
     canon: null,
     canonStatus: {},
     canonActions: [],
@@ -467,7 +473,7 @@ async function loadPersistedState() {
     // 必须覆盖全部"进行中"阶段——漏一个就会重启后卡死在假进行中界面
     // （审计实锤：building-canon/expanding-volume 曾被漏掉）。
     // awaiting-*-review 系列（canon/volume/bible/outline/chapter）是合法停靠态，不降级。
-    const runningPhases = ['building-world', 'building-canon', 'planning-outline', 'expanding-volume', 'writing-chapters']
+    const runningPhases = ['building-tuning', 'building-world', 'building-canon', 'planning-outline', 'expanding-volume', 'writing-chapters']
     if (runningPhases.includes(parsed.phase)) {
       parsed.phase = 'paused'
     }
@@ -681,6 +687,61 @@ async function saveAuthoredSetting(prose: string): Promise<void> {
  * 一句话 → 世界规则 / 人物 / 派系 / 物品 / 连续性 / 时间线。
  * 失败会抛异常让上层进入 error 分支（bible 是后续 chronicler 的关键依赖）。
  */
+/** G7.5：元素提取 → 五问定调 → 定调文档（违规带反馈重试一次）。 */
+async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
+  // 元素提取（小调用，失败降级用种子前 6 词）
+  let elements: string[] = []
+  try {
+    streamClient.reset()
+    const er = await streamClient.invokeStream('Architect', {
+      system: buildElementExtractSystemPrompt(),
+      messages: [{ role: 'user', content: buildElementExtractUserPrompt(seed.seedSentence, seed.genre) }],
+      temperature: 0.3, maxTokens: 512
+    }, 120_000, 'auto-tuning-elements')
+    if (er.success) {
+      const arr = extractJsonFromText(filterThinkingContent(er.content))
+      if (Array.isArray(arr)) elements = arr.map(String).filter(Boolean).slice(0, 6)
+    }
+  } catch { /* 元素提取失败降级 */ }
+  if (!elements.length) {
+    elements = seed.seedSentence.replace(/[，。；、：]/g, ' ').split(/\s+/).filter(w => w.length >= 2).slice(0, 6)
+  }
+  pushLog(`故事元素：${elements.join('、')}`)
+
+  // 五问定调（违规带清单重试一次）
+  let lastErr = ''
+  let feedback = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      streamClient.reset()
+      const r = await streamClient.invokeStream('Architect', {
+        system: buildTuningSystemPrompt(),
+        messages: [{ role: 'user', content: buildTuningUserPrompt({
+          seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
+          themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements
+        }) + (feedback ? String.fromCharCode(10, 10) + feedback : '') }],
+        temperature: 0.6, maxTokens: 16384
+      }, 300_000, 'auto-tuning')
+      if (!r.success) throw new Error(r.error || '定调调用失败')
+      const cleaned = filterThinkingContent(r.content)
+      let parsed = extractJsonFromText(cleaned)
+      if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned))
+      const doc = coerceTuningDoc(parsed, elements)
+      if (!doc) throw new Error('定调输出结构不符')
+      const violations = checkTuningDoc(doc)
+      if (!violations.length) return doc
+      lastErr = violations.join('；')
+      feedback = `【上次定调有 ${violations.length} 处不达标，本次必须逐条修正】${String.fromCharCode(10)}${violations.map(v => '- ' + v).join(String.fromCharCode(10))}`
+      pushLog(`定调第 ${attempt}/2 次不达标（${violations.length} 处），带清单重试`)
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`定调第 ${attempt}/2 次失败：${lastErr.slice(0, 100)}`)
+    }
+  }
+  throw new Error(`定调两次尝试均不达标：${lastErr}`)
+}
+
 async function buildBibleFromSeed(seed: AutoNovelSeed): Promise<string> {
   let lastErr = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -705,7 +766,7 @@ async function buildBibleOnce(seed: AutoNovelSeed): Promise<string> {
     tone: seed.tone,
     themes: seed.themes.join('、') || '无',
     targetChapters: seed.targetChapters
-  })
+  }) + formatTuningForPrompt(state.value.tuning)
   streamClient.reset()
   const result = await streamClient.invokeStream('Architect', {
     system: systemPrompt,
@@ -1182,7 +1243,9 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
       seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
       themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters,
       targetVolumes: resolveVolumeCount(seed), bible: bibleText
-    }) + (repairNote ? `\n\n${repairNote}` : '') }],
+    }) + formatTuningForPrompt(state.value.tuning) + (repairNote ? `
+
+${repairNote}` : '') }],
     temperature: 0.7, maxTokens: 32768
   }, 600_000, 'auto-canon-core')
   if (!coreResult.success) throw new Error(`canon 核心层生成失败：${coreResult.error || '未知错误'}`)
@@ -2558,6 +2621,36 @@ async function runPipeline() {
 
   try {
     let { profileText, bibleText, hasBible } = await loadStudioContext()
+
+    // Phase -1（G7.5 定调追问层）：先定调，后长世界——元素提取→五问定调→定调文档为锚
+    if (!state.value.tuning) {
+      state.value.phase = 'building-tuning'
+      state.value.progress = 0
+      await persistState()
+      pushLog('定调师起手：提取故事元素…')
+      const tuningDoc = await buildTuningDoc(seed)
+      state.value.tuning = tuningDoc
+      await writeSharedFile('tuning.json', JSON.stringify(tuningDoc, null, 2))
+      const tuningViolations = checkTuningDoc(tuningDoc)
+      for (const v of tuningViolations) pushLog(`定调校验⚠ ${v}`)
+      pushLog(`定调文档已定稿：道路=${tuningDoc.road.slice(0, 40)}…｜卖点=${tuningDoc.sellingPoint.manifestation.slice(0, 30)}…`)
+      await persistState()
+      // 驾驶/审批闸（与圣经同款语义）：定调出稿先停下来过目
+      if (state.value.driver === 'agent' && state.value.approvalMode !== 'auto') {
+        state.value.phase = 'awaiting-agent-step'
+        await persistState()
+        pushLog('驾驶模式：定调文档出稿，等砚秋审阅放行')
+        running.value = false
+        return
+      }
+      if (state.value.approvalMode === 'step' || state.value.approvalMode === 'discuss') {
+        state.value.phase = 'awaiting-bible-review'
+        await persistState()
+        pushLog('逐步审批：定调文档出稿，停靠等待过目')
+        running.value = false
+        return
+      }
+    }
 
     // Phase 0: 无 bible 且用户没关闭自动构建 → 世界构建师起手
     if (!hasBible && state.value.autoBuildBible && !state.value.outline) {

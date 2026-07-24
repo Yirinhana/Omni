@@ -555,7 +555,7 @@ const visibleMessages = computed(() => chat.messages.value.slice(-visibleCount.v
 const hasMoreMessages = computed(() => chat.messages.value.length > visibleCount.value)
 
 const PHASE_TEXT: Record<string, string> = {
-  idle: '空闲', 'building-world': '构建世界', 'building-canon': '定稿圣经',
+  idle: '空闲', 'building-tuning': '追问定调', 'building-world': '构建世界', 'building-canon': '定稿圣经',
   'awaiting-canon-review': '圣经待检阅', 'planning-outline': '规划卷纲',
   'expanding-volume': '展开章纲', 'writing-chapters': '逐章写作',
   'awaiting-volume-review': '本卷待检阅', completed: '已完本',

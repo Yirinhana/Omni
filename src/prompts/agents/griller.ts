@@ -33,6 +33,9 @@ export function buildGrillCanonSystemPrompt(): string {
 四、代价链：金手指/核心能力的代价是否明确、可逐级兑现？结局的 cost（主角付出的代价）是不是这个代价链的终点，而不是凭空新增？
 五、伏笔闭环：endingPlan.conditionList 每条终局条件，能否指认"由哪个角色/哪条谜题/哪件物品来集齐"？指认不出来 = 条件悬空。foreshadowPlan 是否让每条 mystery 都有读者可见的线索服务，且埋设早于兑现、线索内容没有直接说破谜底？
 六、节奏带：pacingCurve 是否按卷分段且与 conditionList 的集齐顺序对得上（爆发段之前条件必须基本集齐）？
+七、明线书：弧段链是否相叠（N 段开局=N-1 段 result）？有没有"真空段"（四维无实质变化、目标与上段结果同义）？readerEvents 是否都是读者真能看见的事（不许把暗线真相写进 readerEvents）
+八、暗线书：每条事件的交汇点是否具体到"以什么形式露头"（不许只写"在此交汇"）？遮罩的 readerSees 是否会无意泄底（可见层里包含可反推出真相的关键信息）？终局条件是否每条都有暗线事件服务？
+九、定调兑现：canon 是否兑现定调文档——endingPlan.finalState 是否就是 road（不许漂）；主角卡的 secret/attributes 是否兑现 justification；至少一个能力/意象是否兑现 sellingPoint.manifestation（正文可调用的画面）；卷纲是否执行 narrativeStrategy（首卷锚点/反派立威章/揭示次序）；势力是否每个都有 backing 母题？没有定调文档时此支直接声明"无锚可验"并跳过。
 七、明线书：弧段链是否相叠（第 N 段开局 = 第 N-1 段 result）？有没有"真空段"（stateDelta 四维无实质变化、目标与上段结果同义换说法）？readerEvents 是否都是读者真能看见的事（把暗线真相写进 readerEvents = 泄底，记发现项）？
 八、暗线书：每条事件的交汇点是否具体到"以什么形式露头"（只写"在此交汇"不写形式 = 发现项）？遮罩的 readerSees 是否会无意泄底（可见层里包含可反推出真相的关键信息）？终局条件是否每条都有暗线事件的 servesCondition 服务？
 ${GRILL_RULES}`

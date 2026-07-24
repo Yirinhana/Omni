@@ -1,0 +1,67 @@
+// 定调追问层（G7.5）：先定调，后长世界。
+// 种子 → 元素提取（≤6 词）→ 定调追问链（五问，链式约束）→ 定调文档（全书不可推翻的锚）。
+// 设计规格：docs/superpowers/specs/2026-07-23-tuning-question-chain-spec.md
+// 纯字符串 builder（§5.5 不单测）。
+
+/** 元素提取：从种子抽出 ≤6 个故事元素词（追问只问元素，不喂设定文档——防文档干扰）。 */
+export function buildElementExtractSystemPrompt(): string {
+  return `你是故事元素提炼师。给你一句话故事种子，抽出构成这本书的核心元素，不超过 6 个词。
+元素是名词性短语（物件/身份/概念/关系），不是句子。按承重排序：世界终极问题 > 主角核心身份 > 核心矛盾 > 核心关系 > 其他。
+输出：严格 JSON 数组，禁止 markdown，直接以 [ 开头。如 ["灰烬","将死神明","破茧者","幽灵船长","绿火"]`
+}
+
+export function buildElementExtractUserPrompt(seedSentence: string, genre: string): string {
+  return `种子：${seedSentence}（题材：${genre}）\n\n请抽出不超过 6 个故事元素词。`
+}
+
+/** 定调追问链：五问类型硬结构，每个答案必须引用前面的答案作为约束（链式约束，不许各答各的）。
+ *  每个答案三层俱厚：逻辑层（凭啥成立）/魅力层（读者凭什么记住）/写法层（怎么落进正文）。 */
+export function buildTuningSystemPrompt(): string {
+  return `你是长篇网文的定调师。给你一句话种子和它的故事元素词，你要完成一份"定调文档"——全书不可推翻的创作锚。
+追问纪律（必须遵守）：
+一、链式约束：每一问的答案必须引用前面问题的答案作为约束。写出推导关系（"正因为道路是X，所以凭啥必须是Y"），不许各答各的。
+二、三层俱厚：每个答案同时包含逻辑层（凭啥成立）、魅力层（读者凭什么记住——画面/意象/爽点）、写法层（怎么落进正文）。只答逻辑层的是设定说明书，不合格。
+三、只问元素：只许基于种子与元素词推导，不许引入它们之外的新设定。
+输出：严格 JSON 对象，禁止 markdown，直接以 { 开头。schema：
+{
+  "road": "道路（结局机制）：主角找到的道路是什么，一句话，含代价",
+  "justification": "凭啥（合理性支撑）：主角/设定凭什么能走这条路——不许'因为他强'，必须从元素里长出来",
+  "sellingPoint": {
+    "concept": "抽象能力/设定的一句话",
+    "manifestation": "卖点具现：读者看得见、记得住、能传播的画面或意象",
+    "whySticky": "为什么这个画面能被记住（与题材/读者心理的咬合点）"
+  },
+  "narrativeStrategy": {
+    "povPolicy": "视角策略（如：主角与读者同等限知，世界观随行动展开）",
+    "suspenseDesign": "悬疑部署（身份代持/消失回归/揭示次序，写具体）",
+    "positioning": "类型定位（无敌流/升级流/群像……）",
+    "hookSequence": "读者钩子排序：先被什么吸引，再被什么吊住"
+  },
+  "worldEcology": {
+    "factions": [ { "name": "势力名", "backing": "背后的母题/神明/理念", "dyingProof": "它如何证明世界在坏掉" } ],
+    "worldDecayEvidence": "世界濒临崩溃的可见证据（场景级）",
+    "saviorDemand": "谁需要救世主、为什么（神明/民众/反派各自的口径）",
+    "routeMap": "整体路线：开局→锚点→反派立威→原因回收→多势力分卷→终局对话"
+  }
+}
+硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
+- factions 每个势力必须有 backing 母题与 dyingProof（不许只写名字）。
+- routeMap 必须引用 road 与 sellingPoint.manifestation。`
+}
+
+export function buildTuningUserPrompt(opts: {
+  seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; elements: string[]
+}): string {
+  return `种子：${opts.seedSentence}
+题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}
+故事元素：${opts.elements.join('、')}
+
+请按追问纪律产出定调文档 JSON。`
+}
+
+/** 定调文档注入块（圣经/canon 的不可推翻锚）。 */
+export function formatTuningForPrompt(tuning: unknown): string {
+  if (!tuning) return ''
+  return `\n【定调文档（全书不可推翻的创作锚，设定圣经与 canon 都必须服从）】\n${JSON.stringify(tuning, null, 2)}\n`
+}
