@@ -118,7 +118,8 @@ import {
   buildCanonSystemPrompt, buildCanonUserPrompt,
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
   buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt,
-  buildCanonCoreSystemPrompt, buildCanonCoreUserPrompt, buildCanonDarkSystemPrompt, buildCanonDarkUserPrompt
+  buildCanonCoreSystemPrompt, buildCanonCoreUserPrompt, buildCanonDarkSystemPrompt, buildCanonDarkUserPrompt,
+  buildVolumeCanonSystemPrompt, buildVolumeCanonUserPrompt
 } from '@/prompts/agents/canon'
 import {
   buildGrillCanonSystemPrompt, buildGrillCanonUserPrompt,
@@ -324,6 +325,8 @@ export interface AutoNovelState {
   // ★ 故事 canon（权威事实层）
   /** 定调文档（G7.5：全书不可推翻的创作锚，圣经/canon 之前定稿） */
   tuning: TuningDoc | null
+  /** G7.7 期2：各卷暗线滚动补充（coreCanon 骨架 + 每卷开写前滚动生成） */
+  volumeCanons: Record<number, { darkLineAdditions: any[]; foreshadowPlan: any[] }>
   canon: StoryCanon | null
   canonStatus: StoryStatus   // 角色状态（位置/存亡），人物状态唯一来源（洞5）
   canonActions: ChapterAction[]   // 行动逻辑表（批二）：每章重要行动流水，镜像到 story_actions.json
@@ -373,6 +376,7 @@ function createInitialState(): AutoNovelState {
     currentVolumeIndex: 0,
     worldState: null,
     tuning: null,
+    volumeCanons: {},
     canon: null,
     canonStatus: {},
     canonActions: [],
@@ -688,6 +692,48 @@ async function saveAuthoredSetting(prose: string): Promise<void> {
  * 一句话 → 世界规则 / 人物 / 派系 / 物品 / 连续性 / 时间线。
  * 失败会抛异常让上层进入 error 分支（bible 是后续 chronicler 的关键依赖）。
  */
+/** G7.7 期2：当前卷的有效 canon = coreCanon + 本卷滚动补充（暗线层）。 */
+function effectiveCanon(volumeIndex: number): StoryCanon | null {
+  const canon = state.value.canon
+  if (!canon) return null
+  const sup = (state.value.volumeCanons || {})[volumeIndex]
+  if (!sup) return canon
+  return {
+    ...canon,
+    darkLine: [...(canon.darkLine || []), ...(sup.darkLineAdditions || [])],
+    foreshadowPlan: [...(canon.foreshadowPlan || []), ...(sup.foreshadowPlan || [])]
+  }
+}
+
+/** G7.7 期2：卷开写前滚动生成本卷暗线补充（失败降级：只用 coreCanon，不挡管线）。 */
+async function buildVolumeCanon(volumeIndex: number, volume: LongVolume): Promise<void> {
+  const canon = state.value.canon
+  if (!canon) return
+  if ((state.value.volumeCanons || {})[volumeIndex]) return
+  try {
+    streamClient.reset()
+    const r = await streamClient.invokeStream('Architect', {
+      system: buildVolumeCanonSystemPrompt(),
+      messages: [{ role: 'user', content: buildVolumeCanonUserPrompt({
+        volumeTitle: volume.title, volumeNumber: volumeIndex + 1,
+        volumeOutline: JSON.stringify({ opening: volume.opening, midpoint: volume.midpoint, climax: volume.climax, arcState: volume.arcState, hiddenBeat: volume.hiddenBeat, segments: volume.segments }),
+        coreCanonJson: JSON.stringify({ protagonist: canon.protagonist, mysteries: canon.mysteries, endingPlan: canon.endingPlan, brightLine: canon.brightLine, darkLine: (canon.darkLine || []).map(d => ({ id: d.id, truth: d.truth, revealBy: d.revealBy })) }, null, 2)
+      }) }],
+      temperature: 0.6, maxTokens: 16384
+    }, 300_000, 'auto-volume-canon')
+    if (!r.success) throw new Error(r.error || '卷级补充调用失败')
+    const cleaned = filterThinkingContent(r.content)
+    let parsed = extractJsonFromText(cleaned) as any
+    if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
+    const darkLineAdditions = Array.isArray((parsed as any)?.darkLineAdditions) ? (parsed as any).darkLineAdditions : []
+    const foreshadowPlan = Array.isArray((parsed as any)?.foreshadowPlan) ? (parsed as any).foreshadowPlan : []
+    state.value.volumeCanons = { ...(state.value.volumeCanons || {}), [volumeIndex]: { darkLineAdditions, foreshadowPlan } }
+    pushLog(`第 ${volumeIndex + 1} 卷暗线滚动补充：新增暗线 ${darkLineAdditions.length} 条、伏笔 ${foreshadowPlan.length} 条`)
+  } catch (e: any) {
+    pushLog(`第 ${volumeIndex + 1} 卷暗线滚动补充失败（降级只用 coreCanon）：${(e?.message || e).slice(0, 80)}`)
+  }
+}
+
 /** G7.5：元素提取 → 五问定调 → 定调文档（违规带反馈重试一次）。 */
 async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
   // 元素提取（小调用，失败降级用种子前 6 词）
@@ -1141,7 +1187,7 @@ async function callVolumeExpansion(
         : undefined,
       pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined,
       // 明暗线期 2：本章暗线切片由程序从暗线书切出（不走模型，truth/readerBlind 不进）
-      darkSlice: buildDarkSlice(state.value.canon, volumes, volumeIndex, j, target.chapters_target) || undefined
+      darkSlice: buildDarkSlice(effectiveCanon(volumeIndex), volumes, volumeIndex, j, target.chapters_target) || undefined
     }
   })
 }
@@ -2915,6 +2961,7 @@ async function runPipeline() {
           await persistState()
           pushLog(`长篇：展开第 ${loc.volumeIndex + 1} 卷《${currentVolume.title}》的章纲（${currentVolume.chapters_target} 章）…`)
           try {
+            await buildVolumeCanon(loc.volumeIndex, currentVolume)
             const lastCh = state.value.chapters[state.value.chapters.length - 1]
             // 摘要 + 结尾原文都给：只给 140 字摘要时，新卷首章会把上一卷末章
             // 的钩子场景静默跳过（实测 ch70→71 跳过了承诺给厄瑞斯的真相对话）
@@ -3128,7 +3175,7 @@ async function runPipeline() {
         // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
         const leakLoc = locateVolume(i)
         const leakVol = state.value.volumes[leakLoc.volumeIndex]
-        const maskLeaks = findMaskLeaks(written.body, state.value.canon, state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)
+        const maskLeaks = findMaskLeaks(written.body, effectiveCanon(leakLoc.volumeIndex), state.value.volumes, leakLoc.volumeIndex, leakLoc.positionInVolume, leakVol?.chapters?.length || leakVol?.chapters_target || 0)
         trackProgramGate('maskLeak', maskLeaks.length)
         for (const leak of maskLeaks) pushLog(`第${i + 1}章遮罩泄露⚠ 暗线不可见侧片段「${leak}」出现在正文`)
         pushLog(`第${i + 1}章完成（${countProseCharacters(written.body)}字，用时 ${Math.round(durMs / 1000)}s）`)

@@ -234,3 +234,40 @@ ${opts.coreCanonJson}
 请产出暗线层 JSON（darkLine/foreshadowPlan），交汇点与伏笔必须引用核心层 brightLine 的真实 id。
 硬性提醒：明线共 ${opts.segmentCount} 个段，**交汇点总数控制在约 ${opts.segmentCount} 个（宁少勿多）、每段被引用不超过 2 次、末段不堆积**；revealBy 卷号 ∈ [1, ${opts.targetVolumes}]，超出即无效。`
 }
+
+// ─── G7.7 期 2：volumeCanon 卷级滚动补充 ─────────────────────
+// coreCanon 一次定死全书骨架；每卷开写前滚动补充本卷的暗线/伏笔/弧细节——
+// 百万字级书不让 canon 一次性撑爆，也不让后卷暗线提前固化。
+
+/** 卷级补充：只产本卷新增的暗线事件与伏笔（不许推翻 coreCanon）。 */
+export function buildVolumeCanonSystemPrompt(): string {
+  return `你是长篇小说的暗线设计师，负责单卷的暗线滚动补充。给你全书核心 canon（骨架）与一卷的卷纲，
+你的任务：只为这一卷产出新增的暗线事件与本卷伏笔（全书的真相已在 coreCanon 定死，你只补充本卷如何埋）。
+输出：严格 JSON 对象，禁止 markdown，直接以 { 开头。schema：
+{
+  "darkLineAdditions": [ {
+    "id": "本卷新事件 id（D 开头加卷号，如 D2-1）",
+    "surface": "表面发生了什么（明线可见层）",
+    "truth": "底下的真相（必须与 coreCanon 既有真相一致，只许展开不许另造）",
+    "intersections": [ {"withSegment": "本卷明线弧段 id", "form": "直接碰撞|暗示|巧合伪装", "note": "露头形式"} ],
+    "mask": { "readerSees": "读者可见", "readerBlind": "读者不可见" },
+    "revealBy": "揭示卷（不得早于本卷）"
+  } ],
+  "foreshadowPlan": [ {
+    "content": "读者可见的线索细节",
+    "plantAt": "本卷弧段 id",
+    "payoffAt": "兑现弧段 id（须晚于 plantAt，可跨卷）",
+    "servesMystery": "服务的谜题原文（可空）"
+  } ]
+}
+硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
+- 不许推翻或重复 coreCanon 已有的暗线事件；只写本卷新增。
+- 本卷新增暗线 ≤6 条，每条至少一个交汇点且引用本卷弧段 id；伏笔 plantAt 必须在本卷。`
+}
+
+export function buildVolumeCanonUserPrompt(opts: {
+  volumeTitle: string; volumeNumber: number; volumeOutline: string; coreCanonJson: string
+}): string {
+  return `【本卷卷纲】\n第 ${opts.volumeNumber} 卷《${opts.volumeTitle}》：\n${opts.volumeOutline}\n\n【全书核心 canon（骨架，不可推翻）】\n${opts.coreCanonJson}\n\n请只产出本卷新增的 darkLineAdditions 与 foreshadowPlan。`
+}
