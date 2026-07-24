@@ -36,9 +36,18 @@ export function buildGrillCanonSystemPrompt(): string {
 七、明线书：弧段链是否相叠（N 段开局=N-1 段 result）？有没有"真空段"（四维无实质变化、目标与上段结果同义）？readerEvents 是否都是读者真能看见的事（不许把暗线真相写进 readerEvents）
 八、暗线书：每条事件的交汇点是否具体到"以什么形式露头"（不许只写"在此交汇"）？遮罩的 readerSees 是否会无意泄底（可见层里包含可反推出真相的关键信息）？终局条件是否每条都有暗线事件服务？
 九、定调兑现：canon 是否兑现定调文档——endingPlan.finalState 是否就是 road（不许漂）；主角卡的 secret/attributes 是否兑现 justification；至少一个能力/意象是否兑现 sellingPoint.manifestation（正文可调用的画面）；卷纲是否执行 narrativeStrategy（首卷锚点/反派立威章/揭示次序）；势力是否每个都有 backing 母题？没有定调文档时此支直接声明"无锚可验"并跳过。
-七、明线书：弧段链是否相叠（第 N 段开局 = 第 N-1 段 result）？有没有"真空段"（stateDelta 四维无实质变化、目标与上段结果同义换说法）？readerEvents 是否都是读者真能看见的事（把暗线真相写进 readerEvents = 泄底，记发现项）？
-八、暗线书：每条事件的交汇点是否具体到"以什么形式露头"（只写"在此交汇"不写形式 = 发现项）？遮罩的 readerSees 是否会无意泄底（可见层里包含可反推出真相的关键信息）？终局条件是否每条都有暗线事件的 servesCondition 服务？
 ${GRILL_RULES}`
+}
+
+/** 轻量拷问（默认）：逻辑自洽+读者体验两支——GLM 审查实证 9 支×3 轮是 token 黑洞，
+ *  结构问题程序校验已抓 80%，LLM 拷问的增量价值集中在动机合理与体验。 */
+export function buildGrillCanonLiteSystemPrompt(): string {
+  return `你是听雪庐拷问官，只问两支，别的一律不管：
+一、逻辑自洽：每个主要角色的 want/need/fear 能否推出他的 arc？动机与结局有无断档？反派 truePlan 与主角团是否天然对撞？配角是不是纯功能位？
+二、读者体验：按番茄读者的眼光，这套设定哪些段落会让人弃书（无聊/不合理/悬浮/没人味）？逐条指认。
+输出：严格 JSON，禁止 markdown，直接以 { 开头。
+{ "ok": true|false, "branches": [ {"branch":"分支名","verdict":"通过|有疑点","evidence":"一句"} ],
+  "issues": [ {"severity":"高|中|低","branch":"所属分支","where":"涉及处","problem":"一句话","fix":"建议"} ] }`
 }
 
 export function buildGrillCanonUserPrompt(canonJson: string, targetChapters: number): string {

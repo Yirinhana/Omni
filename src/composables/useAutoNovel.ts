@@ -123,8 +123,7 @@ import {
 } from '@/prompts/agents/canon'
 import {
   buildGrillCanonSystemPrompt, buildGrillCanonUserPrompt,
-  buildGrillOutlineSystemPrompt, buildGrillOutlineUserPrompt
-} from '@/prompts/agents/griller'
+  buildGrillOutlineSystemPrompt, buildGrillOutlineUserPrompt, buildGrillCanonLiteSystemPrompt } from '@/prompts/agents/griller'
 import {
   formatStudioBibleForPrompt,
   normalizeStudioBible,
@@ -1543,7 +1542,7 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
-      system: buildGrillCanonSystemPrompt(),
+      system: state.value.approvalMode === 'auto' ? buildGrillCanonLiteSystemPrompt() : buildGrillCanonSystemPrompt(),
       messages: [{ role: 'user', content: buildGrillCanonUserPrompt(JSON.stringify(canon, null, 2), targetChapters) }],
       temperature: 0.3, maxTokens: 6144
     }, 180_000, 'auto-canon-grill')
@@ -2409,12 +2408,14 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
       } else if (surface.wordCount < min) {
         evidence.push(`当前 ${surface.wordCount} 字，距下限还差至少 ${min - surface.wordCount} 字——给现有场景补动作、对话与感官细节，不许加新事件`)
       }
-      const redone = await invokeOnce(
-        `【终末联合返工·每项都必须通过】当前稿仍有：${issues.join('；')}。重写完整章节，剧情事件、人物动机、信息边界与章尾钩子保持不变；` +
-        `正文必须为 ${min}-${max} 字；叙述段通常用一两句自然完整的话，不得连续八段短碎句；删净“不是X而是Y”“不是X，是Y”及连排否定变体；` +
-        `未到揭示卷的谜底只能暗示，不能点破；章首不得复制上章结尾原句。${evidence.length ? '【实证】' + evidence.join('；') : ''}只输出正文和最后一行【摘要】。`,
-        'terminal'
-      )
+      // 碎句专道（v30 实证：让模型"重写"它会用同样的碎法再写一遍）——
+      // 有碎片化时指令改为"合并手术"：只准合并润色，不准重造段落，比自由重写成功率高
+      const reworkDirective = surface.rhythm.fragmented
+        ? `【节奏合并手术】当前稿最大问题是叙述段碎成十几个字一段（占比 ${Math.round(surface.rhythm.shortNarrativeRatio * 100)}%）。任务：把相邻的碎叙述段合并成自然完整的句段（每段 20-80 字、一段一个完整意思），只准合并与顺句，剧情事件、对白原句、人物动机、章尾钩子一字不许改，不许删除内容只许合并。${evidence.length ? '【最碎的段落示例，重点合并】' + evidence.join('；') : ''}其余要求：正文 ${min}-${max} 字；禁"不是X而是Y"及变体；未到期谜底只暗示；章首不复制上章原句。只输出正文和最后一行【摘要】。`
+        : `【终末联合返工·每项都必须通过】当前稿仍有：${issues.join('；')}。重写完整章节，剧情事件、人物动机、信息边界与章尾钩子保持不变；` +
+          `正文必须为 ${min}-${max} 字；叙述段通常用一两句自然完整的话，不得连续八段短碎句；删净“不是X而是Y”“不是X，是Y”及连排否定变体；` +
+          `未到揭示卷的谜底只能暗示，不能点破；章首不得复制上章结尾原句。${evidence.length ? '【实证】' + evidence.join('；') : ''}只输出正文和最后一行【摘要】。`
+      const redone = await invokeOnce(reworkDirective, 'terminal')
       const stripped = stripContrastFrames(redone.body)
       if (stripped.count) redone.body = stripped.text
       const nextSurface = assessChapterSurfaceQuality(redone.body, min, max)
