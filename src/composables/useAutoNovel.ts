@@ -94,6 +94,7 @@ import {
   type VolumePlotLineAudit
 } from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
+import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
 import {
   blockingMotivationIssues,
   motivationIssueScore,
@@ -718,7 +719,7 @@ async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
         system: buildTuningSystemPrompt(),
         messages: [{ role: 'user', content: buildTuningUserPrompt({
           seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
-          themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements
+          themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements, marketStyle: seed.marketStyle
         }) + (feedback ? String.fromCharCode(10, 10) + feedback : '') }],
         temperature: 0.6, maxTokens: 16384
       }, 300_000, 'auto-tuning')
@@ -2163,7 +2164,7 @@ ${chapter.darkSlice}`)
   const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
   if (motivationBlock) threeLayerParts.push(motivationBlock)
   const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''
-  const userMsg = canonPromptBlock(relevantText, true) + vpBlock + fsBlock + hlBlock + tlBlock + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  const userMsg = canonPromptBlock(relevantText, true) + vpBlock + fsBlock + hlBlock + tlBlock + buildStyleExemplarBlock() + String.fromCharCode(10, 10) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
