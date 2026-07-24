@@ -1495,7 +1495,15 @@ async function dispatchSubagent(role: string, task: string, context?: string): P
   let searchResults: string | undefined
   if (def.webSearch) {
     try {
-      const resp = await searchWeb(task, 5)
+      // 代搜查询升级（真机 v24：抽象任务词搜回来的全是市场调研方法论垃圾）——任务原文 + 网文域锚定双路并行
+      const queries = [task, `${task} 网文 番茄小说`]
+      const settled = await Promise.all(queries.map(q => searchWeb(q, 4).catch(() => null)))
+      const seen = new Set<string>()
+      const resp = { results: settled.flatMap(s => s?.results || []).filter(r => {
+        if (!r?.url || seen.has(r.url)) return false
+        seen.add(r.url)
+        return true
+      }).slice(0, 8) }
       const lines = resp.results.map((r, i) => `${i + 1}. ${r.title} — ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`)
       let firstPage = ''
       const top = resp.results[0]
