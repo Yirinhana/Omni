@@ -516,11 +516,34 @@ async fn call_minimax_stream(
     // DeepSeek thinking 可能持续数分钟无 content 输出，但 reasoning chunk 会持续到来
     // 只要 SSE 流有数据（包括 reasoning），这个计时器会被自动重置
     let chunk_timeout = std::time::Duration::from_secs(600);
+    // ★ 硬超时兜底（V28 实证：minimax 网络抖动 stream trickle，chunk 计时器被零星数据不断重置，
+    //   600s 永远到不了，管线死等整本书卡死）：
+    //   ① 硬总时限 1800s——合法大输出（65K tokens）也就十分钟级，1800s 到不了就是挂了；
+    //   ② 字节停滞 300s——chunk_timeout 的紧版，任何字节都算活性，300s 无新字节即死。
+    let stream_started = std::time::Instant::now();
+    let hard_total = std::time::Duration::from_secs(1800);
+    let stall_limit = std::time::Duration::from_secs(300);
+    let mut last_byte_at = std::time::Instant::now();
 
     loop {
-        let chunk_result = tokio::time::timeout(chunk_timeout, stream.next()).await;
+        let stall_left = stall_limit.saturating_sub(last_byte_at.elapsed());
+        let total_left = hard_total.saturating_sub(stream_started.elapsed());
+        let wait = std::cmp::min(chunk_timeout, std::cmp::min(stall_left, total_left));
+        let chunk_result = tokio::time::timeout(wait, stream.next()).await;
+        if chunk_result.is_err() {
+            // 超时到点：分辨是哪种死法，日志说清楚（前端重试/降级靠 error 触发）
+            let reason = if stream_started.elapsed() >= hard_total {
+                format!("[STREAM HARD TIMEOUT] 硬总时限 {:?} 到点，强制中止（trickle 挂死防护）, full_content_len={}", hard_total, full_content.len())
+            } else {
+                format!("[STREAM STALL] {:?} 无新字节，判定连接死亡, full_content_len={}", stall_limit, full_content.len())
+            };
+            write_stream_log(&reason);
+            stream_aborted = true;
+            break;
+        }
         match chunk_result {
             Ok(Some(Ok(chunk_data))) => {
+                last_byte_at = std::time::Instant::now();
                 byte_buffer.extend_from_slice(&chunk_data);
                 let text = drain_valid_utf8(&mut byte_buffer);
                 write_stream_log(&format!("[STREAM READ] {} bytes, {} lines", chunk_data.len(), text.lines().count()));
