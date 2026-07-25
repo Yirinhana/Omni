@@ -185,7 +185,7 @@ export type AutoPhase =
  * 'insufficient-balance' 是特殊的可恢复错误：不重试、不 mark chapter error、
  * 直接暂停整条管线让用户去充钱，回来点"继续"就能续跑。
  */
-export function classifyErrorKind(msg: string): 'insufficient-balance' | 'auth' | 'other' {
+export function classifyErrorKind(msg: string): 'insufficient-balance' | 'auth' | 'overloaded' | 'other' {
   const s = (msg || '').toLowerCase()
   // DeepSeek / OpenAI / MiniMax 常见余额相关关键词
   if (s.includes('insufficient_balance') || s.includes('insufficient balance')) return 'insufficient-balance'
@@ -196,6 +196,8 @@ export function classifyErrorKind(msg: string): 'insufficient-balance' | 'auth' 
   if (s.includes('subscription') && (s.includes('expired') || s.includes('过期'))) return 'insufficient-balance'
   // 认证问题（key 不对）—— 不是余额，也不该继续重试
   if (s.includes('401') || s.includes('unauthorized') || s.includes('invalid_api_key') || s.includes('invalid api key')) return 'auth'
+  // 临时性过载/限流（v33 实证：529 overloaded 两连挂直接杀书）——值得退避重试
+  if (s.includes('overloaded') || s.includes('529') || s.includes('429') || s.includes('rate_limit') || s.includes('负载较高') || s.includes('负载高')) return 'overloaded'
   return 'other'
 }
 
@@ -3058,7 +3060,15 @@ async function runPipeline() {
               } catch (e: any) {
                 expandErr = e?.message || String(e)
                 if (cancelRequested || stale()) break
-                if (classifyErrorKind(expandErr) !== 'other') throw e
+                const errKind = classifyErrorKind(expandErr)
+                if (errKind === 'overloaded') {
+                  // 临时过载退避续命（v33：529 两连挂直接杀书）——等 45s 再试一轮，最多两轮
+                  pushLog(`第 ${loc.volumeIndex + 1} 卷展开遇临时过载，45s 退避续命…`)
+                  await new Promise(r => setTimeout(r, 45_000))
+                  attempt--  // 过载轮不占 2 次预算
+                  continue
+                }
+                if (errKind !== 'other') throw e
                 pushLog(`第 ${loc.volumeIndex + 1} 卷展开第 ${attempt}/2 次失败：${expandErr}`)
               }
             }
