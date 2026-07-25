@@ -67,7 +67,7 @@
             <!-- 工具日志卡：note + tool 字段，现代 agent 日志（进行中/耗时/文件变更） -->
             <ToolLogCard v-else-if="m.role === 'note' && m.tool" :tool="m.tool" @delete="chat.removeMessage(m.id)" />
 
-            <div class="msg" :class="msgClass(m)" v-else>
+            <div class="msg" :class="msgClass(m)" :id="'msg-' + m.id" v-else>
               <div class="msg-label" v-if="m.role === 'assistant'">
                 <span class="label-dot"></span>
                 砚秋
@@ -145,6 +145,21 @@
             </div>
           </div>
           </template>
+        </div>
+
+        <!-- G11·OpenWorker 待批准收件箱：涉及后果的请求集中停靠（不再只是会刷走的气泡） -->
+        <div class="approval-inbox" v-if="inboxItems.length">
+          <button class="inbox-toggle" @click="inboxOpen = !inboxOpen">
+            待批准 {{ inboxItems.length }} 项 {{ inboxOpen ? '▲' : '▼' }}
+          </button>
+          <div v-if="inboxOpen" class="inbox-list">
+            <button
+              v-for="item in inboxItems"
+              :key="item.id"
+              class="inbox-item"
+              @click="scrollToMessage(item.id)"
+            >{{ item.text }}</button>
+          </div>
         </div>
 
         <!-- 活跃工作单：钉在对话框上方固定位置（像常驻 todo，随勾单实时更新，不随聊天滚走） -->
@@ -432,6 +447,31 @@ function worldStateToText(ws: unknown): string {
 
 const auto = useAutoNovel()
 const chat = useAgentChat()
+
+// G11 待批准收件箱：会过期的请求集中停靠（聊天气泡会刷走，收件箱不会）
+const inboxOpen = ref(true)
+const inboxItems = computed(() => {
+  const items: Array<{ id: string; text: string }> = []
+  if (chat.pendingSeed.value) items.push({ id: 'pending-seed', text: '新书种子待确认发车' })
+  const msgs = chat.messages.value
+  for (let i = msgs.length - 1; i >= 0 && items.length < 8; i--) {
+    const m = msgs[i]
+    if ((m.role === 'assistant' || m.role === 'note') && m.options?.length) {
+      const first = (m.text || '').replace(/\s+/g, ' ').slice(0, 40)
+      items.push({ id: m.id, text: `${first}（${m.options.length} 个选项）` })
+    }
+  }
+  return items
+})
+function scrollToMessage(id: string) {
+  if (id === 'pending-seed') {
+    const el = document.querySelector('.embed-card-footer, [class*=seed]')
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    return
+  }
+  const el = document.getElementById('msg-' + id)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
 const factoryConfig = useFactoryConfigStore()
 const projectStore = useProjectStore()
 const state = auto.state
@@ -1506,6 +1546,19 @@ onUnmounted(() => {
   color: var(--text);
   white-space: pre-wrap;
 }
+
+/* G11 待批准收件箱 */
+.approval-inbox { border-top: 1px solid var(--border); padding: 4px 16px; }
+.inbox-toggle {
+  width: 100%; text-align: left; font-size: 11px; color: var(--warning);
+  background: none; border: none; cursor: pointer; padding: 2px 0;
+}
+.inbox-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px; max-height: 160px; overflow-y: auto; }
+.inbox-item {
+  text-align: left; font-size: 12px; padding: 5px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: transparent; cursor: pointer; color: var(--text);
+}
+.inbox-item:hover { border-color: var(--accent); }
 
 /* Input area — floating capsule card */
 /* 活跃工作单固定面板：钉在输入框上方，顶部墨线与聊天分隔，限高可滚 */
