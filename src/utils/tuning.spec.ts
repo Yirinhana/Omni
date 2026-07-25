@@ -110,4 +110,28 @@ describe('checkTuningDoc 核心元素移除测试', () => {
     const doc = makeDoc({ elements: ['灰烬', '番茄无敌流爽文', '开篇即爽', '战斗干脆'] })
     expect(checkTuningDoc(doc)).toEqual([])
   })
+
+  it('契约类调性标签同样跳过（真机 v38：无cp/独狼误杀定调）', () => {
+    const doc = makeDoc({ elements: ['灰烬', '无cp', '独狼'] })
+    expect(checkTuningDoc(doc)).toEqual([])
+  })
+})
+
+describe('coerceTuningDoc 元素清单修剪', () => {
+  it('定调师自给的 elements 优先于提取层粗筛（真机 v38：提取层混进调性标签删不掉）', async () => {
+    const { coerceTuningDoc } = await import('./tuning')
+    const raw = { ...makeDoc(), elements: ['灰烬'] }
+    const doc = coerceTuningDoc(raw, ['灰烬', '无cp', '独狼'])!
+    expect(doc.elements).toEqual(['灰烬'])
+  })
+
+  it('模型没给/给空 elements 时回退到提取层清单', async () => {
+    const { coerceTuningDoc } = await import('./tuning')
+    const raw = { ...makeDoc() }
+    delete (raw as any).elements
+    const doc = coerceTuningDoc(raw, ['灰烬', '幽灵船长'])!
+    expect(doc.elements).toEqual(['灰烬', '幽灵船长'])
+    const doc2 = coerceTuningDoc({ ...makeDoc(), elements: [] }, ['灰烬'])!
+    expect(doc2.elements).toEqual(['灰烬'])
+  })
 })

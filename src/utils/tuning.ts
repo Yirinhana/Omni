@@ -42,8 +42,14 @@ export function coerceTuningDoc(raw: any, elements: string[]): TuningDoc | null 
   const sp = raw.sellingPoint && typeof raw.sellingPoint === 'object' ? raw.sellingPoint : {}
   const ns = raw.narrativeStrategy && typeof raw.narrativeStrategy === 'object' ? raw.narrativeStrategy : {}
   const we = raw.worldEcology && typeof raw.worldEcology === 'object' ? raw.worldEcology : {}
+  // 定调师自修剪的驱动器清单优先（它有权把调性标签/装饰从提取粗筛里剔除——真机 v38：
+  // 提取层屡把「无cp」「独狼」抽进 elements，定调想删删不掉，移除测试判死杀书）；
+  // 模型没给/给空才回退到提取层的原始清单。
+  const pruned = Array.isArray(raw.elements)
+    ? raw.elements.map((e: any) => String(e || '').trim()).filter(Boolean)
+    : []
   return {
-    elements,
+    elements: pruned.length ? pruned : elements,
     road: String(raw.road || ''),
     justification: String(raw.justification || ''),
     sellingPoint: {
@@ -113,13 +119,13 @@ function elementSlices(element: string): string[] {
 }
 
 /** 调性/平台标签词表：这些是写法约束不是故事驱动器，移除测试跳过它们。 */
-const STYLE_TAG_PATTERNS = ['番茄', '起点', '爽文', '无敌流', '升级流', '系统流', '开篇即爽', '快节奏', '慢热', '战斗干脆', '有脑', '无脑', '圣母', '慢节奏', '流爽']
+const STYLE_TAG_PATTERNS = ['番茄', '起点', '爽文', '无敌流', '升级流', '系统流', '开篇即爽', '快节奏', '慢热', '战斗干脆', '有脑', '无脑', '圣母', '慢节奏', '流爽', '无cp', '独狼', '大女主', '无女主', '单女主', '群像']
 
 /** 判断元素是否为调性/平台标签（命中词表即视为写法约束，不参与移除测试）。 */
 export function isStyleTag(element: string): boolean {
-  const e = (element || '').trim()
+  const e = (element || '').trim().toLowerCase()
   if (!e) return false
-  return STYLE_TAG_PATTERNS.some(p => e.includes(p))
+  return STYLE_TAG_PATTERNS.some(p => e.includes(p.toLowerCase()))
 }
 
 /** 定调校验：五问必须齐全、势力必须有母题、卖点必须具现。返回违规列表（空=全过）。
