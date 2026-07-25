@@ -95,6 +95,7 @@ import {
 } from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
+import { mergeFragmentedParagraphs, fragmentationStats } from '@/utils/paragraphMerger'
 import {
   blockingMotivationIssues,
   motivationIssueScore,
@@ -2303,6 +2304,15 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
     body = body.replace(/^#{1,4}\s+[^\n]*\n+/, '').trim()
     // 卷末章模型爱写"第X卷《…》完。"——绕过了完结标记禁令，剥掉
     body = body.replace(/\n+第[〇零一二三四五六七八九十百0-9]{1,4}卷[^\n]{0,30}完[。.！]?\s*$/, '').trim()
+    // 碎段确定性合并（v30/v31b 实测：prompt 与返工都管不住 v4-flash 的碎段习惯——程序兜底）：
+    // 碎叙述占比超三成才动手，干净稿不动一个字
+    const fragBefore = fragmentationStats(body, 20)
+    if (fragBefore.fragRatio > 0.3 && fragBefore.narrativeParas >= 20) {
+      const merged = mergeFragmentedParagraphs(body, 20, 60)
+      const fragAfter = fragmentationStats(merged, 20)
+      pushLog(`碎段合并器：≤20字碎叙述 ${fragBefore.fragParas} 段 → ${fragAfter.fragParas} 段（对白/长段未动）`)
+      body = merged
+    }
     const bodyWords = countProseCharacters(body)
     if (!body || bodyWords < 300) {
       throw new Error(`史官输出过短（${bodyWords}字），疑似失败`)
