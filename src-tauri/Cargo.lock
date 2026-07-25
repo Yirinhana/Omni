@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "omni-factory"
-version = "0.27.2"
+version = "0.27.3"
 dependencies = [
  "bytes",
  "chrono",
