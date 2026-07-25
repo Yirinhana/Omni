@@ -7,7 +7,7 @@
 // 状态存 `auto_novel_state.json`，任意时刻关闭应用/切页都能续跑。
 
 import { ref, computed, readonly } from 'vue'
-import { installBookFileMapping, setCurrentBookId, migrateFlatStateToBook } from '@/utils/bookPaths'
+import { installBookFileMapping, setCurrentBookId, getCurrentBookId, migrateFlatStateToBook } from '@/utils/bookPaths'
 
 // G8 期1：按书分文件（books/<bookId>/ 承载管线私有状态；全局资产不动）
 installBookFileMapping()
@@ -18,7 +18,7 @@ import { salvageCanonSections } from '@/utils/canonSalvage'
 import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { buildElementExtractSystemPrompt, buildElementExtractUserPrompt, buildTuningSystemPrompt, buildTuningUserPrompt, formatTuningForPrompt } from '@/prompts/agents/tuning'
 import { coerceTuningDoc, checkTuningDoc, type TuningDoc } from '@/utils/tuning'
-import { readSharedFile, writeSharedFile } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, listSharedDirs } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
@@ -3612,6 +3612,51 @@ export function useAutoNovel() {
     void runPipeline()
   }
 
+  /** G8 期2：任务注册表——books/ 下所有书的管线状态摘要（任务面板数据源）。 */
+  async function listPipelineTasks(): Promise<Array<{ id: string; title: string; phase: string; chapters: number; totalChapters: number; updatedAt: string }>> {
+    const dirs = await listSharedDirs('books')
+    const out: Array<{ id: string; title: string; phase: string; chapters: number; totalChapters: number; updatedAt: string }> = []
+    for (const id of dirs) {
+      try {
+        const parsed = JSON.parse(await readSharedFile(`books/${id}/auto_novel_state.json`))
+        out.push({
+          id,
+          title: parsed?.outline?.title || parsed?.seed?.title || '(未定名)',
+          phase: parsed?.phase || 'unknown',
+          chapters: Array.isArray(parsed?.chapters) ? parsed.chapters.length : 0,
+          totalChapters: parsed?.totalChapters || 0,
+          updatedAt: parsed?.startedAt || ''
+        })
+      } catch { /* 无状态文件的书跳过 */ }
+    }
+    // 当前书可能还没落 books/（新书起手前），补进来
+    const cur = state.value
+    if (cur.seed && !out.some(t => t.id === getCurrentBookId())) {
+      out.unshift({
+        id: getCurrentBookId() || 'current',
+        title: cur.outline?.title || cur.seed?.title || '(未定名)',
+        phase: cur.phase,
+        chapters: cur.chapters.length,
+        totalChapters: cur.totalChapters,
+        updatedAt: cur.startedAt
+      })
+    }
+    return out
+  }
+
+  /** G8 期2：切换写作任务（跑批中拒绝——先暂停或等当前章写完；状态按书落盘互不覆盖）。 */
+  async function switchPipelineBook(bookId: string): Promise<{ ok: boolean; message: string }> {
+    if (running.value || isRunning.value) return { ok: false, message: '当前书还在写——先暂停或等当前章写完再切任务' }
+    if (bookId === getCurrentBookId()) return { ok: true, message: '已在这本书上' }
+    await persistState()
+    setCurrentBookId(bookId)
+    state.value = createInitialState()
+    await loadPersistedState()
+    const s = state.value
+    if (!s.seed) return { ok: false, message: `这本书没有可恢复的进度（books/${bookId}/ 下没有状态文件）` }
+    return { ok: true, message: `已切到《${s.outline?.title || s.seed?.title || bookId}》（${s.phase}，第 ${s.chapters.length}/${s.totalChapters} 章）` }
+  }
+
   async function resume() {
     if (!state.value.seed) return
     const pendingScope = pendingDecisionScopeForPhase()
@@ -3935,6 +3980,8 @@ export function useAutoNovel() {
     canStart,
     canResume,
     etaSeconds,
+    listPipelineTasks,
+    switchPipelineBook,
     loadPersistedState,
     start,
     resume,

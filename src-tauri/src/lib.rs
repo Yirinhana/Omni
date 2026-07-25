@@ -82,6 +82,7 @@ pub fn run() {
             llm::cancel_llm_stream,
             state::read_shared_file,
             state::write_shared_file,
+            state::list_shared_dirs,
             state::open_shared_workspace,
             state::reveal_shared_file,
             state::write_binary_shared_file,

@@ -105,6 +105,12 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { enabled: { type: 'boolean' } },
     required: ['enabled']
   }),
+  tool('list_tasks', '列出所有写作任务（各书的相位与进度）。', { type: 'object', properties: {} }),
+  tool('switch_book', '切换到另一本写作任务（当前书需已暂停）。', {
+    type: 'object',
+    properties: { id: { type: 'string', description: 'books/ 下的书 id（list_tasks 可见）' } },
+    required: ['id']
+  }),
   tool('reverse_import', '逆向拆书：把一本已有小说（藏本里的书名）拆成结构化设定资产（角色卡/谜题/反派/世界规则），供续写或学习。', {
     type: 'object',
     properties: { title: { type: 'string', description: '要拆的书名（藏本中的书）' } },

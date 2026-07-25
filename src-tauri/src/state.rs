@@ -125,6 +125,29 @@ pub async fn write_shared_file(filename: String, content: String) -> Result<(), 
 }
 
 #[tauri::command]
+pub async fn list_shared_dirs(dirname: String) -> Result<Vec<String>, String> {
+    let path = shared_workspace_path(Some(&dirname))?;
+    let mut out = Vec::new();
+    let mut entries = match tokio::fs::read_dir(&path).await {
+        Ok(e) => e,
+        Err(_) => return Ok(out),
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let ft = match entry.file_type().await {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        if ft.is_dir() {
+            if let Some(name) = entry.file_name().to_str() {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+#[tauri::command]
 pub async fn write_binary_shared_file(filename: String, data: Vec<u8>) -> Result<(), String> {
     let path = shared_workspace_path(Some(&filename))?;
     atomic_write(&path, data).await

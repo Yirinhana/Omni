@@ -51,6 +51,25 @@
       <span>拷问质量门：未闭环高危 {{ unresolvedGrillHigh }} 处。{{ state.approvalMode === 'auto' ? '完全访问已继续，风险会保留到复核闭环。' : '当前停靠，需审阅后再继续。' }}</span>
     </div>
 
+    <!-- G8 期2 写作任务面板：多书任务一览，点按切换（跑批中锁定） -->
+    <div class="task-panel" v-if="pipelineTasks.length > 0">
+      <button class="task-panel-toggle" @click="taskPanelOpen = !taskPanelOpen">
+        写作任务 {{ pipelineTasks.length }} {{ taskPanelOpen ? '▲' : '▼' }}
+      </button>
+      <div v-if="taskPanelOpen" class="task-list">
+        <button
+          v-for="t in pipelineTasks"
+          :key="t.id"
+          class="task-item"
+          :class="{ active: t.id === currentBookId(), disabled: auto.isRunning.value && t.id !== currentBookId() }"
+          @click="switchTask(t.id)"
+        >
+          <span class="task-title">《{{ t.title }}》</span>
+          <span class="task-meta">{{ t.phase }} · {{ t.chapters }}/{{ t.totalChapters }}章</span>
+        </button>
+      </div>
+    </div>
+
     <div class="body-row">
       <!-- Center: chat column -->
       <div class="chat-col">
@@ -447,6 +466,24 @@ function worldStateToText(ws: unknown): string {
 
 const auto = useAutoNovel()
 const chat = useAgentChat()
+
+// G8 期2 写作任务面板（每 15s 刷新一次，切书后立刷）
+const pipelineTasks = ref<Array<{ id: string; title: string; phase: string; chapters: number; totalChapters: number }>>([])
+const taskPanelOpen = ref(true)
+
+async function refreshPipelineTasks() {
+  try {
+    pipelineTasks.value = await auto.listPipelineTasks()
+  } catch { pipelineTasks.value = [] }
+}
+async function switchTask(id: string) {
+  if (auto.isRunning.value) return
+  const r = await auto.switchPipelineBook(id)
+  if (!r.ok) { alert(r.message); return }
+  await refreshPipelineTasks()
+}
+setInterval(refreshPipelineTasks, 15_000)
+void refreshPipelineTasks()
 
 // G11 待批准收件箱：会过期的请求集中停靠（聊天气泡会刷走，收件箱不会）
 const inboxOpen = ref(true)
@@ -1093,6 +1130,23 @@ onUnmounted(() => {
 }
 .progress-pct { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.02em; }
 .cost-chip { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); letter-spacing: 0.02em; }
+/* G8 期2 写作任务面板 */
+.task-panel { border-top: 1px solid var(--border); padding: 4px 16px; }
+.task-panel-toggle {
+  width: 100%; text-align: left; font-size: 11px; color: var(--text-muted);
+  background: none; border: none; cursor: pointer; padding: 2px 0;
+}
+.task-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px; max-height: 180px; overflow-y: auto; }
+.task-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 12px; padding: 5px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: transparent; cursor: pointer; color: var(--text);
+}
+.task-item:hover { border-color: var(--accent); }
+.task-item.active { border-color: var(--success); }
+.task-item.disabled { opacity: 0.5; cursor: not-allowed; }
+.task-meta { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+
 .pipeline-activity {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 24px; font-size: 12px;

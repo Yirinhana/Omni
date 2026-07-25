@@ -1039,6 +1039,8 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'schedule_task': return `定时写作（${String(a.time ?? '')}）`
     case 'list_schedules': return '列出定时任务'
     case 'cancel_schedule': return '取消定时任务'
+    case 'list_tasks': return '列出写作任务'
+    case 'switch_book': return '切换写作任务'
     case 'reverse_import': return '逆向拆书'
     case 'advance_pipeline': return '驾驶管线推进一步'
     case 'approve_canon': return '放行故事圣经'
@@ -1402,6 +1404,15 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     }
     case 'import_style':
       return await importStyle(String(a.path))
+    case 'list_tasks': {
+      const tasks = await ctl.listPipelineTasks()
+      if (!tasks.length) return { observation: '当前没有写作任务' }
+      return { observation: `写作任务 ${tasks.length} 个：${String.fromCharCode(10)}${tasks.map(t => `- [${t.id}]《${t.title}》 ${t.phase}（${t.chapters}/${t.totalChapters} 章）`).join(String.fromCharCode(10))}` }
+    }
+    case 'switch_book': {
+      const r = await ctl.switchPipelineBook(String(a.id))
+      return { observation: r.message }
+    }
     case 'reverse_import':
       return await reverseImportBook(String(a.title || ''))
     case 'import_skill':

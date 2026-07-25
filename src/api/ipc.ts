@@ -101,6 +101,10 @@ export async function writeSharedFile(filename: string, content: string): Promis
   await invoke('write_shared_file', { filename: mapStateFile(filename), content })
 }
 
+export async function listSharedDirs(dirname: string): Promise<string[]> {
+  try { return await invoke<string[]>('list_shared_dirs', { dirname }) } catch { return [] }
+}
+
 export async function writeBinarySharedFile(filename: string, data: number[]): Promise<void> {
   await invoke('write_binary_shared_file', { filename, data })
 }

@@ -23,6 +23,8 @@ export type AgentActionName =
   | 'set_volume_review'
   | 'add_skill'
   | 'propose_skill_revision'
+  | 'list_tasks'
+  | 'switch_book'
   | 'reverse_import'
   | 'schedule_task'
   | 'list_schedules'
@@ -62,7 +64,7 @@ export const ACTION_NAMES: readonly string[] = [
   'set_seed', 'pause_pipeline', 'resume_pipeline', 'cancel_pipeline', 'advance_pipeline',
   'inject_viewpoint', 'remove_viewpoint', 'update_canon', 'author_setting', 'approve_canon',
   'approve_volume', 'update_volume_outline', 'set_volume_review',
-  'add_skill', 'propose_skill_revision', 'reverse_import', 'schedule_task', 'list_schedules', 'cancel_schedule', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
+  'add_skill', 'propose_skill_revision', 'list_tasks', 'switch_book', 'reverse_import', 'schedule_task', 'list_schedules', 'cancel_schedule', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
   'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop', 'dispatch_subagent'
 ]
@@ -250,6 +252,10 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       if (typeof args.content !== 'string' || !args.content.trim()) return 'propose_skill_revision 缺少 content（泛用规律正文）'
       return null
     }
+    case 'list_tasks':
+      return null
+    case 'switch_book':
+      return typeof args.id === 'string' && args.id.trim() ? null : 'switch_book 缺少 id（books/ 下的书 id）'
     case 'reverse_import':
       return typeof args.title === 'string' && args.title.trim() ? null : 'reverse_import 缺少 title（要拆的书名）'
     case 'schedule_task': {
