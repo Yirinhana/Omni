@@ -112,6 +112,16 @@ function elementSlices(element: string): string[] {
   return slices
 }
 
+/** 调性/平台标签词表：这些是写法约束不是故事驱动器，移除测试跳过它们。 */
+const STYLE_TAG_PATTERNS = ['番茄', '起点', '爽文', '无敌流', '升级流', '系统流', '开篇即爽', '快节奏', '慢热', '战斗干脆', '有脑', '无脑', '圣母', '慢节奏', '流爽']
+
+/** 判断元素是否为调性/平台标签（命中词表即视为写法约束，不参与移除测试）。 */
+export function isStyleTag(element: string): boolean {
+  const e = (element || '').trim()
+  if (!e) return false
+  return STYLE_TAG_PATTERNS.some(p => e.includes(p))
+}
+
 /** 定调校验：五问必须齐全、势力必须有母题、卖点必须具现。返回违规列表（空=全过）。
  *  另含三条 SK-FORGE 采纳校验：推托话术禁令、哲学命题式道路禁令、核心元素移除测试。 */
 export function checkTuningDoc(doc: TuningDoc): string[] {
@@ -145,8 +155,11 @@ export function checkTuningDoc(doc: TuningDoc): string[] {
   //     元素必须出现在 road/justification/sellingPoint.manifestation/routeMap 至少一处。
   //     弱校验初版：元素按 2-4 字滑窗切片做子串匹配（兼容近义改写时仍共享片段的情形），
   //     任一片段命中即算出现；切片法偏宽松（宁可放过），真装饰标签才抓得出来。
+  //     调性/平台标签不是故事驱动器（「番茄」「无敌流」「开篇即爽」这类），不参与移除测试——
+  //     它们约束写法不约束推导链（真机 v37：三个调性标签被判装饰标签，定调两次不达标杀书）。
   const haystack = [doc.road, doc.justification, doc.sellingPoint.manifestation, doc.worldEcology.routeMap].join('\n')
   for (const el of doc.elements) {
+    if (isStyleTag(el)) continue
     const slices = elementSlices(el)
     if (slices.length && !slices.some(s => haystack.includes(s))) {
       violations.push(`元素「${el}」是装饰标签：移除后推导链不受任何影响`)

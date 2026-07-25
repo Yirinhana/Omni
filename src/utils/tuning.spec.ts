@@ -105,4 +105,9 @@ describe('checkTuningDoc 核心元素移除测试', () => {
     // routeMap/road/manifestation 里也无"钥"字
     expect(checkTuningDoc(miss).some(s => s.includes('元素「钥」是装饰标签'))).toBe(true)
   })
+
+  it('调性/平台标签不参与移除测试（真机 v37：调性标签误杀定调）', () => {
+    const doc = makeDoc({ elements: ['灰烬', '番茄无敌流爽文', '开篇即爽', '战斗干脆'] })
+    expect(checkTuningDoc(doc)).toEqual([])
+  })
 })
