@@ -105,6 +105,11 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { enabled: { type: 'boolean' } },
     required: ['enabled']
   }),
+  tool('reverse_import', '逆向拆书：把一本已有小说（藏本里的书名）拆成结构化设定资产（角色卡/谜题/反派/世界规则），供续写或学习。', {
+    type: 'object',
+    properties: { title: { type: 'string', description: '要拆的书名（藏本中的书）' } },
+    required: ['title']
+  }),
   tool('schedule_task', '定时写作：设一个每天定时的写作任务（到点继续写当前书或同步 GitHub 私库）。', {
     type: 'object',
     properties: {

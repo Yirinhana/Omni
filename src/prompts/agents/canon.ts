@@ -271,3 +271,45 @@ export function buildVolumeCanonUserPrompt(opts: {
 }): string {
   return `【本卷卷纲】\n第 ${opts.volumeNumber} 卷《${opts.volumeTitle}》：\n${opts.volumeOutline}\n\n【全书核心 canon（骨架，不可推翻）】\n${opts.coreCanonJson}\n\n请只产出本卷新增的 darkLineAdditions 与 foreshadowPlan。`
 }
+
+// ─── 逆向导入：把已有小说拆成 canon 级资产（角色卡/谜题/反派/明暗线）──
+// 供续写与学习：拆出来的 canon 可经 authored 模式直接当新书的预载 canon。
+
+/** 逆向 canon：从章节正文反推设定（只产能看出来的，不许脑补）。 */
+export function buildReverseCanonSystemPrompt(): string {
+  return `你是长篇小说的设定考古学家。给你一本书的若干章节正文，你的任务是把它**逆向拆成结构化设定**，
+供后续续写或学习使用。
+纪律：
+一、只拆正文里看得见的东西（人物/身份/关系/能力/谜题/势力/世界规则）；看不见的留空，不许脑补。
+二、每条设定标"证据强度"：确凿（正文明说）/ 推断（多处暗示）/ 存疑（只有单点线索）。
+三、拆设定不拆文字——输出结构，不复述原文。
+输出：严格 JSON 对象，禁止 markdown，直接以 { 开头。schema：
+{
+  "protagonist": "主角名",
+  "cards": [ {
+    "name": "角色名", "aliases": [], "role": "major|secondary",
+    "gender": "性别（可空）", "appearance": "正文里的外貌线索一句",
+    "attributes": { "题材自适应身份/力量键值": "值" },
+    "personality": "从行为看性格一句", "speechStyle": "说话习惯（有样章证据才写）",
+    "relationships": [ {"who":"另一角色","as":"关系"} ],
+    "motivation": { "core": "动机一句", "root": "根源", "redLine": "底线（可空）", "evidence": "确凿|推断|存疑" },
+    "want": "表层想要什么", "need": "深层缺什么", "fear": "怕失去什么"
+  } ],
+  "villainPlan": { "who": "反派/对立面", "truePlan": "正文到目前揭示的计划", "publicCover": "对外伪装", "evidence": "确凿|推断|存疑" },
+  "mysteries": [ {"question":"未解谜题","answer":"正文已揭示的答案（没揭示写'未揭示'）","revealBy":"正文里已揭示的位置或'未揭示'"} ],
+  "worldRules": [ "正文可见的世界规则（题材规则/能力代价/禁忌）" ],
+  "styleNotes": "这本书的文风特征三句（句长/对白密度/节奏/腔调）"
+}
+硬规矩：
+- 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
+- 证据强度是硬要求：不许把"推断"写成"确凿"。`
+}
+
+export function buildReverseCanonUserPrompt(opts: { bookTitle: string; sampledChapters: string }): string {
+  return `书名：《${opts.bookTitle}》
+
+【抽样章节正文】
+${opts.sampledChapters}
+
+请按考古纪律输出逆向设定 JSON。`
+}

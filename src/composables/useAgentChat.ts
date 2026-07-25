@@ -4,7 +4,9 @@ import { synthesizeSeedFromText } from '@/utils/seedSynthesis'
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
+import { buildReverseCanonSystemPrompt, buildReverseCanonUserPrompt } from '@/prompts/agents/canon'
 import { parseSkillPackage, formatSkillPackage } from '@/utils/skillPackage'
+import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { loadSchedules, saveSchedules, makeSchedule, type ScheduleEntry } from '@/utils/scheduler'
 import { startScheduler } from './useScheduler'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
@@ -1037,6 +1039,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'schedule_task': return `定时写作（${String(a.time ?? '')}）`
     case 'list_schedules': return '列出定时任务'
     case 'cancel_schedule': return '取消定时任务'
+    case 'reverse_import': return '逆向拆书'
     case 'advance_pipeline': return '驾驶管线推进一步'
     case 'approve_canon': return '放行故事圣经'
     case 'update_canon': return '修改故事圣经'
@@ -1399,6 +1402,8 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     }
     case 'import_style':
       return await importStyle(String(a.path))
+    case 'reverse_import':
+      return await reverseImportBook(String(a.title || ''))
     case 'import_skill':
       return await importSkillFile(String(a.path), typeof a.name === 'string' ? a.name : undefined)
     case 'schedule_task': {
@@ -1727,6 +1732,51 @@ async function importStyleFromText(content: string): Promise<void> {
 }
 
 /** import_skill：读全文（超长截断）存为一条庐中技能。 */
+/** 逆向拆书：藏本 → 结构化设定资产（canon 级），存档到 books/reverse/ 并给"用它开新书"选项。 */
+async function reverseImportBook(title: string): Promise<ActionOutcome> {
+  const t = title.trim()
+  if (!t) return { observation: 'reverse_import 需要书名（藏本中的书）' }
+  let entry: any = null
+  try {
+    const index = JSON.parse(await readSharedFile('library_index.json'))
+    entry = (Array.isArray(index) ? index : []).find((e: any) => (e?.title || '').includes(t) || e?.id === t)
+  } catch { return { observation: '书库索引读取失败' } }
+  if (!entry?.file) return { observation: `藏本里没找到《${t}》（报一下书库里的书名我帮你对）` }
+  let chapters: Array<{ title?: string; content?: string }> = []
+  try {
+    const book = JSON.parse(await readSharedFile(entry.file))
+    chapters = Array.isArray(book?.chapters) ? book.chapters : []
+  } catch { return { observation: `《${entry.title || t}》正文读取失败` } }
+  if (!chapters.length) return { observation: `《${entry.title || t}》没有章节内容` }
+  // 抽样：首 2 + 中 1 + 末 2（控制体量，喂拆书官）
+  const pick = [...new Set([0, 1, Math.floor(chapters.length / 2), chapters.length - 2, chapters.length - 1].filter(i => i >= 0 && i < chapters.length))]
+  const sampled = pick.map(i => '=== 第' + (i + 1) + '章 ' + (chapters[i].title || '') + ' ===' + String.fromCharCode(10) + (chapters[i].content || '').slice(0, 3000)).join(String.fromCharCode(10, 10))
+  chatStream.reset()
+  const r = await chatStream.invokeStream('Architect', {
+    system: buildReverseCanonSystemPrompt(),
+    messages: [{ role: 'user', content: buildReverseCanonUserPrompt({ bookTitle: entry.title || t, sampledChapters: sampled }) }],
+    temperature: 0.4, maxTokens: 16384
+  }, 300_000, 'concierge')
+  if (!r.success) return { observation: `拆书官调用失败：${r.error || '未知错误'}` }
+  const cleaned = filterThinkingContent(r.content)
+  let parsed = extractJsonFromText(cleaned) as any
+  if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any).cards)) {
+    return { observation: '拆书官输出结构不符（重试一次通常就好）' }
+  }
+  const outName = `books/reverse/${(entry.title || t).replace(/[\/:*?"<>|]/g, '_').slice(0, 40)}.canon.json`
+  await writeSharedFile(outName, JSON.stringify(parsed, null, 2))
+  const cards = ((parsed as any).cards || []).map((c: any) => c.name).filter(Boolean)
+  const mysteries = ((parsed as any).mysteries || []).length
+  return {
+    observation: `《${entry.title || t}》已拆完（抽样 ${pick.length} 章）：角色卡 ${cards.length} 张（${cards.slice(0, 6).join('、')}）、谜题 ${mysteries} 条、反派计划 ${(parsed as any).villainPlan?.who ? '有' : '无'}、世界规则 ${(((parsed as any).worldRules) || []).length} 条。资产已存 ${outName}。`,
+    options: [
+      { label: '用它开新书（预载这份设定）', send: `用《${entry.title || t}》的逆向设定开新书` },
+      { label: '仅存档', send: '先存着，以后再说' }
+    ]
+  }
+}
+
 async function importSkillFile(path: string, name?: string): Promise<ActionOutcome> {
   let raw: string
   try {
