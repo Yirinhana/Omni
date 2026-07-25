@@ -55,4 +55,23 @@ describe('parseEmotionAudit', () => {
     const result = parseEmotionAudit(miss, chapter, 3)!
     expect(satisfactionTally(result)).toEqual({ declared: 1, delivered: 0 })
   })
+
+  it('证据全半角标点/空白差异经归一化后仍可采信（真机 v39：13/15 章因此全灭）', async () => {
+    const { explainEmotionAuditFailure } = await import('./emotionAuditResult')
+    const loose = JSON.parse(JSON.stringify(beatsJson))
+    // 正文是「陈望气得笑出声，抬手就掀了桌子。」——审计员引成半角+无标点版
+    loose.beats[1].evidence = '陈望气得笑出声 抬手就掀了桌子'
+    const result = parseEmotionAudit(loose, chapter, 3)
+    expect(result).not.toBeNull()
+  })
+
+  it('explain 给出具体失败拍与原因', async () => {
+    const { explainEmotionAuditFailure } = await import('./emotionAuditResult')
+    const fake = JSON.parse(JSON.stringify(beatsJson))
+    fake.beats[2].delivered = true
+    fake.beats[2].evidence = '一句正文里根本没有的话作证'
+    expect(parseEmotionAudit(fake, chapter, 3)).toBeNull()
+    expect(explainEmotionAuditFailure(fake, chapter, 3)).toContain('第 3 拍证据不在正文中')
+    expect(explainEmotionAuditFailure({ beats: [] }, chapter, 3)).toContain('拍数不符')
+  })
 })

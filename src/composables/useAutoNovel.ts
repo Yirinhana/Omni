@@ -99,7 +99,7 @@ import {
 } from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { buildEmotionAuditSystemPrompt, buildEmotionAuditUserPrompt } from '@/prompts/agents/emotionAudit'
-import { parseEmotionAudit, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
+import { parseEmotionAudit, explainEmotionAuditFailure, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
 import { checkEmotionFlatlines } from '@/utils/emotionPacing'
 import { scanInstructionPollution, collectCanonTerms } from '@/utils/instructionPollution'
 import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
@@ -2599,12 +2599,9 @@ async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChap
         maxTokens: 2048
       }, 120_000, 'auto-emotion-audit')
       if (!response.success) throw new Error(response.error || '情绪核销调用失败')
-      const parsed = parseEmotionAudit(
-        extractJsonFromText(filterThinkingContent(response.content)),
-        chapterText,
-        beats.length
-      )
-      if (!parsed) throw new Error('情绪核销结果结构无效或证据不在正文中')
+      const rawJson = extractJsonFromText(filterThinkingContent(response.content))
+      const parsed = parseEmotionAudit(rawJson, chapterText, beats.length)
+      if (!parsed) throw new Error(`情绪核销不可采信：${explainEmotionAuditFailure(rawJson, chapterText, beats.length)}`)
       trackProgramGate('emotionAudit', undeliveredBeats(parsed).length)
       return parsed
     } catch (error: any) {
