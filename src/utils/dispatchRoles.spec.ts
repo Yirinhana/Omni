@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { DISPATCH_ROLES, DISPATCH_ROLE_NAMES, isDispatchRole, buildDispatchUserMsg } from './dispatchRoles'
 
 describe('dispatchRoles 岗位定义', () => {
-  it('四个岗位齐备且字段完整', () => {
-    expect(DISPATCH_ROLE_NAMES.sort()).toEqual(['editor', 'polisher', 'scout', 'structor'].sort())
+  it('五个岗位齐备且字段完整（含拆书官）', () => {
+    expect(DISPATCH_ROLE_NAMES.sort()).toEqual(['decomposer', 'editor', 'polisher', 'scout', 'structor'].sort())
     for (const def of Object.values(DISPATCH_ROLES)) {
       expect(def.label).toBeTruthy()
       expect(def.modelRole).toBeTruthy()
