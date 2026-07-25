@@ -112,13 +112,17 @@ volumeCanon 卷前滚动：本卷角色弧细节/伏笔/暗线事件（每卷 �
 - 待做：写法资产化（特征池提取→启用/停用→绑定到书，并入 G7.9 飞轮范围，不单独立项）
 - 待做：逆向导入（把已有书拆成 canon 级资产：角色卡/明暗线/伏笔——供续写与学习，接拆书官链路）
 
-### G11 openwork 架构采纳（能力包化，07-25）
-对标 different-ai/openwork（Claude Cowork 开源替代）后采纳三层：
-- 期1（做）：NovGen 技能包格式（SKILL.md 风格：frontmatter name/description/version + 正文），
-  import_skill 直接吃；借 kb_push 的 GitHub 私库 style/ 目录做技能分发（文风范本/拷问规则/
-  方法论库跨机器跨人共享）
-- 期2（做）：岗位包化——拷问官/拆书官/精修规则做成可分发技能包
-- 期3（挂起，触发再做）：NovGen 管线暴露为 MCP 能力供外部 agent 调用——商业化阶段与 G8.5 同议
+### G11 OpenWorker 架构采纳（吴恩达 openworker，07-25 修正）
+误认 openwork 后的修正版（技能包 v0.21.0 已完成且方向兼容，保留）：
+- ✅ 技能包格式（v0.21.0）：SKILL.md 风格 frontmatter，import_skill 可吃
+- 期1（做）：定时写作自动化——每晚 N 章/每周一卷/完本自动 push 私库，
+  定时跑批带完整日志（OpenWorker automations 的网文版，百万字刚需）
+- 期2（做）：待批准收件箱——完全访问模式下涉及后果的动作（push/删除/覆盖）
+  集中停进收件箱视图，不再只是会刷走的聊天气泡（permissionRules 已有 ask，
+  缺集中视图）
+- 期3（做）：交付件面板——最近完本的书/技能报告/导出件集中可查
+  （"NovGen 交付的是书不是聊天"）
+- 挂起：25+ 办公连接器、MCP 客户端/暴露、组织权限体系（商业化阶段再议）
 
 ### G8 多书并行实施（G1-G7 完成后，且公子已过目设计稿）
 按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
