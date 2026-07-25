@@ -101,6 +101,7 @@ import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from
 import { buildEmotionAuditSystemPrompt, buildEmotionAuditUserPrompt } from '@/prompts/agents/emotionAudit'
 import { parseEmotionAudit, explainEmotionAuditFailure, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
 import { checkEmotionFlatlines } from '@/utils/emotionPacing'
+import { fixParagraphStyle } from '@/utils/paragraphStyle'
 import { scanInstructionPollution, collectCanonTerms } from '@/utils/instructionPollution'
 import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
 import { mergeFragmentedParagraphs, fragmentationStats, capEmDashes } from '@/utils/paragraphMerger'
@@ -3227,6 +3228,13 @@ async function runPipeline() {
               candidate.body = fix.corrected
               pushLog(`canonGuard 校正第 ${i + 1} 章 ${fix.changes.length} 处：${fix.changes.slice(0, 3).map(c => `${c.before}→${c.after}`).join('；')}`)
             }
+          }
+          // 段落文风确定性校正（公子实测 v39：prompt 里"一段一个句号/破折号≤2"没有牙齿，
+          // 史官不当回事——学 canonGuard，写完直接程序拆段、限量破折号，日志留痕）
+          const styleFix = fixParagraphStyle(candidate.body)
+          if (styleFix.splitParagraphs || styleFix.dashesRemoved) {
+            candidate.body = styleFix.fixed
+            pushLog(`段落文风校正第 ${i + 1} 章：拆多句号叙述段 ${styleFix.splitParagraphs} 处（+${styleFix.extraParagraphs} 段）、破折号限量替换 ${styleFix.dashesRemoved} 处`)
           }
           candidate = await enforceChapterMotivation(
             candidate,
