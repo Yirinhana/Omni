@@ -37,6 +37,7 @@ import {
 import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
+import { repairUnmatchedBracketsInJson } from '@/utils/jsonBracketRepair'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
@@ -1336,6 +1337,10 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     }
     if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
       parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
+    }
+    // 真机 v40：深层嵌套多发闭合括号（对象收 `}` 后多写 `]`），四层防线全灭——加括号配平层
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      parsed = extractJsonFromText(repairUnmatchedBracketsInJson(cleaned)) as any
     }
     if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
       const salvage = salvageCanonSections(cleaned)
