@@ -98,6 +98,10 @@ import {
   type VolumePlotLineAudit
 } from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
+import { buildEmotionAuditSystemPrompt, buildEmotionAuditUserPrompt } from '@/prompts/agents/emotionAudit'
+import { parseEmotionAudit, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
+import { checkEmotionFlatlines } from '@/utils/emotionPacing'
+import { scanInstructionPollution, collectCanonTerms } from '@/utils/instructionPollution'
 import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
 import { mergeFragmentedParagraphs, fragmentationStats, capEmDashes } from '@/utils/paragraphMerger'
 import {
@@ -351,6 +355,8 @@ export interface AutoNovelState {
   plotIntersectionLedger: PlotIntersectionLedgerEntry[]
   /** 每卷交汇露头/漏埋/提前揭遮的汇总，供砚秋卷报告直接读取。 */
   volumePlotLineAudits: VolumePlotLineAudit[]
+  /** 章级情绪落点核销汇总（G7.6 期2）：爽点声明/落地数与未兑现拍，供卷报直接读取。 */
+  emotionAudits: Array<{ chapterIndex: number; volumeNumber: number; declared: number; delivered: number; missedBeats: string[]; flatlines: number }>
   /** 拷问质量门报告：持久化供主界面、里程碑与后续技能效果报告读取。 */
   grillReports: Partial<Record<GrillScope, GrillGateReport>>
   /** 技能效果运行时计数。只存次数，不存隐藏真相文本。 */
@@ -398,6 +404,7 @@ function createInitialState(): AutoNovelState {
     endingConditions: [],
     plotIntersectionLedger: [],
     volumePlotLineAudits: [],
+    emotionAudits: [],
     grillReports: {},
     skillTelemetry: createSkillTelemetry(),
     skillReport: null,
@@ -501,6 +508,7 @@ async function loadPersistedState() {
         : [],
       plotIntersectionLedger: Array.isArray(parsed.plotIntersectionLedger) ? parsed.plotIntersectionLedger : [],
       volumePlotLineAudits: Array.isArray(parsed.volumePlotLineAudits) ? parsed.volumePlotLineAudits : [],
+      emotionAudits: Array.isArray(parsed.emotionAudits) ? parsed.emotionAudits : [],
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
       skillReport: parsed.skillReport && typeof parsed.skillReport === 'object' ? parsed.skillReport : null
@@ -2572,6 +2580,44 @@ async function auditChapterMotivation(
   return { ok: true, issues: [], degraded: true }
 }
 
+/**
+ * 章级情绪落点核销（G7.6 期2）：只核销不返工。
+ * 逐拍核对 beatSheet 声明的情绪目标是否在正文兑现（证据必须是正文原句），
+ * 爽点拍单独记；审计员自身失败降级跳过（红标，不杀书——与动机审计同款容忍）。
+ */
+async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChapter): Promise<EmotionAuditResult> {
+  const beats = chapter.beats || []
+  if (!beats.length) return { beats: [] }
+  let lastError = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      streamClient.reset()
+      const response = await streamClient.invokeStream('Auditor_Prime', {
+        system: buildEmotionAuditSystemPrompt(),
+        messages: [{ role: 'user', content: buildEmotionAuditUserPrompt({ chapterText, beats }) }],
+        temperature: 0.1,
+        maxTokens: 2048
+      }, 120_000, 'auto-emotion-audit')
+      if (!response.success) throw new Error(response.error || '情绪核销调用失败')
+      const parsed = parseEmotionAudit(
+        extractJsonFromText(filterThinkingContent(response.content)),
+        chapterText,
+        beats.length
+      )
+      if (!parsed) throw new Error('情绪核销结果结构无效或证据不在正文中')
+      trackProgramGate('emotionAudit', undeliveredBeats(parsed).length)
+      return parsed
+    } catch (error: any) {
+      lastError = error?.message || String(error)
+      if (cancelRequested || classifyErrorKind(lastError) !== 'other') throw error
+      pushLog(`情绪核销第 ${attempt}/2 次无法采信：${lastError}`)
+    }
+  }
+  trackProgramGate('emotionAudit', 0, true)
+  pushLog(`情绪核销两次无法采信，本章降级跳过核销（红标）：${lastError.slice(0, 80)}`)
+  return { beats: [], degraded: true }
+}
+
 async function enforceChapterMotivation(
   initial: { body: string; summary: string },
   chapter: AutoOutlineChapter,
@@ -3197,6 +3243,30 @@ async function runPipeline() {
             seed,
             state.value.currentVolumeIndex
           )
+          // G7.6 期2：情绪节奏红线（连续 800 字无情绪转折，程序弱信号，只红标不杀书）
+          const flatlines = checkEmotionFlatlines(candidate.body)
+          trackProgramGate('emotionFlatline', flatlines.length)
+          for (const f of flatlines) pushLog(`情绪节奏红线⚠ ${f}`)
+          // G7.6 期2：情绪落点核销（只核销不返工，未兑现拍与爽点落地数进卷报）
+          if (chapter.beats?.length) {
+            const emoAudit = await auditChapterEmotion(candidate.body, chapter)
+            if (!emoAudit.degraded && emoAudit.beats.length) {
+              const missed = undeliveredBeats(emoAudit)
+              for (const b of missed) {
+                pushLog(`情绪核销未兑现：第${b.index}拍 情绪=${b.emotion}${b.note ? `（${b.note}）` : ''}`)
+                if (b.satisfactionType) pushLog(`爽点未落地：第${b.index}拍 类型=${b.satisfactionType}`)
+              }
+              const tally = satisfactionTally(emoAudit)
+              state.value.emotionAudits.push({
+                chapterIndex: i + 1,
+                volumeNumber: state.value.currentVolumeIndex + 1,
+                declared: tally.declared,
+                delivered: tally.delivered,
+                missedBeats: missed.map(b => `第${b.index}拍 ${b.emotion}`),
+                flatlines: flatlines.length
+              })
+            }
+          }
           written = candidate
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break
@@ -3574,6 +3644,21 @@ export function useAutoNovel() {
       // 非 authored 的新书：无条件清掉所有 per-book 残留（authored 设定/圣经/世界状态/canon/
       // 状态/行动/成品），让新书从干净地基重建。start() 只用于开新书（续跑走 resume），无条件清
       // 是安全的——否则复用同一句种子开第二本时会顶着上一本残留写（Frankenstein，真机实测踩过）。
+      // 指令防上轮污染（SK-FORGE 采纳）：清旧 canon 前提取上本书专有名词，扫跨书常驻的技能书，
+      // 命中即提醒——技能顶着旧书人名进新书 prompt 是指令层污染（对话层清过，指令层此前没清）。
+      try {
+        const prevCanonRaw = await readSharedFile(CANON_FILE)
+        if (prevCanonRaw && prevCanonRaw.trim() && prevCanonRaw.trim() !== '{}') {
+          const prevTerms = collectCanonTerms(JSON.parse(prevCanonRaw) as StoryCanon)
+          if (prevTerms.length) {
+            const skillsRaw = await readSharedFile('agent_skills.json')
+            if (skillsRaw && skillsRaw.trim()) {
+              const hits = scanInstructionPollution(skillsRaw, prevTerms)
+              if (hits.length) pushLog(`指令污染提醒：技能书残留上一本书专有名词 ${hits.slice(0, 5).join('、')}，建议清理相关技能后再开新书`)
+            }
+          }
+        }
+      } catch { /* 扫描失败不拦截开书 */ }
       try {
         await writeSharedFile(AUTHORED_SETTING_FILE, '')
         await writeSharedFile('studio_bible.json', '{}')

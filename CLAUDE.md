@@ -120,11 +120,21 @@
 - **GitHub 对标采纳（07-24，v0.19.0）**：精修最小改动预算/拆书官 decomposer/
   采风扫榜模式/方法论知识库（钩子/反转/情绪弧/对白分工）——对标 AI-Novel-Writing-Assistant
   与 oh-story-claudecode；写法资产化并入 G7.9，逆向导入接拆书官链路（GOAL G10）。
-- **当前待办（最新，对齐 GOAL.md）**：G7.7 拆层期 2（volumeCanon 卷级滚动，期 1 已落 v0.12.0）→
-  G7.5 定调追问层（spec 已出，追问在设定文件之前——种子→元素→定调→圣经→canon）→
-  G7.6 爽感节奏引擎（beatSheet/爽点配额/信息密度闸）→ G7.8（拷问瘦身/滚动快照/文风模式层）→
-  G7.9 技能飞轮（批准制）→ G6 会话隔离排查 → G7 会话压缩策略 → G8 多书并行实施。
-  明暗线期 4 候选：核销 missed→自动补写。
+- **当前待办（最新，对齐 GOAL.md，2026-07-25 更新）**：核心清单已基本清完——G1-G5/G6/G7/G7.5（期1-3）/
+  G7.6（期1-2）/G7.7（两期）/G7.9/G8（期1-2）/G10（含逆向导入 v0.23.0）/G11（三期）/G12 全落。
+  **唯一剩的大件：G8 期3 多书真并发**（两条管线同时跑+并发闸≤2，设计稿在
+  `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md`）。
+  次级待办：G7.6 期3（beat 字数偏差校验/信息密度闸/章末钩程序校验/情绪核销不兑现→触发返工）、
+  G7.8（拷问瘦身/滚动快照/文风模式层）、明暗线期 4 候选（核销 missed→自动补写）。
+  挂起：G8.5 流程定义数据化、G11 MCP 暴露（商业化触发再做）。
+- **v0.27.0（2026-07-25）**：G7.6 期2 情绪落点核销（Auditor 逐拍核销 beatSheet 情绪兑现、
+  证据必须正文原句、爽点声明/落地数进 emotionAudits 卷报、连续 800 字无情绪转折程序红线
+  emotionPacing.ts、新程序闸 emotionAudit/emotionFlatline 进技能报告；只核销不返工）+
+  G12 SK-FORGE 四件（定调双轨推导纵向 Layer 0-3+横向三追问/核心元素移除测试进 checkTuningDoc/
+  拷问官第十支平台调性番茄四条/指令防上轮污染 instructionPollution.ts 扫 agent_skills.json）+
+  史官反AI味两条（禁频率化数字显科学/禁哲学命题式感慨）。
+  新文件：`src/prompts/agents/emotionAudit.ts`、`src/utils/emotionAuditResult.ts`、
+  `src/utils/emotionPacing.ts`、`src/utils/instructionPollution.ts`（各配 spec）。
 - **⚡ 2026-07-24 晚（Claude 会话，接 Kimi 卡住处续）**：
   - **v0.12.8 canon 交汇点密度收口（G7.7 拆层回归修复）**：V27 真书实测暴露拆层后暗线层
     独立生成、无密度上限/无卷数约束 → 交汇点暴涨（34 vs 正常约 11）、后置堆末章（B15 计划露头 7 个，

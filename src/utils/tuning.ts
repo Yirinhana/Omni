@@ -73,7 +73,47 @@ export function coerceTuningDoc(raw: any, elements: string[]): TuningDoc | null 
   }
 }
 
-/** 定调校验：五问必须齐全、势力必须有母题、卖点必须具现。返回违规列表（空=全过）。 */
+/** 把 doc 里所有字符串字段拍平成 [字段名, 值] 列表，供"全文级"校验扫。 */
+function flattenTuningStrings(doc: TuningDoc): Array<[string, string]> {
+  const out: Array<[string, string]> = [
+    ['road', doc.road],
+    ['justification', doc.justification],
+    ['sellingPoint.concept', doc.sellingPoint.concept],
+    ['sellingPoint.manifestation', doc.sellingPoint.manifestation],
+    ['sellingPoint.whySticky', doc.sellingPoint.whySticky],
+    ['narrativeStrategy.povPolicy', doc.narrativeStrategy.povPolicy],
+    ['narrativeStrategy.suspenseDesign', doc.narrativeStrategy.suspenseDesign],
+    ['narrativeStrategy.positioning', doc.narrativeStrategy.positioning],
+    ['narrativeStrategy.hookSequence', doc.narrativeStrategy.hookSequence],
+    ['worldEcology.worldDecayEvidence', doc.worldEcology.worldDecayEvidence],
+    ['worldEcology.saviorDemand', doc.worldEcology.saviorDemand],
+    ['worldEcology.routeMap', doc.worldEcology.routeMap]
+  ]
+  for (const f of doc.worldEcology.factions) {
+    out.push([`factions[${f.name}].backing`, f.backing], [`factions[${f.name}].dyingProof`, f.dyingProof])
+  }
+  return out
+}
+
+/** 不许"触及边界前提前停"：任何字段出现推托话术即违规。 */
+const DEFER_PATTERNS = ['待定', '后续再定', '以后再']
+
+/** 道路的动作词白名单：一个能落成终局场景的道路，句子里几乎必有处置/致使类动词。 */
+const ROAD_ACTION_CHARS = ['把', '让', '用', '以']
+
+/** 元素移除测试的匹配窗：把元素切成 2-4 字滑窗片段，任一片段命中推导链即算"出现"。 */
+function elementSlices(element: string): string[] {
+  const e = element.trim()
+  if (e.length < 2) return e ? [e] : []
+  const slices: string[] = [e]
+  for (let len = 2; len <= Math.min(4, e.length); len++) {
+    for (let i = 0; i + len <= e.length; i++) slices.push(e.slice(i, i + len))
+  }
+  return slices
+}
+
+/** 定调校验：五问必须齐全、势力必须有母题、卖点必须具现。返回违规列表（空=全过）。
+ *  另含三条 SK-FORGE 采纳校验：推托话术禁令、哲学命题式道路禁令、核心元素移除测试。 */
 export function checkTuningDoc(doc: TuningDoc): string[] {
   const violations: string[] = []
   if (!doc.road.trim()) violations.push('定调缺"道路"（结局机制）')
@@ -87,5 +127,30 @@ export function checkTuningDoc(doc: TuningDoc): string[] {
     if (!f.dyingProof.trim()) violations.push(`势力「${f.name}」缺 dyingProof（如何证明世界在坏掉）`)
   }
   if (!doc.worldEcology.routeMap.trim()) violations.push('定调缺"整体路线"')
+
+  // (a) 横向三追问纪律的程序兜底：任何字段不许"待定/后续再定/以后再"——触及边界前提前停判不达标。
+  for (const [field, value] of flattenTuningStrings(doc)) {
+    const hit = DEFER_PATTERNS.find(p => value.includes(p))
+    if (hit) violations.push(`字段 ${field} 出现推托话术「${hit}」：触及边界前提前停，不达标`)
+  }
+
+  // (b) 底层命题/道路禁止哲学命题式：纯抽象词（很短、或没有任何处置/致使动作词）落不成可写终局场景。
+  //     启发式初版：长度 <15 字，或不含 把/让/用/以 任一动作字，判哲学命题式道路。
+  const road = doc.road.trim()
+  if (road && (road.length < 15 || !ROAD_ACTION_CHARS.some(c => road.includes(c)))) {
+    violations.push('道路是哲学命题式表述（落不成具体终局场景）：必须含具体名词/机制与动作（把/让/用/以），且不低于 15 字')
+  }
+
+  // (c) 核心元素移除测试：每个元素必须是推导驱动器，不是装饰标签——
+  //     元素必须出现在 road/justification/sellingPoint.manifestation/routeMap 至少一处。
+  //     弱校验初版：元素按 2-4 字滑窗切片做子串匹配（兼容近义改写时仍共享片段的情形），
+  //     任一片段命中即算出现；切片法偏宽松（宁可放过），真装饰标签才抓得出来。
+  const haystack = [doc.road, doc.justification, doc.sellingPoint.manifestation, doc.worldEcology.routeMap].join('\n')
+  for (const el of doc.elements) {
+    const slices = elementSlices(el)
+    if (slices.length && !slices.some(s => haystack.includes(s))) {
+      violations.push(`元素「${el}」是装饰标签：移除后推导链不受任何影响`)
+    }
+  }
   return violations
 }
