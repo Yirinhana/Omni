@@ -4,6 +4,7 @@ import { synthesizeSeedFromText } from '@/utils/seedSynthesis'
 // 管线（useAutoNovel）是引擎，这里只做翻译和转向；两者同为模块级单例，直接共享状态。
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
+import { parseSkillPackage, formatSkillPackage } from '@/utils/skillPackage'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
@@ -502,6 +503,7 @@ interface ExternalToolPolicy {
   allowedFetchUrls: string[]
   preauthorizedActions: AgentActionName[]
 }
+
 
 function isCurrentTurn(context: TurnContext): boolean {
   return context.id === activeTurnId && context.chatId === activeChatId.value
@@ -1711,14 +1713,18 @@ async function importSkillFile(path: string, name?: string): Promise<ActionOutco
   }
   const content = raw.trim()
   if (!content) return { observation: '技能文件内容为空，未导入' }
-  const truncated = content.length > SKILL_FILE_MAX_CHARS
-  const body = truncated ? content.slice(0, SKILL_FILE_MAX_CHARS) : content
+  // G11 技能包格式（SKILL.md 风格 frontmatter）优先，纯文本按旧逻辑整篇导入
+  const pkg = parseSkillPackage(content)
+  const sourceBody = pkg.meta ? pkg.body : content
+  const truncated = sourceBody.length > SKILL_FILE_MAX_CHARS
+  const body = truncated ? sourceBody.slice(0, SKILL_FILE_MAX_CHARS) : sourceBody
   const fileBase = path.split(/[\\/]/).pop() || '技能文件'
-  const skillName = (name && name.trim()) || fileBase.replace(/\.(txt|md)$/i, '')
+  const skillName = (name && name.trim()) || pkg.meta?.name || fileBase.replace(/\.(txt|md)$/i, '')
   const skill = createSkill(skillName, body)
   skills.value = [...skills.value, skill]
   await persistSkills()
-  return { observation: `技能已纳：${skillName}（${body.length} 字${truncated ? `，原文 ${content.length} 字已截断` : ''}）。此后每轮都会带上这条规矩` }
+  const pkgNote = pkg.meta ? `（技能包 v${pkg.meta.version}${pkg.meta.description ? `：${pkg.meta.description}` : ''}）` : ''
+  return { observation: `技能已纳：${skillName}${pkgNote}（${body.length} 字${truncated ? `，原文已截断` : ''}）。此后每轮都会带上这条规矩` }
 }
 
 /** draw_chapter：并行抽 N 稿供公子挑选，不落盘。进行中状态由工具卡承担。 */
