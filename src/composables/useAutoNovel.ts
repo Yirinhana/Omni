@@ -7,6 +7,10 @@
 // 状态存 `auto_novel_state.json`，任意时刻关闭应用/切页都能续跑。
 
 import { ref, computed, readonly } from 'vue'
+import { installBookFileMapping, setCurrentBookId, migrateFlatStateToBook } from '@/utils/bookPaths'
+
+// G8 期1：按书分文件（books/<bookId>/ 承载管线私有状态；全局资产不动）
+installBookFileMapping()
 import { getVersion } from '@tauri-apps/api/app'
 import { useAgentStream } from './useAgentStream'
 import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
@@ -3592,6 +3596,9 @@ export function useAutoNovel() {
       phase: 'building-world',
       startedAt: new Date().toISOString()
     }
+    // G8 期1：新书的私有状态落 books/<id>/（含旧档一次性迁移）
+    setCurrentBookId(currentBookLibraryId())
+    void migrateFlatStateToBook(currentBookLibraryId()!)
     pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
     if (authoredMode) pushLog('检测到已定稿设定：管线跳过世界构建与 canon 生成，直接进入卷纲/正文')
     if (clearedForNewSeed) pushLog('新书起手：已清空旧书残留（圣经/世界状态/canon），从干净地基重建')

@@ -83,12 +83,22 @@ export async function cancelLlmStream(streamId: string): Promise<boolean> {
 // 共享工作区文件读写（走 shared_workspace_root 解析）
 // ─────────────────────────────────────────────────────────────────────
 
+// G8 期1：按书分文件——状态文件经注册映射器改写路径（books/<bookId>/…），
+// 未注册时原样透传（行为与旧版完全一致）。映射器由 bookPaths 模块注册。
+let stateFileMapper: ((filename: string) => string) | null = null
+export function registerStateFileMapper(mapper: (filename: string) => string): void {
+  stateFileMapper = mapper
+}
+function mapStateFile(filename: string): string {
+  try { return stateFileMapper ? stateFileMapper(filename) : filename } catch { return filename }
+}
+
 export async function readSharedFile(filename: string): Promise<string> {
-  return invoke<string>('read_shared_file', { filename })
+  return invoke<string>('read_shared_file', { filename: mapStateFile(filename) })
 }
 
 export async function writeSharedFile(filename: string, content: string): Promise<void> {
-  await invoke('write_shared_file', { filename, content })
+  await invoke('write_shared_file', { filename: mapStateFile(filename), content })
 }
 
 export async function writeBinarySharedFile(filename: string, data: number[]): Promise<void> {
