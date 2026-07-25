@@ -5,6 +5,8 @@ import { synthesizeSeedFromText } from '@/utils/seedSynthesis'
 import { ref, readonly, watch, computed } from 'vue'
 import { useAgentStream } from './useAgentStream'
 import { parseSkillPackage, formatSkillPackage } from '@/utils/skillPackage'
+import { loadSchedules, saveSchedules, makeSchedule, type ScheduleEntry } from '@/utils/scheduler'
+import { startScheduler } from './useScheduler'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
@@ -1032,6 +1034,9 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'pause_pipeline': return '暂停写作'
     case 'resume_pipeline': return '继续写作'
     case 'cancel_pipeline': return '停止本书'
+    case 'schedule_task': return `定时写作（${String(a.time ?? '')}）`
+    case 'list_schedules': return '列出定时任务'
+    case 'cancel_schedule': return '取消定时任务'
     case 'advance_pipeline': return '驾驶管线推进一步'
     case 'approve_canon': return '放行故事圣经'
     case 'update_canon': return '修改故事圣经'
@@ -1396,6 +1401,24 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return await importStyle(String(a.path))
     case 'import_skill':
       return await importSkillFile(String(a.path), typeof a.name === 'string' ? a.name : undefined)
+    case 'schedule_task': {
+      const list = await loadSchedules()
+      const entry = makeSchedule(String(a.time), a.action as ScheduleEntry['action'], typeof a.note === 'string' ? a.note : undefined)
+      await saveSchedules([...list, entry])
+      return { observation: `定时任务已设：每天 ${entry.timeOfDay} ${entry.action === 'continue-writing' ? '继续写当前书' : '同步 GitHub 私库'}${entry.note ? `（${entry.note}）` : ''}。应用开着就到点自跑` }
+    }
+    case 'list_schedules': {
+      const list = await loadSchedules()
+      if (!list.length) return { observation: '当前没有定时任务。要设一个就说"每晚十一点半接着写"' }
+      return { observation: '定时任务 ' + list.length + ' 个：' + String.fromCharCode(10) + list.map(s => `- [${s.id}] ${s.enabled ? '开' : '关'} ${s.timeOfDay} ${s.action === 'continue-writing' ? '继续写作' : '同步私库'}${s.note ? `（${s.note}）` : ''}${s.lastFiredOn ? `，上次触发 ${s.lastFiredOn}` : ''}`).join(String.fromCharCode(10)) }
+    }
+    case 'cancel_schedule': {
+      const list = await loadSchedules()
+      const next = list.filter(s => s.id !== String(a.id))
+      if (next.length === list.length) return { observation: `没有找到定时任务 ${String(a.id)}` }
+      await saveSchedules(next)
+      return { observation: `定时任务已取消（剩余 ${next.length} 个）` }
+    }
     case 'kb_push':
       return await kbPushToGithub()
     case 'kb_pull':
@@ -2130,6 +2153,20 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
 function startPhaseWatcher() {
   if (watcherStarted) return
   watcherStarted = true
+  // G11·OpenWorker 定时写作：调度循环（到点续写/定时 push），应用在前台即生效
+  startScheduler({
+    continueWriting: async () => {
+      const ctl = auto()
+      const s = ctl.state.value
+      if (!s.seed) return '没有可写的书（先开书）'
+      if (['writing-chapters', 'expanding-volume', 'building-world', 'building-canon', 'building-tuning', 'planning-outline'].includes(s.phase)) return `正在写（第 ${s.chapters.length} 章）`
+      if (s.phase === 'completed') return '本书已完本'
+      await ctl.resume()
+      return '已从暂停/停靠点续写'
+    },
+    kbPush: async () => (await kbPushToGithub()).observation || '同步完成',
+    log: (text) => push({ role: 'note', text, fromSystem: true })
+  })
   const ctl = auto()
 
   // 里程碑播报（auto 模式专属；step 模式有闸停靠播报，不重复）

@@ -105,6 +105,21 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { enabled: { type: 'boolean' } },
     required: ['enabled']
   }),
+  tool('schedule_task', '定时写作：设一个每天定时的写作任务（到点继续写当前书或同步 GitHub 私库）。', {
+    type: 'object',
+    properties: {
+      time: { type: 'string', description: '每天触发时间 HH:mm，如 23:30' },
+      action: { type: 'string', description: 'continue-writing（继续写当前书）或 kb-push（同步私库）' },
+      note: { type: 'string', description: '备注（可选）' }
+    },
+    required: ['time', 'action']
+  }),
+  tool('list_schedules', '列出所有定时写作任务。', { type: 'object', properties: {} }),
+  tool('cancel_schedule', '取消一个定时写作任务（按 id）。', {
+    type: 'object',
+    properties: { id: { type: 'string' } },
+    required: ['id']
+  }),
   tool('propose_skill_revision', '技能飞轮：把公子纠正过的问题提炼成泛用规律，提技能修订提案（需公子批准才入库）。', {
     type: 'object',
     properties: {
