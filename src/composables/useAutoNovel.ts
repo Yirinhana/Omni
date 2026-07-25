@@ -3337,6 +3337,13 @@ async function runPipeline() {
             seed,
             state.value.currentVolumeIndex
           )
+          // 动机返工稿要再过一遍段落文风校正（真机 v42：返工重写的正文绕过 fixParagraphStyle，
+          // 分隔符密度不降反升 0.0215→0.0328——返工稿才是破折号大户）
+          const styleReFix = fixParagraphStyle(candidate.body)
+          if (styleReFix.splitParagraphs || styleReFix.dashesRemoved) {
+            candidate.body = styleReFix.fixed
+            pushLog(`段落文风校正（返工稿）第 ${i + 1} 章：拆多句号叙述段 ${styleReFix.splitParagraphs} 处、破折号限量替换 ${styleReFix.dashesRemoved} 处`)
+          }
           // G7.6 期2：情绪节奏红线（连续 800 字无情绪转折，程序弱信号，只红标不杀书）
           const flatlines = checkEmotionFlatlines(candidate.body)
           trackProgramGate('emotionFlatline', flatlines.length)
