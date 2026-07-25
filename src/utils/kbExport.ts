@@ -257,6 +257,23 @@ export async function exportCurrentBookToKbMirror(): Promise<KbExportResult> {
   try { exemplars = await readSharedFile('knowledge-base/novel-samples.md') } catch { /* 无范本 */ }
   if (exemplars.trim()) push('kb_repo/style/exemplars.md', exemplars)
 
+  // ── style/skills/（G11 期1.5）：庐中技能按技能包格式导出分发（SKILL.md 风格 frontmatter）──
+  try {
+    const skillsRaw = await readSharedFile('agent_skills.json')
+    const skillList = JSON.parse(skillsRaw) as Array<{ name?: string; content?: string; enabled?: boolean }>
+    if (Array.isArray(skillList)) {
+      const { formatSkillPackage } = await import('./skillPackage')
+      const { sanitizeDirName } = await import('./kbExport')
+      for (const sk of skillList) {
+        if (!sk?.name || !sk?.content || sk.enabled === false) continue
+        push(`kb_repo/style/skills/${sanitizeDirName(sk.name)}.md`, formatSkillPackage(
+          { name: sk.name, description: '庐中技能（NovGen 导出）', version: '1' },
+          String(sk.content)
+        ))
+      }
+    }
+  } catch { /* 无技能库，正常跳过 */ }
+
   // ── novel/<书名>/ ──
   push(`${bookDir}/book.md`, buildBookMarkdown(seed, state))
   push(`${bookDir}/charter.md`, buildCharterMarkdown(seed))
