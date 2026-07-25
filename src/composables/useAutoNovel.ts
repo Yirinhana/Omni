@@ -99,7 +99,7 @@ import {
 } from '@/utils/plotIntersectionAudit'
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { buildStyleExemplarBlock } from '@/runtime/spike/styleExemplar'
-import { mergeFragmentedParagraphs, fragmentationStats } from '@/utils/paragraphMerger'
+import { mergeFragmentedParagraphs, fragmentationStats, capEmDashes } from '@/utils/paragraphMerger'
 import {
   blockingMotivationIssues,
   motivationIssueScore,
@@ -2318,6 +2318,12 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
       const fragAfter = fragmentationStats(merged, 20)
       pushLog(`碎段合并器：≤20字碎叙述 ${fragBefore.fragParas} 段 → ${fragAfter.fragParas} 段（对白/长段未动）`)
       body = merged
+    }
+    // 破折号截断（每章留前 2 处，多余降级——模型对"全章≤2"的规则实测无视，197 处/15章）
+    const dashResult = capEmDashes(body, 2)
+    if (dashResult.capped > 0) {
+      pushLog(`破折号截断：降级 ${dashResult.capped} 处（每章保留前 2 处）`)
+      body = dashResult.text
     }
     const bodyWords = countProseCharacters(body)
     if (!body || bodyWords < 300) {

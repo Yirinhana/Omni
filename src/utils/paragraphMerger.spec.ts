@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeFragmentedParagraphs, fragmentationStats } from './paragraphMerger'
+import { mergeFragmentedParagraphs, fragmentationStats, capEmDashes } from './paragraphMerger'
 
 describe('paragraphMerger', () => {
   it('空行分隔的连续碎段被合并（v31b 真实形态）', () => {
@@ -23,5 +23,19 @@ describe('paragraphMerger', () => {
     const input = Array.from({ length: 10 }, (_, i) => `碎${i}。`).join('\n\n')
     const out = mergeFragmentedParagraphs(input, 12, 20)
     expect(out.length).toBeLessThan(input.length)
+  })
+})
+
+describe('capEmDashes', () => {
+  it('每章只留前 2 处，多余降级', () => {
+    const input = '他抬手——一刀。她冷笑——转身。他追上去——拦住。她回头——哭了。'
+    const r = capEmDashes(input, 2)
+    expect(r.capped).toBe(2)
+    expect((r.text.match(/——/g) || []).length).toBe(2)
+  })
+  it('不超过上限不动', () => {
+    const r = capEmDashes('他抬手——一刀。', 2)
+    expect(r.capped).toBe(0)
+    expect(r.text).toBe('他抬手——一刀。')
   })
 })

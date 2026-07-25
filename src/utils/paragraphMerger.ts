@@ -54,6 +54,21 @@ export function mergeFragmentedParagraphs(content: string, maxFragLen = 12, targ
   return out.join('\n')
 }
 
+/** 破折号截断：每章最多保留前 2 处「——」，多余按语境降级（句中→逗号，句首→直接删）。
+ *  v35 实测全书 197 处（prompt 规则全章≤2 被模型无视）——确定性兜底。 */
+export function capEmDashes(content: string, maxKeep = 2): { text: string; capped: number } {
+  let seen = 0
+  let capped = 0
+  const out = content.replace(/——/g, (match, offset: number) => {
+    seen++
+    if (seen <= maxKeep) return match
+    capped++
+    const before = content.slice(Math.max(0, offset - 1), offset)
+    return before === String.fromCharCode(10) || offset === 0 ? '' : '，'
+  })
+  return { text: out, capped }
+}
+
 /** 合并后指标对比（供单测与干跑验证） */
 export function fragmentationStats(content: string, maxFragLen = 12): { narrativeParas: number; fragParas: number; fragRatio: number } {
   const paras = content.split('\n').map(p => p.trim()).filter(p => p && !isSeparator(p) && !isDialogue(p))
