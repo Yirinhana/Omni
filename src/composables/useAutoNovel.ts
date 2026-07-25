@@ -1300,7 +1300,7 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     }) + formatTuningForPrompt(state.value.tuning) + (repairNote ? `
 
 ${repairNote}` : '') }],
-    temperature: 0.7, maxTokens: 32768
+    temperature: 0.7, maxTokens: 65536  // 核心层也会超 32K（v32 实测 14k 字截断连挂两次，thinking 计入额度）
   }, 600_000, 'auto-canon-core')
   if (!coreResult.success) throw new Error(`canon 核心层生成失败：${coreResult.error || '未知错误'}`)
   const coreCleaned = filterThinkingContent(coreResult.content)
