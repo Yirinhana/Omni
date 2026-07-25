@@ -1,3 +1,6 @@
+// 证据匹配统一走骨架层（真机 v39：6/16 审计失败同源——引证标点差异被严格 includes 误杀）。
+import { evidenceInText } from './evidenceMatch'
+
 export type MotivationIssueSeverity = 'high' | 'medium' | 'low'
 
 export interface MotivationAuditIssue {
@@ -30,7 +33,7 @@ function normalizeIssue(value: unknown, chapterText: string): MotivationAuditIss
   const who = String(raw.who || '').trim()
   const problem = String(raw.problem || '').trim()
   const quote = String(raw.quote || '').trim()
-  if (!severity || !who || !problem || !quote || quote.length > 30 || !chapterText.includes(quote)) return null
+  if (!severity || !who || !problem || !quote || quote.length > 30 || !evidenceInText(quote, chapterText)) return null
   return { severity, who, problem, quote }
 }
 

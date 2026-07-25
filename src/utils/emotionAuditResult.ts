@@ -1,4 +1,6 @@
 // 章级情绪落点核销（G7.6 期2）结果类型与解析。
+
+import { evidenceInText } from './evidenceMatch'
 // 只核销不返工：未兑现的拍红标进日志与卷报，正文不动。
 
 export interface EmotionBeatVerdict {
@@ -16,14 +18,7 @@ export interface EmotionAuditResult {
   degraded?: boolean
 }
 
-/**
- * 证据匹配宽容化（真机 v39：13/15 章核销失败——审计员引证时标点/空白常与正文不一致，严格 includes 全灭）。
- * 比较前剥掉全部空白与标点（全半角、引号、破折号一视同仁），只留文字骨架做子串匹配。
- * 防伪造的底线不变：文字骨架仍必须是正文连续子串，编造的人名/事件照样抓得到。
- */
-function normalizeForEvidence(text: string): string {
-  return text.replace(/[\s，。！？；：（）【】「」『』、—…·“”‘’'",.!?;:()\[\]{}"\-]/g, '')
-}
+// 证据匹配已抽共享层（真机 v42：动机审计同源失败，统一走 evidenceMatch）。
 
 function normalizeBeat(value: unknown, chapterText: string): EmotionBeatVerdict | null {
   if (!value || typeof value !== 'object') return null
@@ -37,7 +32,7 @@ function normalizeBeat(value: unknown, chapterText: string): EmotionBeatVerdict 
   if (delivered) {
     // 兑现必须有原文作证：8-60 字、归一化后必须是正文连续子串（防审计员编造证据）
     if (evidence.length < 8 || evidence.length > 60) return null
-    if (!normalizeForEvidence(chapterText).includes(normalizeForEvidence(evidence))) return null
+    if (!evidenceInText(evidence, chapterText)) return null
   }
   const beat: EmotionBeatVerdict = { index, emotion, delivered, evidence, note }
   const st = String(raw.satisfactionType || '').trim()
@@ -73,7 +68,7 @@ export function explainEmotionAuditFailure(value: unknown, chapterText: string, 
     if (r.delivered === true) {
       const ev = String(r.evidence || '').trim()
       if (ev.length < 8 || ev.length > 60) return `第 ${i + 1} 拍证据长度 ${ev.length} 字（要求 8-60）`
-      if (!normalizeForEvidence(chapterText).includes(normalizeForEvidence(ev))) {
+      if (!evidenceInText(ev, chapterText)) {
         return `第 ${i + 1} 拍证据不在正文中：「${ev.slice(0, 20)}…」`
       }
     }
