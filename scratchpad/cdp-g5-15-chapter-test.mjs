@@ -8,7 +8,7 @@ const OUTPUT_ROOT = 'D:/Omni-Factory/shared_workspace/novgen_spike'
 const RUN_LABEL = process.env.NOVGEN_RUN_LABEL || 'v6'
 const STATE_FILE = path.join(TEST_ROOT, 'auto_novel_state.json')
 const EXPECT_CHAPTERS = 15
-const MARKER = '雨水会替城里人记住被抹去的名字'
+const MARKER = '一颗会呼吸的上古兽核'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 let socket
@@ -175,7 +175,9 @@ function buildAcceptance(finalState, elapsedMinutes) {
   const skillReportFile = path.join(TEST_ROOT, 'books', bookId, 'skill_report.json')
   const leaks = directLeaks(finalState)
   const longParagraphs = chapters.flatMap(chapter => String(chapter.content || '').split(/\n+/).filter(paragraph => paragraph.trim().length > 100)).length
-  const contrastFrames = chapters.reduce((sum, chapter) => sum + (String(chapter.content || '').match(/不是[^。！？\n]{1,30}(?:[，,。！？\n—-]+\s*)?(?:而?是|那是|只是)/g) || []).length, 0)
+  // 与生产硬闸 CONTRAST_FRAME_RE 同款（验收不再误报：'连猎人都不是'这种好台词不再算 AI 腔）
+  const CONTRAST_FRAME_RE = /(?:不是|并非)[^。！？\n，]{1,30}[。！？\n]\s*(?:而?是|那是|只是)[^。！？\n]{1,30}|(?:不是|并非)[^。！？\n]{1,30}(?:，|,|；|;|——|—|-)\s*(?:而是|而只是|那是|只是|是)[^。！？\n]{1,30}|(?:不是|并非)[^。！？\n]{1,30}，也不是[^。！？\n]{1,30}/g
+  const contrastFrames = chapters.reduce((sum, chapter) => sum + (String(chapter.content || '').match(CONTRAST_FRAME_RE) || []).length, 0)
   const rhythm = chapters.map(chapter => proseRhythm(chapter.content))
   const fragmentedChapters = rhythm.flatMap((report, index) => report.fragmented ? [{ chapter: index + 1, ...report }] : [])
   const chapterLengths = chapters.map(chapter => Number(chapter.wordCount || proseCharacters(chapter.content)))
