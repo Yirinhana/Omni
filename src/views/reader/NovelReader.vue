@@ -20,6 +20,20 @@
 
     <!-- 书架视图 -->
     <div v-if="currentView === 'bookshelf'" class="bookshelf">
+      <!-- G11 交付件面板：最近完本的书（NovGen 交付的是书不是聊天） -->
+      <div v-if="deliverables.length" class="deliverables">
+        <div class="deliverables-title">最近交付</div>
+        <div class="deliverables-row">
+          <div v-for="d in deliverables" :key="d.id" class="deliverable-card">
+            <div class="deliverable-name">{{ d.title }}</div>
+            <div class="deliverable-meta">{{ d.chapterCount }}章 · {{ d.totalWords }}字</div>
+            <div class="deliverable-actions">
+              <button class="btn-export" @click.stop="openWork(d)">读</button>
+              <button class="btn-export" @click.stop="openExport(d)">导出</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div v-if="isLoading" class="empty-bookshelf">
         <p>加载中…</p>
       </div>
@@ -229,6 +243,7 @@ const currentView = ref('bookshelf')
 
 // 作品列表
 const works = ref<WorkItem[]>([])
+const deliverables = computed(() => works.value.filter(w => !w.title.includes('（未完本）')).slice(0, 3))
 const archivedWorks = ref<WorkItem[]>([])
 const showArchived = ref(false)
 
@@ -647,6 +662,17 @@ onMounted(() => {
   font-size: 14px;
   color: var(--text-muted);
 }
+
+.deliverables { margin-bottom: 18px; }
+.deliverables-title { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.deliverables-row { display: flex; gap: 10px; }
+.deliverable-card {
+  flex: 1; max-width: 220px; border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; background: var(--paper);
+}
+.deliverable-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.deliverable-meta { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; }
+.deliverable-actions { display: flex; gap: 6px; }
 
 .works-grid {
   display: grid;
