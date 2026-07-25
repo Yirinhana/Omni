@@ -17,7 +17,13 @@ export function mergeFragmentedParagraphs(content: string, maxFragLen = 12, targ
   let bucket: string[] = []
   const flush = () => {
     if (bucket.length) {
-      out.push(bucket.join(''))
+      // 逗号链连写（公子文风实测：一段一个句号，句号只收段尾）——
+      // 非末段碎段的句号改逗号，末段保留原句号
+      const merged = bucket.map((frag, i) => {
+        if (i === bucket.length - 1) return frag
+        return frag.replace(/。$/, '，')
+      }).join('')
+      out.push(merged)
       bucket = []
     }
   }
