@@ -3,7 +3,7 @@
 // 只报警不阻断——违规列表进日志（"明暗线校验⚠ …"），是否触发修订轮期 3 再定。
 // 字段整体缺失（旧 canon）一律跳过，向后兼容；模型给了字段但内容不达标才报。
 
-import type { CanonForeshadowPlan, StoryCanon } from './storyCanon'
+import type { CanonCard, CanonForeshadowPlan, StoryCanon } from './storyCanon'
 
 /** 去空白归一（模型偶尔只改空格/换行，那也算没区别） */
 const norm = (s: string) => (s || '').replace(/\s+/g, '')
@@ -286,4 +286,106 @@ export function findMaskLeaks(
     }
   }
   return [...hits]
+}
+
+// ── SK-FORGE v4.0 采纳：故事发动机 + 人物发动机八问的程序校验 ──
+// 与 checkPlotLines 同风格：只报警不阻断，返回违规描述列表（空 = 全过）。
+// 与明暗线字段不同：发动机是新书的承重结构，缺失即判违规（不做旧 canon 跳过）。
+
+/** 弱相似度启发式：空白归一后逐字相同 / 互相包含 / 字符二元组 Dice 重合度 ≥ 0.6 即视为"高度相似"。
+ *  只是防"同义复读"的粗筛，会漏判改写得勤快的复读，也会误伤措辞相近的真差异——宁可误报不可漏报的场景不适用，这里只喂日志。 */
+function highlySimilar(a: string, b: string): boolean {
+  const x = norm(a)
+  const y = norm(b)
+  if (!x || !y) return false
+  if (x === y || x.includes(y) || y.includes(x)) return true
+  if (x.length < 4 || y.length < 4) return false
+  const bigrams = (s: string) => {
+    const set = new Set<string>()
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2))
+    return set
+  }
+  const bx = bigrams(x)
+  const by = bigrams(y)
+  let overlap = 0
+  for (const g of bx) if (by.has(g)) overlap++
+  return (2 * overlap) / (bx.size + by.size) >= 0.6
+}
+
+/**
+ * 故事发动机校验（SK-FORGE v4.0 采纳）：
+ * - storyEngine 缺失、cycle 为空、或 fuels 不足 2 类 → 违规（禁止只靠"换地图+更强敌人"）；
+ * - 压力测试不足 10 轮 → 违规；
+ * - 连续 3 轮 difference 为空或与上一轮高度相似（弱启发式，见 highlySimilar 注释）→ 判"发动机疲劳"。
+ */
+export function checkStoryEngine(canon: StoryCanon): string[] {
+  const violations: string[] = []
+  const engine = canon.storyEngine
+  if (!engine) {
+    return ['故事发动机缺失：storyEngine 必填——这本书靠什么一直写下去（循环结构+燃料+10 轮压力测试）没有答案']
+  }
+  if (!(engine.cycle || '').trim()) {
+    violations.push('故事发动机 cycle 为空：五拍循环（主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标）没有结合本书设定写清')
+  }
+  const fuels = (engine.fuels || []).map(f => (f || '').trim()).filter(Boolean)
+  if (fuels.length < 2) {
+    violations.push(`故事发动机燃料不足：fuels 只有 ${fuels.length} 类（成长/谜团/关系/势力至少两类持续供能，禁止只靠"换地图+更强敌人"）`)
+  }
+  const rounds = engine.stressTest || []
+  if (rounds.length < 10) {
+    violations.push(`故事发动机压力测试不足：stressTest 只有 ${rounds.length} 轮，必须模拟跑满 10 轮证明发动机不熄火`)
+  }
+  // 发动机疲劳：连续 3 轮"与上轮的本质差异"为空或与上一轮高度相似 = 发动机在同义复读空转
+  let streakStart = -1
+  let streak = 0
+  const flush = (endIndex: number) => {
+    if (streak >= 3) {
+      violations.push(`发动机疲劳：第 ${rounds[streakStart]?.round ?? streakStart + 1}-${rounds[endIndex]?.round ?? endIndex + 1} 轮连续 ${streak} 轮的 difference 为空或与上一轮高度相似——循环在同义复读，没有真正的新增量`)
+    }
+  }
+  for (let i = 0; i < rounds.length; i++) {
+    const diff = (rounds[i].difference || '').trim()
+    const fatigued = !diff || (i > 0 && highlySimilar(diff, rounds[i - 1].difference || ''))
+    if (fatigued) {
+      if (streak === 0) streakStart = i
+      streak++
+    } else {
+      flush(i - 1)
+      streak = 0
+    }
+  }
+  flush(rounds.length - 1)
+  return violations
+}
+
+/** 核心角色范围：主角卡 + cards 中 major 卡的前 4 张（canon 约定主角色在前，至多 5 张；反派通常已在其中）。
+ *  secondary 龙套不要求八问，避免校验噪声。 */
+function coreEngineCards(canon: StoryCanon): CanonCard[] {
+  const picked: typeof canon.cards = []
+  const protagonistCard = canon.cards.find(c => c.name === canon.protagonist || (c.aliases || []).includes(canon.protagonist))
+  if (protagonistCard) picked.push(protagonistCard)
+  for (const card of canon.cards) {
+    if (picked.length >= 5) break
+    if (card.role === 'major' && !picked.includes(card)) picked.push(card)
+  }
+  return picked
+}
+
+/**
+ * 人物发动机八问校验（SK-FORGE v4.0 采纳）：
+ * 核心角色（主角卡 + major 前 4 张）缺 engine，或 engine.withoutProtagonist 为空 → 违规。
+ * 无主角测试答不上来的角色是依附主角的摆件，写正文时一定会塌。
+ */
+export function checkCharacterEngines(canon: StoryCanon): string[] {
+  const violations: string[] = []
+  for (const card of coreEngineCards(canon)) {
+    if (!card.engine) {
+      violations.push(`核心角色「${card.name}」缺人物发动机八问：engine 必填——答不上八问的角色是摆件不是发动机`)
+      continue
+    }
+    if (!(card.engine.withoutProtagonist || '').trim()) {
+      violations.push(`核心角色「${card.name}」无主角测试为空：主角消失 30 天他会做什么答不上来——他依附主角存在，没有自己的推进线`)
+    }
+  }
+  return violations
 }

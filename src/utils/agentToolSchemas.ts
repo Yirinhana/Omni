@@ -65,6 +65,13 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
   tool('resume_pipeline', '继续已暂停的写书管线。'),
   tool('cancel_pipeline', '停止整本书；系统会让用户二次确认，不要自己追问。'),
   tool('advance_pipeline', '大方向阶段的方向盘：推进一步（设定圣经→故事圣经→大纲），审阅产物、用户点头后再推下一步。'),
+  tool('choose_arena_direction', '创意竞技场选主方向：报三强决赛候选的 index（0/1/2，候选见相位提示）。选定后管线自动续跑定调。', {
+    type: 'object',
+    properties: {
+      index: { type: 'number', description: '决赛候选下标 0/1/2' }
+    },
+    required: ['index']
+  }),
   tool('inject_viewpoint', '注入剧情观点，不打断管线。', {
     type: 'object',
     properties: {

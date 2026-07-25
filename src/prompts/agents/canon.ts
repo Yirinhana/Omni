@@ -19,8 +19,29 @@ export function buildCanonSystemPrompt(): string {
     "arc": "结局画面：他最终走到哪一步",           // 从结局反推：先定终点，动机/伏笔都为它服务
     "want": "表层想要什么（他自以为的目标）",       // 从性格+结局反推动机：表层想要——配角不许只写功能位（"当证人""送装备"不算 want），须脱离主角也能成立
     "need": "深层缺什么（真正驱动他的东西）",       // 从性格+结局反推动机：深层动机
-    "fear": "最怕失去什么（须具体：失去谁/什么地位/哪段记忆，不许写"失去一切"）"  // 从性格+结局反推动机：恐惧锚点
+    "fear": "最怕失去什么（须具体：失去谁/什么地位/哪段记忆，不许写"失去一切"）",  // 从性格+结局反推动机：恐惧锚点
+    "engine": {  // SK-FORGE v4.0 采纳：人物发动机八问——每个核心角色（主角+major+主反派）必须答满，答不上来的角色是摆件
+      "currentWant": "①此刻最想得到什么（必须落到可执行行动；「维护秩序」「追求力量」式空泛目标判不合格）",
+      "whyNow": "②为什么现在必须行动",
+      "fearLosing": "③最害怕失去什么",
+      "means": "④愿意用什么手段",
+      "neverDo": "⑤绝对不愿做什么",
+      "misjudgment": "⑥关键误判（他坚信、但读者看得出是错的事）",
+      "withoutProtagonist": "⑦无主角测试：主角消失30天他会做什么",
+      "whoSuffers": "⑧他成功后谁受损"
+    }
   } ],
+  "storyEngine": {  // SK-FORGE v4.0 采纳：故事发动机——这本书靠什么一直写下去
+    "cycle": "循环结构：主角主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标（结合本书具体设定写，不许套话）",
+    "fuels": ["持续供能的燃料：成长/谜团/关系/势力四类里至少两类（禁止只靠「换地图+更强敌人」）"],
+    "stressTest": [ {  // 模拟发动机跑 10 轮压力测试，一轮不许少
+      "round": 1,
+      "newGoal": "本轮新目标",
+      "newObstacle": "本轮新阻力",
+      "difference": "与上一轮的本质差异（形态/赌注/对手性质/认知层面，不许同义复读）",
+      "stateChange": "本轮改变的长期状态"
+    } ]
+  },
   "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装", "whyNow":"时机动机：他布了这么久的局，为什么偏偏是现在引爆（引爆点是什么事件/什么人的出现）" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
   "endingDirection": "结局走向一段",
@@ -71,7 +92,15 @@ export function buildCanonSystemPrompt(): string {
 - 每条终局条件（conditionList）至少有一个暗线事件的 servesCondition 指向它（闭环）。
 - 暗线只写真相+事件，不写台词场景（揭示时的说法留给正文）；暗线真相不许写进明线 readerEvents。
 - 伏笔计划必须引用真实的 brightLine.id，plantAt 在弧段顺序上必须严格早于 payoffAt；payoffAt 只有最终收束项可写“末卷”。
-- 每条 mysteries.question 至少有一条 foreshadowPlan.servesMystery 按原文指向；content 只写读者可见的表面线索，禁止写谜底、truth 或 mask.readerBlind。`
+- 每条 mysteries.question 至少有一条 foreshadowPlan.servesMystery 按原文指向；content 只写读者可见的表面线索，禁止写谜底、truth 或 mask.readerBlind。
+- ★ 人物发动机八问（SK-FORGE v4.0 采纳）：每个核心角色（主角+major+主反派）engine 八问必须答满；
+  currentWant 空泛判不合格（"维护秩序""追求力量"不算目标，必须落到可执行行动——他要对什么人/什么东西做什么）；
+  withoutProtagonist 答不上来的角色是依附主角的摆件，重写。
+- ★ 反派额外要求：他有自己的推进计划（truePlan 按他的目标一步步走，并非专为针对主角而设）；
+  主角只是后来撞进计划里的变量——engine.whyNow 与 villainPlan.whyNow 要互相印证。
+- ★ 故事发动机（SK-FORGE v4.0 采纳）：storyEngine 必填——cycle 结合本书设定写清五拍循环；
+  fuels 至少两类持续供能（禁止只靠"换地图+更强敌人"）；
+  stressTest 恰好 10 轮、一轮不许少，每轮 difference 必须与上一轮有本质差异（同义复读=发动机疲劳，重写）。`
 }
 
 export function buildCanonUserPrompt(opts: {
@@ -149,8 +178,24 @@ export function buildCanonCoreSystemPrompt(): string {
     "arc": "结局画面：他最终走到哪一步",
     "want": "表层想要什么（配角不许只写功能位，须脱离主角也能成立）",
     "need": "深层缺什么",
-    "fear": "最怕失去什么（须具体）"
+    "fear": "最怕失去什么（须具体）",
+    "engine": {  // SK-FORGE v4.0 采纳：人物发动机八问——每个核心角色（主角+major+主反派）必须答满
+      "currentWant": "①此刻最想得到什么（落到可执行行动，空泛目标判不合格）",
+      "whyNow": "②为什么现在必须行动",
+      "fearLosing": "③最害怕失去什么",
+      "means": "④愿意用什么手段",
+      "neverDo": "⑤绝对不愿做什么",
+      "misjudgment": "⑥关键误判",
+      "withoutProtagonist": "⑦无主角测试：主角消失30天他会做什么",
+      "whoSuffers": "⑧他成功后谁受损"
+    }
   } ],
+  "storyEngine": {  // SK-FORGE v4.0 采纳：故事发动机——这本书靠什么一直写下去
+    "cycle": "循环结构：主角主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标（结合本书设定写）",
+    "fuels": ["成长/谜团/关系/势力四类里至少两类持续供能（禁止只靠「换地图+更强敌人」）"],
+    "stressTest": [ { "round": 1, "newGoal": "本轮新目标", "newObstacle": "本轮新阻力",
+      "difference": "与上一轮的本质差异", "stateChange": "本轮改变的长期状态" } ]
+  },
   "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装", "whyNow":"时机动机（为什么偏偏是现在引爆）" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
   "endingDirection": "结局走向一段",
@@ -171,6 +216,10 @@ export function buildCanonCoreSystemPrompt(): string {
 - 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
 - 关系双向自洽；血缘定名不改；villainPlan.truePlan 唯一。
 - 反派非脸谱（四件套+whyNow）；配角非功能位（want 脱离主角成立、arc 独立小弧非附属弧）。
+- ★ 人物发动机八问（SK-FORGE v4.0 采纳）：核心角色（主角+major+主反派）engine 八问答满，
+  currentWant 必须落到可执行行动；反派的推进计划并非专为针对主角，主角只是后来的变量。
+- ★ 故事发动机（SK-FORGE v4.0 采纳）：storyEngine 必填——fuels 至少两类持续供能；
+  stressTest 恰好 10 轮，每轮 difference 与上一轮有本质差异（同义复读=发动机疲劳，重写）。
 - 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；每段 stateDelta 四维至少一维实质变化。
 - 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
 - ★ 定调文档是宪法（若用户消息附了【定调文档】，以下每条都必须从它直接推导，不许另起炉灶）：

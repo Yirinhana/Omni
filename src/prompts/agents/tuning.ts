@@ -70,15 +70,19 @@ export function buildTuningSystemPrompt(): string {
 
 export function buildTuningUserPrompt(opts: {
   seedSentence: string; genre: string; tone: string; themes: string; targetChapters: number; elements: string[]
-  marketStyle?: string
+  marketStyle?: string; arenaDirection?: string
 }): string {
   const styleRule = opts.marketStyle === 'tomato'
     ? 'narrativeStrategy.positioning 必须服从平台档：番茄爽文向（开篇即爽、快节奏强钩子、可无敌流/升级流），不许写成文学向慢热。'
+    : ''
+  const arenaRule = opts.arenaDirection
+    ? `全书主方向（创意竞技场决赛选定，是推导的方向锚，不许漂）：${opts.arenaDirection}`
     : ''
   return `种子：${opts.seedSentence}
 题材：${opts.genre} · 基调：${opts.tone} · 主题：${opts.themes} · 目标章数：${opts.targetChapters}
 故事元素：${opts.elements.join('、')}
 ${styleRule}
+${arenaRule}
 
 请按追问纪律产出定调文档 JSON。`
 }

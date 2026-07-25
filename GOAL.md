@@ -7,14 +7,14 @@
 
 NovGen（听雪庐）：Windows 桌面应用（Tauri+Vue），主理人"砚秋"是自主 agent，
 目标产品形态 = 网文界的 Claude Code/Codex——自主规划、自主写书、指挥子代理。
-仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.27.0）。
+仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.28.0）。
 
 ## 1. 硬规矩（违反即返工）
 
 1. **任何代码修改前后都 git 提交并走 `node scripts/bump-version.mjs <major|minor|patch> "说明"`**
    （语义化版本+自动打 tag vX.Y.Z；不许手改 Cargo.toml 版本号；push 必须用户明说）。
 2. 验证基线：`node_modules/.bin/vue-tsc.cmd --noEmit` 零错误 + `node_modules/.bin/vitest.cmd run` 全绿
-   （当前 78 文件 786 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
+   （当前 80 文件 818 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
 3. **truth 与 mask.readerBlind 永不进史官（写正文模型）上下文**——明暗线红线。
 4. 真机验证：前端改动必须 `vite build && cargo build --release` 并重启
    `src-tauri/target/release/novgen.exe`（release 嵌 dist；exe 压缩资产，grep 二进制验不了版本）。
@@ -131,6 +131,23 @@ volumeCanon 卷前滚动：本卷角色弧细节/伏笔/暗线事件（每卷 �
   提取旧 canon 专有名词扫 agent_skills.json，命中即提醒）
 - ✅ 史官反AI味补两条：禁频率化数字显科学、禁哲学命题式感慨（chronicler prompt）
 
+### G13 SK-FORGE v4.0 采纳（公子 07-26 拍板全做）✅ v0.28.0
+比对 `E:\自我\自我迭代\SK-FORGE_v4.0.md`（1277 行）后采纳六件：
+- ✅ 创意竞技场（定调之前先发散：5-8 方向→同质淘汰→三强决赛→多维竞争→选定主方向；
+  完全访问按推荐自决，其余停靠 awaiting-arena-choice 等公子/砚秋 choose_arena_direction；
+  选定方向注入定调 prompt 作方向锚。禁止把第一次想到的答案当全书根基）
+- ✅ 故事发动机+10 轮压力测试（canon schema storyEngine：循环结构+四类燃料≥2+
+  10 轮压力测试；checkStoryEngine 程序校验疲劳：连续 3 轮只是更强敌人/换地图判违规）
+- ✅ 人物发动机八问+无主角测试（角色卡 engine 八问；checkCharacterEngines 校验
+  主角卡+前 4 张 major 卡 withoutProtagonist 必填；反派计划非专为针对主角）
+- ✅ 少卷大卷+重大状态转换切卷（卷架构师 prompt：卷界=身份/目标/认知/关系/权力/环境
+  不可逆变化；60-100万字 3-4卷…220万+ 5-7卷；用户钉卷数以用户为准）
+- ✅ 过度设计警报（拷问官第十一支复杂度预算：一设定解释>4系统/万物同源单秘密/硬连线关联/换名不换骨）
+- ✅ 独立读者体验支（拷问官第十二支；轻量拷问本就有读者体验支且只喂 canon 不喂审查结论，
+  SK-FORGE"试读不被逻辑审查锚定"已满足——实验台试读官同样只读公开正文）
+配套修复：v0.27.4 段落文风程序校正（fixParagraphStyle 拆多句号段+破折号限量 2 处，
+prompt 规则没有牙齿就学 canonGuard 程序化）。
+
 ### G8 多书并行实施（期1 ✅ 按书分文件 books/<id>/；期2 ✅ v0.26.0 多任务切换+任务面板；期3 待做）
 按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
 registry 地基（行为不变、测试平绿是验收线）→ 并行+任务面板 → 砚秋调度。
@@ -167,4 +184,5 @@ registry 地基（行为不变、测试平绿是验收线）→ 并行+任务面
 删除级联+归档恢复、完本 push 询问、canon 截断与 JSON 鲁棒、上下文占用指示（按模型 1M）、
 叫停双场景、SK-GRILL 比对合并 spec、明暗线期 3+4、定调追问期 1-3（含双轨推导）、
 canon 拆层两期、技能飞轮、G6 会话隔离、G7 会话压缩、G8 期1+期2、G10 四件+逆向导入、
-G11 三期、G7.6 期1+期2（beatSheet+情绪落点核销）、G12 SK-FORGE 四件+反AI味两条。
+G11 三期、G7.6 期1+期2（beatSheet+情绪落点核销）、G12 SK-FORGE 四件+反AI味两条、
+G13 SK-FORGE v4.0 六件（竞技场/双发动机/少卷大卷/复杂度预算/读者体验支）。

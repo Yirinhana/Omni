@@ -298,3 +298,137 @@ describe('findMaskLeaks', () => {
     expect(findMaskLeaks('今天天气不错', canon2, vols2, 0, 0, 4)).toEqual([])
   })
 })
+
+// ─── SK-FORGE v4.0 采纳：故事发动机 + 人物发动机八问校验 ───
+import { checkStoryEngine, checkCharacterEngines } from './plotLines'
+import { emptyMotivation, type CanonCard, type CanonCardEngine, type StoryEngine } from './storyCanon'
+
+function stressRound(round: number, difference: string) {
+  return { round, newGoal: `第${round}轮目标`, newObstacle: `第${round}轮阻力`, difference, stateChange: `第${round}轮状态变化` }
+}
+
+// 10 轮互不相似的"本质差异"（措辞模板化会被弱相似度启发式误伤，见 plotLines.highlySimilar 注释）
+const DISTINCT_DIFFERENCES = [
+  '从个人复仇升级为保住整个宗族',
+  '赌注从钱财变成妹妹的性命',
+  '对手从管家换成幕后宗主',
+  '主角首次知晓身世真相的一角',
+  '盟友倒戈，关系网彻底重组',
+  '能力代价反噬，左眼失明',
+  '从防守转为潜入敌营偷账册',
+  '发现父亲之死与宗主有关',
+  '被迫与昔日仇家联手',
+  '真相颠覆：恩人即元凶'
+]
+
+function engine(patch: Partial<StoryEngine> = {}): StoryEngine {
+  return {
+    cycle: '主角主动行动→阶段成果→局面改变→新代价→更高目标',
+    fuels: ['成长', '谜团'],
+    stressTest: DISTINCT_DIFFERENCES.map((difference, i) => stressRound(i + 1, difference)),
+    ...patch
+  }
+}
+
+function cardWithEngine(name: string, role: 'major' | 'secondary', eng?: CanonCardEngine): CanonCard {
+  return {
+    name, aliases: [], role, attributes: {}, relationships: [],
+    motivation: emptyMotivation(), engine: eng
+  }
+}
+
+const fullEngine = (): CanonCardEngine => ({
+  currentWant: '夺回被查封的祖产', whyNow: '下月拍卖', fearLosing: '妹妹的信任',
+  means: '借钱与谈判', neverDo: '伤害家人', misjudgment: '以为仇家只有一人',
+  withoutProtagonist: '独自筹款并调查幕后买家', whoSuffers: '现任业主'
+})
+
+describe('checkStoryEngine', () => {
+  it('合规发动机返回空违规列表', () => {
+    expect(checkStoryEngine(canon({ storyEngine: engine() }))).toEqual([])
+  })
+
+  it('storyEngine 缺失判违规', () => {
+    const v = checkStoryEngine(canon())
+    expect(v).toHaveLength(1)
+    expect(v[0]).toContain('故事发动机缺失')
+  })
+
+  it('cycle 为空、fuels 不足两类分别判违规', () => {
+    expect(checkStoryEngine(canon({ storyEngine: engine({ cycle: '  ' }) })))
+      .toEqual([expect.stringContaining('cycle 为空')])
+    const v = checkStoryEngine(canon({ storyEngine: engine({ fuels: ['成长'] }) }))
+    expect(v).toHaveLength(1)
+    expect(v[0]).toContain('燃料不足')
+  })
+
+  it('压力测试不足 10 轮判违规', () => {
+    const v = checkStoryEngine(canon({ storyEngine: engine({ stressTest: engine().stressTest.slice(0, 9) }) }))
+    expect(v).toHaveLength(1)
+    expect(v[0]).toContain('压力测试不足')
+    expect(v[0]).toContain('9')
+  })
+
+  it('连续 3 轮 difference 为空判发动机疲劳', () => {
+    const rounds = engine().stressTest
+    rounds[3].difference = ''
+    rounds[4].difference = '  '
+    rounds[5].difference = ''
+    const v = checkStoryEngine(canon({ storyEngine: engine({ stressTest: rounds }) }))
+    expect(v).toEqual([expect.stringContaining('发动机疲劳')])
+  })
+
+  it('连续 3 轮 difference 与上轮高度相似判发动机疲劳（含仅差空白）', () => {
+    const rounds = engine().stressTest
+    rounds[4].difference = '换了一张地图打更强的敌人'
+    rounds[5].difference = '换了一张地图打更强的敌人'
+    rounds[6].difference = '换了 一张地图打 更强的敌人'
+    rounds[7].difference = '换了一张地图打更强的敌人'
+    const v = checkStoryEngine(canon({ storyEngine: engine({ stressTest: rounds }) }))
+    expect(v).toEqual([expect.stringContaining('发动机疲劳')])
+    expect(v[0]).toContain('第 6-8 轮')
+  })
+
+  it('仅连续 2 轮复读不判疲劳', () => {
+    const rounds = engine().stressTest
+    rounds[4].difference = '同一句复读'
+    rounds[5].difference = '同一句复读'
+    expect(checkStoryEngine(canon({ storyEngine: engine({ stressTest: rounds }) }))).toEqual([])
+  })
+})
+
+describe('checkCharacterEngines', () => {
+  it('主角与 major 卡八问齐全返回空违规列表', () => {
+    const c = canon({
+      protagonist: '甲',
+      cards: [cardWithEngine('甲', 'major', fullEngine()), cardWithEngine('乙', 'major', fullEngine()), cardWithEngine('丙', 'secondary')]
+    })
+    expect(checkCharacterEngines(c)).toEqual([])
+  })
+
+  it('主角卡缺 engine 判违规', () => {
+    const v = checkCharacterEngines(canon({ protagonist: '甲', cards: [cardWithEngine('甲', 'major')] }))
+    expect(v).toHaveLength(1)
+    expect(v[0]).toContain('甲')
+    expect(v[0]).toContain('缺人物发动机八问')
+  })
+
+  it('major 卡 withoutProtagonist 为空判违规（无主角测试）', () => {
+    const v = checkCharacterEngines(canon({
+      protagonist: '甲',
+      cards: [cardWithEngine('甲', 'major', fullEngine()), cardWithEngine('乙', 'major', { ...fullEngine(), withoutProtagonist: ' ' })]
+    }))
+    expect(v).toHaveLength(1)
+    expect(v[0]).toContain('乙')
+    expect(v[0]).toContain('无主角测试')
+  })
+
+  it('secondary 卡缺 engine 不判（只校验核心角色）', () => {
+    const c = canon({ protagonist: '甲', cards: [cardWithEngine('甲', 'major', fullEngine()), cardWithEngine('丁', 'secondary')] })
+    expect(checkCharacterEngines(c)).toEqual([])
+  })
+
+  it('无角色卡的 canon 返回空', () => {
+    expect(checkCharacterEngines(canon())).toEqual([])
+  })
+})

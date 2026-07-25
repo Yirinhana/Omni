@@ -989,6 +989,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   resume_pipeline: ['auto_novel_state.json'],
   cancel_pipeline: ['auto_novel_state.json'],
   advance_pipeline: ['auto_novel_state.json', 'studio_bible.json', 'story_canon.json'],
+  choose_arena_direction: ['auto_novel_state.json'],
   approve_canon: ['auto_novel_state.json', 'story_canon.json'],
   update_canon: ['story_canon.json', 'auto_novel_state.json'],
   approve_volume: ['auto_novel_state.json'],
@@ -1043,6 +1044,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'switch_book': return '切换写作任务'
     case 'reverse_import': return '逆向拆书'
     case 'advance_pipeline': return '驾驶管线推进一步'
+    case 'choose_arena_direction': return '选定主方向'
     case 'approve_canon': return '放行故事圣经'
     case 'update_canon': return '修改故事圣经'
     case 'approve_volume': return '放行下一卷'
@@ -1233,6 +1235,10 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       }
     case 'advance_pipeline':
       return await advancePipeline()
+    case 'choose_arena_direction': {
+      await ctl.chooseArenaDirection(Number(a?.index))
+      return await advancePipeline()
+    }
     case 'approve_canon':
       if (pendingDecisionReport(ctl.state.value.grillReports?.canon)) {
         return { observation: '故事圣经还有待决问题，不能直接放行。请先让公子采纳暂定推荐，或完成自定义修改。' }
@@ -1483,6 +1489,13 @@ async function advancePipeline(): Promise<ActionOutcome> {
   }
   if (['writing-chapters', 'expanding-volume', 'paused', 'awaiting-chapter-review', 'awaiting-volume-review'].includes(s.phase)) {
     return { observation: `大方向阶段已驾驶完毕，史官正在连续写正文（已写 ${s.chapters.length}/${s.totalChapters} 章）。你盯着里程碑播报监工即可；公子插话返工随时接。` }
+  }
+  // G13 创意竞技场：决赛出稿停靠——向公子呈现三强候选与推荐，等 choose_arena_direction
+  if (s.phase === 'awaiting-arena-choice' && s.arena) {
+    const list = (s.arena.finalists || []).map((f: any, i: number) =>
+      `${i}：「${f.name}」${f.coreDilemma}｜发动机：${f.engine}｜读者期待：${f.readerPromise}｜致命风险：${f.fatalRisk || f.risk}`
+    ).join(String.fromCharCode(10))
+    return { observation: `创意竞技场决赛出稿，三强候选：${String.fromCharCode(10)}${list}${String.fromCharCode(10)}系统推荐 ${s.arena.recommended} 号，理由：${s.arena.rationale}${String.fromCharCode(10)}把三个方向摆给公子请他选（他授权的话你按推荐选），选定用 choose_arena_direction 报 index。`, followUp: true }
   }
   if (s.phase !== 'awaiting-agent-step' && !ctl.isRunning.value) return { observation: `当前相位 ${s.phase}，没有可推的步（若是用户审批闸，那是公子点按钮的事，你代劳不了）` }
 

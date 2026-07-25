@@ -14,6 +14,19 @@ export interface CanonCardMotivation {
   evolution: string     // 允许的合理转变（防止把黑化/洗白误判为崩坏）
 }
 
+// ── SK-FORGE v4.0 采纳：人物发动机八问（可选，缺省不报错） ──
+// 在 want/need/fear 三件套之上补"此刻可执行"的行动层：回答不上来的角色是摆件不是发动机。
+export interface CanonCardEngine {
+  currentWant: string        // ① 此刻最想得到什么（必须落到可执行行动，"维护秩序/追求力量"式空泛目标不合格）
+  whyNow: string             // ② 为什么现在必须行动
+  fearLosing: string         // ③ 最害怕失去什么
+  means: string              // ④ 愿意用什么手段
+  neverDo: string            // ⑤ 绝对不愿做什么
+  misjudgment: string        // ⑥ 关键误判（他坚信但读者知道是错的事）
+  withoutProtagonist: string // ⑦ 无主角测试：主角消失 30 天，他会做什么（答不上 = 依附主角的摆件）
+  whoSuffers: string         // ⑧ 他成功后谁受损（没有受损者的成功没有张力）
+}
+
 export interface CanonCard {
   name: string
   aliases: string[]
@@ -33,6 +46,7 @@ export interface CanonCard {
   want?: string   // 表层想要什么
   need?: string   // 深层缺什么（真正的动机）
   fear?: string   // 最怕失去什么
+  engine?: CanonCardEngine  // SK-FORGE v4.0 采纳：人物发动机八问（可选，缺省不报错）
 }
 
 export interface RosterEntry {
@@ -54,6 +68,22 @@ export interface EndingPlan {
   cost: string              // 代价：主角为结局付出了什么
   conditionList: string[]   // 终局条件清单：大结局前必须集齐的条件（卷间汇报"已集 X/Y"的 Y）
   pacingCurve?: string      // 全书节奏带，如"开局快-卷三蓄势慢-末卷爆发快"
+}
+
+// ── SK-FORGE v4.0 采纳：故事发动机 + 10 轮压力测试（可选，缺省不报错） ──
+// 发动机回答"这本书靠什么一直写下去"：循环结构 + 持续供能的燃料 + 模拟跑 10 轮证明不熄火。
+export interface StoryEngineStressRound {
+  round: number        // 轮次 1..10
+  newGoal: string      // 本轮新目标
+  newObstacle: string  // 本轮新阻力
+  difference: string   // 与上一轮的本质差异（不许"换地图+更强敌人"式复读）
+  stateChange: string  // 本轮改变的长期状态
+}
+
+export interface StoryEngine {
+  cycle: string          // 循环结构：主角主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标
+  fuels: string[]        // 四类燃料：成长/谜团/关系/势力——至少两类持续供能
+  stressTest: StoryEngineStressRound[]  // 模拟发动机跑 10 轮的压力测试
 }
 
 // ── 明暗线剧情架构·期 1（设计见 specs/2026-07-22-ming-an-lines-and-workbench-plan.md §1.3） ──
@@ -113,6 +143,7 @@ export interface StoryCanon {
   mysteries: CanonMystery[]
   endingDirection: string
   endingPlan?: EndingPlan   // 三层反推架构·书层（可选，缺省不报错）
+  storyEngine?: StoryEngine // SK-FORGE v4.0 采纳：故事发动机+10 轮压力测试（可选，缺省不报错）
   brightLine?: BrightSegment[]  // 明线书（可选，缺省不报错，向后兼容）
   darkLine?: DarkEvent[]        // 暗线书（可选，缺省不报错，向后兼容）
   foreshadowPlan?: CanonForeshadowPlan[] // 伏笔铺设/回收表（可选，旧 canon 缺省跳过）
@@ -149,6 +180,42 @@ export function protagonistParents(canon: StoryCanon): { mother?: string; father
 
 export function emptyMotivation(): CanonCardMotivation {
   return { core: '', root: '', throughLine: '', redLine: '', evolution: '' }
+}
+
+// ── SK-FORGE v4.0 采纳：新增字段的宽容规整（缺字段给空值不报错，非对象整体缺省） ──
+// 接线点：useAutoNovel.ts 的 coerceCard / coerceCanon（父代理统一接入）。
+
+/** 角色卡发动机八问：宽容规整，raw 非对象 → undefined（旧卡向后兼容） */
+export function coerceCardEngine(raw: any): CanonCardEngine | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  return {
+    currentWant: String(raw.currentWant || ''),
+    whyNow: String(raw.whyNow || ''),
+    fearLosing: String(raw.fearLosing || ''),
+    means: String(raw.means || ''),
+    neverDo: String(raw.neverDo || ''),
+    misjudgment: String(raw.misjudgment || ''),
+    withoutProtagonist: String(raw.withoutProtagonist || ''),
+    whoSuffers: String(raw.whoSuffers || '')
+  }
+}
+
+/** 故事发动机：宽容规整，raw 非对象 → undefined（旧 canon 向后兼容）；轮次号缺失按数组序补 */
+export function coerceStoryEngine(raw: any): StoryEngine | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  return {
+    cycle: String(raw.cycle || ''),
+    fuels: Array.isArray(raw.fuels) ? raw.fuels.map(String).filter(Boolean) : [],
+    stressTest: Array.isArray(raw.stressTest)
+      ? raw.stressTest.map((r: any, i: number) => ({
+          round: Number.isFinite(Number(r?.round)) && Number(r.round) > 0 ? Number(r.round) : i + 1,
+          newGoal: String(r?.newGoal || ''),
+          newObstacle: String(r?.newObstacle || ''),
+          difference: String(r?.difference || ''),
+          stateChange: String(r?.stateChange || '')
+        }))
+      : []
+  }
 }
 
 /** 按正式名或别名找角色卡 */

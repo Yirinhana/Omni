@@ -17,6 +17,8 @@ import { escapeControlCharsInJsonStrings } from '@/utils/agentActions'
 import { salvageCanonSections } from '@/utils/canonSalvage'
 import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { buildElementExtractSystemPrompt, buildElementExtractUserPrompt, buildTuningSystemPrompt, buildTuningUserPrompt, formatTuningForPrompt } from '@/prompts/agents/tuning'
+import { buildArenaSystemPrompt, buildArenaUserPrompt } from '@/prompts/agents/arena'
+import { coerceArenaResult, formatArenaForLog, type ArenaCandidate, type ArenaResult } from '@/utils/arena'
 import { coerceTuningDoc, checkTuningDoc, type TuningDoc } from '@/utils/tuning'
 import { readSharedFile, writeSharedFile, listSharedDirs } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
@@ -80,11 +82,12 @@ import {
 import {
   createEmptyCanon, emptyMotivation, formatCardsForPrompt, formatStatusForPrompt,
   findCard, upsertRoster, shouldPromote, stripBibleCharacterSection,
+  coerceCardEngine, coerceStoryEngine,
   type StoryCanon, type StoryStatus, type CanonCard
 } from '@/utils/storyCanon'
 import { correctChapterAgainstCanon } from '@/utils/canonGuard'
 import { checkRelationConsistency } from '@/utils/canonRelations'
-import { checkPlotLines, segmentsForChapter, buildDarkSlice, findMaskLeaks, safeForeshadowPlansForWriting } from '@/utils/plotLines'
+import { checkPlotLines, checkStoryEngine, checkCharacterEngines, segmentsForChapter, buildDarkSlice, findMaskLeaks, safeForeshadowPlansForWriting } from '@/utils/plotLines'
 import {
   buildVolumeAuditEvidence,
   mergeIntersectionLedger,
@@ -172,6 +175,8 @@ export interface AutoNovelSeed {
 
 export type AutoPhase =
   | 'idle'
+  | 'building-arena'      // ★ G13：创意竞技场（定调之前先发散竞争主方向）
+  | 'awaiting-arena-choice' // ★ G13：竞技场决赛出稿，等公子/砚秋选主方向
   | 'building-tuning'     // ★ G7.5：定调追问层（圣经之前先定调）
   | 'building-world'      // ★ 无 bible 时先跑世界构建师
   | 'building-canon'      // ★ 前置定稿故事 canon（家谱/角色/动机/反派计划）
@@ -338,6 +343,8 @@ export interface AutoNovelState {
   // ★ 故事 canon（权威事实层）
   /** 定调文档（G7.5：全书不可推翻的创作锚，圣经/canon 之前定稿） */
   tuning: TuningDoc | null
+  /** G13 创意竞技场：决赛三方向+推荐下标+选定下标（-1=未选），定调层的方向锚 */
+  arena: { finalists: ArenaCandidate[]; recommended: number; chosenIndex: number; rationale: string } | null
   /** G7.7 期2：各卷暗线滚动补充（coreCanon 骨架 + 每卷开写前滚动生成） */
   volumeCanons: Record<number, { darkLineAdditions: any[]; foreshadowPlan: any[] }>
   canon: StoryCanon | null
@@ -391,6 +398,7 @@ function createInitialState(): AutoNovelState {
     currentVolumeIndex: 0,
     worldState: null,
     tuning: null,
+    arena: null,
     volumeCanons: {},
     canon: null,
     canonStatus: {},
@@ -510,6 +518,7 @@ async function loadPersistedState() {
       plotIntersectionLedger: Array.isArray(parsed.plotIntersectionLedger) ? parsed.plotIntersectionLedger : [],
       volumePlotLineAudits: Array.isArray(parsed.volumePlotLineAudits) ? parsed.volumePlotLineAudits : [],
       emotionAudits: Array.isArray(parsed.emotionAudits) ? parsed.emotionAudits : [],
+      arena: parsed.arena && typeof parsed.arena === 'object' ? parsed.arena : null,
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
       skillReport: parsed.skillReport && typeof parsed.skillReport === 'object' ? parsed.skillReport : null
@@ -751,6 +760,36 @@ async function buildVolumeCanon(volumeIndex: number, volume: LongVolume): Promis
   }
 }
 
+/** G13 创意竞技场：种子 → 三强决赛方向+推荐（调用失败/结构不符重试一次）。
+ *  禁止把推导者第一次想到的答案直接当作全书根基（SK-FORGE v4.0）。 */
+async function buildArena(seed: AutoNovelSeed): Promise<ArenaResult> {
+  let lastErr = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      streamClient.reset()
+      const r = await streamClient.invokeStream('Architect', {
+        system: buildArenaSystemPrompt(),
+        messages: [{ role: 'user', content: buildArenaUserPrompt({
+          seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone, marketStyle: seed.marketStyle
+        }) }],
+        temperature: 0.8, maxTokens: 8192
+      }, 300_000, 'auto-arena')
+      if (!r.success) throw new Error(r.error || '竞技场调用失败')
+      const cleaned = filterThinkingContent(r.content)
+      let parsed = extractJsonFromText(cleaned)
+      if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned))
+      const result = coerceArenaResult(parsed)
+      if (!result) throw new Error('竞技场输出结构不符（决赛必须恰好 3 个方向）')
+      return result
+    } catch (e: any) {
+      lastErr = e?.message || String(e)
+      if (cancelRequested || classifyErrorKind(lastErr) !== 'other') throw e
+      pushLog(`竞技场第 ${attempt}/2 次失败：${lastErr.slice(0, 100)}`)
+    }
+  }
+  throw new Error(`竞技场两次尝试均失败：${lastErr}`)
+}
+
 /** G7.5：元素提取 → 五问定调 → 定调文档（违规带反馈重试一次）。 */
 async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
   // 元素提取（小调用，失败降级用种子前 6 词）
@@ -772,6 +811,13 @@ async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
   }
   pushLog(`故事元素：${elements.join('、')}`)
 
+  // G13：竞技场选定的主方向是定调的方向锚（不许漂）
+  const chosenDir = state.value.arena && state.value.arena.chosenIndex >= 0
+    ? state.value.arena.finalists[state.value.arena.chosenIndex] : null
+  const arenaDirection = chosenDir
+    ? `${chosenDir.name}：${chosenDir.coreDilemma}｜发动机=${chosenDir.engine}｜读者期待=${chosenDir.readerPromise}`
+    : undefined
+
   // 五问定调（违规带清单重试一次）
   let lastErr = ''
   let feedback = ''
@@ -782,7 +828,8 @@ async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
         system: buildTuningSystemPrompt(),
         messages: [{ role: 'user', content: buildTuningUserPrompt({
           seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone,
-          themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements, marketStyle: seed.marketStyle
+          themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements, marketStyle: seed.marketStyle,
+          arenaDirection
         }) + (feedback ? String.fromCharCode(10, 10) + feedback : '') }],
         temperature: 0.6, maxTokens: 16384
       }, 300_000, 'auto-tuning')
@@ -1464,7 +1511,9 @@ function coerceCard(c: any): CanonCard {
     arc: c.arc ? String(c.arc) : undefined,
     want: c.want ? String(c.want) : undefined,
     need: c.need ? String(c.need) : undefined,
-    fear: c.fear ? String(c.fear) : undefined
+    fear: c.fear ? String(c.fear) : undefined,
+    // G13 人物发动机八问（SK-FORGE v4.0：含无主角测试 withoutProtagonist）——宽容规整，缺省不报错
+    engine: coerceCardEngine(c.engine)
   }
 }
 
@@ -1472,6 +1521,8 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
   const canon = createEmptyCanon()
   canon.protagonist = String(parsed.protagonist || seed.title || '主角')
   canon.cards = (Array.isArray(parsed.cards) ? parsed.cards : []).map(coerceCard).filter((c: CanonCard) => c.name)
+  // G13 故事发动机+10轮压力测试（SK-FORGE v4.0）——宽容规整，缺省不报错
+  canon.storyEngine = coerceStoryEngine(parsed.storyEngine)
   // 主次角色进 roster（hasCard）
   canon.roster = canon.cards.map(c => ({ name: c.name, brief: c.motivation.core || c.background || '', hasCard: true, firstChapter: 0, appearances: 0 }))
   if (parsed.villainPlan?.truePlan) {
@@ -1637,7 +1688,12 @@ async function syncCanonForeshadowLedger(canon: StoryCanon): Promise<void> {
 async function finalizeCanonPlanningArtifacts(canon: StoryCanon): Promise<void> {
   const fingerprint = planningFingerprint(canon)
   if (state.value.canonPlanningFingerprint !== fingerprint) {
-    const plotLineViolations = checkPlotLines(canon)
+    const plotLineViolations = [
+      ...checkPlotLines(canon),
+      // G13：故事发动机（10轮压力测试/燃料≥2）+ 人物发动机八问（无主角测试）
+      ...checkStoryEngine(canon),
+      ...checkCharacterEngines(canon)
+    ]
     trackProgramGate('plotLine', plotLineViolations.length)
     for (const violation of plotLineViolations) pushLog(`明暗线校验⚠ ${violation}`)
     const skipped = (canon.foreshadowPlan?.length || 0) - safeForeshadowPlansForWriting(canon).length
@@ -2795,6 +2851,34 @@ async function runPipeline() {
   try {
     let { profileText, bibleText, hasBible } = await loadStudioContext()
 
+    // Phase -2（G13 创意竞技场）：定调之前先发散——5-8 方向→同质淘汰→三强决赛→选定主方向。
+    // 禁止把推导者第一次想到的答案直接当全书根基（SK-FORGE v4.0 采纳）。
+    if (!state.value.arena) {
+      state.value.phase = 'building-arena'
+      state.value.progress = 0
+      await persistState()
+      pushLog('创意竞技场开赛：多方向发散、同质淘汰、三强决赛…')
+      const arenaResult = await buildArena(seed)
+      const autoPick = state.value.approvalMode === 'auto'
+      state.value.arena = {
+        finalists: arenaResult.finalists,
+        recommended: arenaResult.recommended,
+        chosenIndex: autoPick ? arenaResult.recommended : -1,
+        rationale: arenaResult.rationale
+      }
+      await persistState()
+      pushLog(`竞技场决赛：${formatArenaForLog(arenaResult)}｜理由：${arenaResult.rationale.slice(0, 80)}`)
+      if (autoPick) {
+        pushLog(`完全访问：按推荐选定方向「${arenaResult.finalists[arenaResult.recommended].name}」`)
+      } else {
+        state.value.phase = 'awaiting-arena-choice'
+        await persistState()
+        pushLog('竞技场决赛出稿，停靠等公子选主方向')
+        running.value = false
+        return
+      }
+    }
+
     // Phase -1（G7.5 定调追问层）：先定调，后长世界——元素提取→五问定调→定调文档为锚
     if (!state.value.tuning) {
       state.value.phase = 'building-tuning'
@@ -3597,7 +3681,7 @@ export function useAutoNovel() {
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && !!state.value.seed) ||
-    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review', 'awaiting-agent-step'].includes(state.value.phase) && !!state.value.seed) ||
+    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review', 'awaiting-agent-step', 'awaiting-arena-choice'].includes(state.value.phase) && !!state.value.seed) ||
     // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
     // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
     (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
@@ -3745,6 +3829,17 @@ export function useAutoNovel() {
     const s = state.value
     if (!s.seed) return { ok: false, message: `这本书没有可恢复的进度（books/${bookId}/ 下没有状态文件）` }
     return { ok: true, message: `已切到《${s.outline?.title || s.seed?.title || bookId}》（${s.phase}，第 ${s.chapters.length}/${s.totalChapters} 章）` }
+  }
+
+  /** G13：竞技场选定主方向（公子/砚秋点选），选定后自动续跑到定调 */
+  async function chooseArenaDirection(index: number) {
+    const arena = state.value.arena
+    if (!arena || state.value.phase !== 'awaiting-arena-choice') return
+    if (!Number.isInteger(index) || index < 0 || index >= arena.finalists.length) return
+    arena.chosenIndex = index
+    pushLog(`主方向已选定：「${arena.finalists[index].name}」${arena.finalists[index].coreDilemma.slice(0, 40)}`)
+    await persistState()
+    await resume()
   }
 
   async function resume() {
@@ -4078,6 +4173,7 @@ export function useAutoNovel() {
     approveCanon,
     saveCanonEdits,
     addViewpoint,
+    chooseArenaDirection,
     removeViewpoint,
     renameCurrentBook,
     regenerateChapter,

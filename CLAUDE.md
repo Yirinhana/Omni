@@ -120,8 +120,22 @@
 - **GitHub 对标采纳（07-24，v0.19.0）**：精修最小改动预算/拆书官 decomposer/
   采风扫榜模式/方法论知识库（钩子/反转/情绪弧/对白分工）——对标 AI-Novel-Writing-Assistant
   与 oh-story-claudecode；写法资产化并入 G7.9，逆向导入接拆书官链路（GOAL G10）。
-- **当前待办（最新，对齐 GOAL.md，2026-07-25 更新）**：核心清单已基本清完——G1-G5/G6/G7/G7.5（期1-3）/
-  G7.6（期1-2）/G7.7（两期）/G7.9/G8（期1-2）/G10（含逆向导入 v0.23.0）/G11（三期）/G12 全落。
+- **v0.28.0（2026-07-26，G13 SK-FORGE v4.0 六件）**：
+  ① 创意竞技场（定调之前先发散：buildArena 5-8 方向→同质淘汰→三强决赛，完全访问按推荐自决，
+  其余停靠 awaiting-arena-choice 等 choose_arena_direction 工具；选定方向注入定调 prompt 作方向锚；
+  新相位 building-arena/awaiting-arena-choice，state.arena 持久化）；
+  ② 故事发动机 storyEngine（canon schema：循环+四类燃料≥2+10 轮压力测试，checkStoryEngine 校验疲劳）；
+  ③ 人物发动机八问（CanonCard.engine，含无主角测试 withoutProtagonist，checkCharacterEngines 校验）；
+  ④ 少卷大卷切卷准则（longform 卷架构师：卷界=重大不可逆状态转换，60-100万字 3-4 卷起）；
+  ⑤ 拷问官第十一支复杂度预算（万物同源单秘密判高危/一设定解释>4系统/换名不换骨）；
+  ⑥ 拷问官第十二支独立读者体验（轻量拷问本有读者体验支且只喂 canon——SK-FORGE"试读不被锚定"已满足）。
+  新文件：`src/prompts/agents/arena.ts`、`src/utils/arena.ts`（+spec）；
+  校验在 `src/utils/plotLines.ts`（checkStoryEngine/checkCharacterEngines，13 新测）。
+  另：v0.27.3 情绪核销证据文字骨架匹配（v39 读数 13/15 失败修复）；
+  v0.27.4 段落文风程序校正 fixParagraphStyle（拆多句号叙述段+破折号限量 2 处，
+  对白行/嵌引语行不拆；prompt 规则没牙齿就学 canonGuard 程序化）。
+- **当前待办（最新，对齐 GOAL.md，2026-07-26 更新）**：核心清单已基本清完——G1-G5/G6/G7/G7.5（期1-3）/
+  G7.6（期1-2）/G7.7（两期）/G7.9/G8（期1-2）/G10（含逆向导入 v0.23.0）/G11（三期）/G12/G13 全落。
   **唯一剩的大件：G8 期3 多书真并发**（两条管线同时跑+并发闸≤2，设计稿在
   `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md`）。
   次级待办：G7.6 期3（beat 字数偏差校验/信息密度闸/章末钩程序校验/情绪核销不兑现→触发返工）、
