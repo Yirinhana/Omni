@@ -190,12 +190,6 @@ export function buildCanonCoreSystemPrompt(): string {
       "whoSuffers": "⑧他成功后谁受损"
     }
   } ],
-  "storyEngine": {  // SK-FORGE v4.0 采纳：故事发动机——这本书靠什么一直写下去
-    "cycle": "循环结构：主角主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标（结合本书设定写）",
-    "fuels": ["成长/谜团/关系/势力四类里至少两类持续供能（禁止只靠「换地图+更强敌人」）"],
-    "stressTest": [ { "round": 1, "newGoal": "本轮新目标", "newObstacle": "本轮新阻力",
-      "difference": "与上一轮的本质差异", "stateChange": "本轮改变的长期状态" } ]
-  },
   "villainPlan": { "who":"反派", "truePlan":"唯一真实计划", "publicCover":"对外伪装", "whyNow":"时机动机（为什么偏偏是现在引爆）" },
   "mysteries": [ {"question":"核心谜题","answer":"既定答案","revealBy":"约第X卷"} ],
   "endingDirection": "结局走向一段",
@@ -218,8 +212,9 @@ export function buildCanonCoreSystemPrompt(): string {
 - 反派非脸谱（四件套+whyNow）；配角非功能位（want 脱离主角成立、arc 独立小弧非附属弧）。
 - ★ 人物发动机八问（SK-FORGE v4.0 采纳）：核心角色（主角+major+主反派）engine 八问答满，
   currentWant 必须落到可执行行动；反派的推进计划并非专为针对主角，主角只是后来的变量。
-- ★ 故事发动机（SK-FORGE v4.0 采纳）：storyEngine 必填——fuels 至少两类持续供能；
-  stressTest 恰好 10 轮，每轮 difference 与上一轮有本质差异（同义复读=发动机疲劳，重写）。
+- ★ 体量硬约束（真机 v41：本层两次超 2.4 万字被模型输出上限截断杀书）：
+  engine 八问每问一句（≤25 字）；appearance/background/personality 一句（≤30 字）；
+  motivation 每件一句；brightLine 每段 actions/result ≤40 字。全篇宁简勿缺——字段写短可以后补，写长截断全书卡死。
 - 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；每段 stateDelta 四维至少一维实质变化。
 - 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
 - ★ 定调文档是宪法（若用户消息附了【定调文档】，以下每条都必须从它直接推导，不许另起炉灶）：
@@ -246,6 +241,12 @@ export function buildCanonDarkSystemPrompt(): string {
 你的任务是把暗线补齐：每个暗线事件服务某条终局条件或谜题，且必须与明线有具体交汇。
 输出：严格 JSON 对象，禁止 markdown，直接以 { 开头。schema：
 {
+  "storyEngine": {  // SK-FORGE v4.0 采纳：故事发动机——这本书靠什么一直写下去（挪到本层：核心层体量已顶模型输出上限，真机 v41）
+    "cycle": "五拍循环一句话（≤60 字）：主角主动行动→阶段成果→局面改变→新代价/真相/对手→更高目标（结合本书设定写）",
+    "fuels": ["成长/谜团/关系/势力四类里至少两类持续供能（禁止只靠「换地图+更强敌人」）"],
+    "stressTest": [ { "round": 1, "newGoal": "≤15字", "newObstacle": "≤15字",
+      "difference": "与上一轮的本质差异（≤15字，同义复读=发动机疲劳）", "stateChange": "≤15字" } ]
+  },
   "darkLine": [ {
     "id": "D1",
     "surface": "表面发生了什么（明线可见的那层）",
@@ -266,6 +267,8 @@ export function buildCanonDarkSystemPrompt(): string {
 - 字符串值内部禁止出现 ASCII 双引号（引语一律用「」），全篇必须是严格合法 JSON。
 - 暗线事件必须挂至少一个交汇点，withSegment 必须引用给定 brightLine 的真实 id；mask.readerSees 与 readerBlind 都必填且不得相同。
 - 每条终局条件（conditionList）至少有一个 darkLine 的 servesCondition 指向它（闭环）；每条谜题至少一条 foreshadowPlan 服务。
+- ★ 故事发动机（SK-FORGE v4.0 采纳）：storyEngine 必填——fuels 至少两类持续供能；
+  stressTest 恰好 10 轮、一轮不许少，每轮四字段各 ≤15 字，difference 与上一轮有本质差异（同义复读=发动机疲劳，重写）。
 - 暗线只写真相+事件，不写台词场景；truth 不许写进 surface 或 mask.readerSees。
 - 暗线事件不许缺席：有谜题/反派计划的书，darkLine 至少与 mysteries 等量的条目。
 - **交汇点密度硬约束**：交汇点在全书均匀铺开、宁少勿多——**每个明线段（withSegment）被引用不超过 2 次**，最后一段（末章）不许堆积（≤2）；全书交汇点总数约等于明线段数，只挑最有戏的碰撞，不要给每个暗线事件都堆一串交汇点。一段被塞 5-7 个交汇点，写正文的一章根本露不完，核销必判漏埋。
