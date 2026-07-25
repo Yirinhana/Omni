@@ -30,8 +30,9 @@ function normalizeBeat(value: unknown, chapterText: string): EmotionBeatVerdict 
   const note = String(raw.note || '').trim()
   if (!Number.isInteger(index) || index < 1 || !emotion || typeof delivered !== 'boolean') return null
   if (delivered) {
-    // 兑现必须有原文作证：8-60 字、归一化后必须是正文连续子串（防审计员编造证据）
-    if (evidence.length < 8 || evidence.length > 60) return null
+    // 兑现必须有原文作证：8-120 字、归一化后必须是正文连续子串（防审计员编造证据）。
+    // 上限 60→120（真机 v42：审计员整段引证 77 字被判死——长引证反而是更强的防伪证据，上限纯属误伤）
+    if (evidence.length < 8 || evidence.length > 120) return null
     if (!evidenceInText(evidence, chapterText)) return null
   }
   const beat: EmotionBeatVerdict = { index, emotion, delivered, evidence, note }
@@ -67,7 +68,7 @@ export function explainEmotionAuditFailure(value: unknown, chapterText: string, 
     }
     if (r.delivered === true) {
       const ev = String(r.evidence || '').trim()
-      if (ev.length < 8 || ev.length > 60) return `第 ${i + 1} 拍证据长度 ${ev.length} 字（要求 8-60）`
+      if (ev.length < 8 || ev.length > 120) return `第 ${i + 1} 拍证据长度 ${ev.length} 字（要求 8-120）`
       if (!evidenceInText(ev, chapterText)) {
         return `第 ${i + 1} 拍证据不在正文中：「${ev.slice(0, 20)}…」`
       }
