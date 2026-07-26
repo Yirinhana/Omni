@@ -1,0 +1,47 @@
+=== v48 基本面 ===
+phase = completed | 章数 = 15 / 15
+lastError = None
+
+=== (1) 拷问闭环  基线 v46: repairs=0 / repair-failed / closureRate 15.4% ===
+scope=canon stopReason=max-rounds repairs=2 findingsByRound=[13, 8, 12] unresolvedTotal=12 unresolvedHigh=3
+scope=outline stopReason=clean repairs=1 findingsByRound=[3, 0, 0] unresolvedTotal=0 unresolvedHigh=0
+
+=== (2) 校雠官逐章留档  基线 v46: 无数据 / 覆盖率 66.7% ===
+留档条数: 15 / 15
+status 分布: {'clean': 5, 'degraded': 3, 'reworked': 4, 'unresolved': 3}
+  第3章 reworked（返工前高危 1）
+  第7章 unresolved（返工前高危 1）
+     [high] 老莫声称撕下的那页纸已烧毁，后文却自述将其藏在档案室深处，两处均为老莫本人话语，构成明确的物件状态矛盾。
+  第9章 reworked（返工前高危 1）
+  第10章 unresolved（返工前高危 1）
+     [high] 通讯器状态矛盾：先说关掉塞口袋，后文又掏出查看屏幕显示内容
+     [medium] 时间线矛盾：先说觉醒者活不过三年，后说三个月后会被兽核接管
+  第12章 reworked（返工前高危 1）
+     [medium] 时间线跳跃："一周后"直接跳到一周结束，陈炬从岩洞走出，但前文"一周后"与后文"整整七天没睡觉"为同一时段，中间无过渡衔接
+     [low] 同一信息"它已经醒过一次了"在相邻段落近乎复读式重复
+  第13章 reworked（返工前高危 1）
+  第14章 unresolved（返工前高危 2）
+     [high] 时间线矛盾：先知预言'七天'，灰烬后又说'三天时间考虑'，两句话均为灰烬亲口所说，时间冲突
+
+=== (3) 滚动快照（本轮 exe=v0.35.1，不含 v0.37.0，应为 0）===
+格数: 0
+
+=== (4) 情绪核销 ===
+记录数: 14 | declared = 14 | delivered = 14
+有漏拍的章: []
+
+=== (5) 文风实测（本轮 exe 不含 v0.41.0 文风层，作基线）===
+句数 1713 | 中位 14 | <=15字 52.7% | >40字 9.6%   （语料 22-23 / 38% / 22%）
+段数 1239 | 段长中位 23 | 逗号结尾段 0
+
+=== (6) 技能报告 ===
+appVersion = 0.35.1 | 章数 = 15 | 字数 = 34619
+scores = {"styleFingerprint": 72.8, "maskLeakClean": 100, "chapterPaceClean": 86.7, "motivationAuditClean": 93.3, "plotLineClean": 0, "emotionAuditClean": 100, "emotionFlatlineClean": 100, "consistencyAuditClean": 36.8, "grillClosure": 25, "readerAcceptance": null}
+grill  = {"assessments": 6, "observedAssessments": 6, "repairs": 3, "initialFindings": 16, "findingObservations": 36, "findingRoundRate": 0.6667, "unresolved": 12, "closureRate": 0.25, "convergedScopes": 1, "scopeCount": 2}
+  maskLeak           checks=15 triggered=0 findings=0 failures=0
+  chapterPace        checks=15 triggered=2 findings=2 failures=0
+  motivationAudit    checks=16 triggered=1 findings=5 failures=1
+  plotLine           checks=1 triggered=1 findings=10 failures=0
+  emotionAudit       checks=15 triggered=0 findings=0 failures=1
+  emotionFlatline    checks=15 triggered=0 findings=0 failures=0
+  consistencyAudit   checks=22 triggered=12 findings=23 failures=3
