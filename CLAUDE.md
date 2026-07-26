@@ -152,6 +152,27 @@
   模式层（v0.29.0 语料 DNA）+ 分隔符行限量（v0.29.2）是本轮拉升主力。
   脚本验收 JSON 里仍有未过项（与目标四线无关，记入后续）：章长硬区间个别章超标、
   明暗线核销台账结构性细节、种子硬约束逐字保留校验——归 G7.6 期3/明暗线期 4 候选。
+- **v46 验收读数（2026-07-26 晚完本，运行 exe 为 v0.30.1，15/15 章 42680 字《废土至强》）**：
+  交接三问答了两问。① **逗号结尾段 0 处**（v44 基线 13）——v0.29.4 句尾破折号→省略号确认生效；
+  ② **情绪核销覆盖率 100%**（15/15 章有记录，declared 14 / delivered 13；v44 为 93.3%）；
+  ③ **校雠官命中率/误报率答不了**——21 次检查里 7 次失败（覆盖率仅 66.7%，consistencyAuditClean 21.4），
+  且 **consistencyAudits 根本没落进 state**（只有技能报告里的聚合数字），无法把 finding 与正文配对判误报；
+  v0.30.2 的"失败原文落盘"也没产物，因为这轮跑的是 v0.30.1 的 exe。
+  **要判校雠官误报率，得先把逐章审计结果像 emotionAudits/volumePlotLineAudits 那样持久化进 state。**
+  文风指纹 **76.5**（v42 36.2 → v44 64 → v46 76.5，历史最好；对白段 25.3% 满分、
+  分隔符密度 0.0061 在容差内、句长中位 15 仍离目标 22-23 有距离）。
+  **新红旗**：① **拷问闭环率 15.4%**（v42 是 42.9%）——根因 `grillReports.canon.stopReason=repair-failed`，
+  13 个首轮发现里 11 个未闭环，是修订调用本身失败，不是度量口径问题；
+  ② **plotLineClean = 0**（1 次检查 1 次触发 1 项违规）。
+  **教训（脚本层）**：CDP 盯盘脚本 21:15 就死了，但管线在 app 里跑完了整本书——
+  **日志停更 ≠ 书死了**，判断前先读 `books/<id>/auto_novel_state.json` 的 phase。
+  另：`Get-Process novgen | Select-Object StartTime` 遇权限异常配 `-ErrorAction SilentlyContinue`
+  会把整行静默丢掉，看起来像进程没了——别拿它当"exe 已退出"的证据。
+- **联网链路一个真实可用性 bug（v46 冒烟发现，未修）**：`web_fetch` 失败后，
+  下一轮的 `externalPolicy.allowedFetchUrls` 是从**上一条观察**里抽 URL 的，
+  而失败的 fetch 观察里没有 URL → 允许清单变空 → 她想改读搜索结果第 2、3 篇会被
+  "外部不可信内容无权发起该操作"拦下。搜索结果的 URL 白名单应当在整条外部链里保持，
+  而不是每轮被最新观察覆盖（`useAgentChat.ts` 的 followUp 分支）。
 - **⚡ 交接给 Codex（2026-07-26 晚，Kimi 额度尽）**：
   **正在跑**：v45 验证轮（后台任务 bash-k87jkd0q，工作区 `D:/Omni-Factory/novgen-g5-test-workspace-v45`，
   日志 `scratchpad/g5-test-v45.log`，巡检闹钟 id `7ac36ec1` 每 12 分钟——CronList 可见）。
