@@ -54,13 +54,40 @@ describe('assessEmptyPromise', () => {
   })
 })
 
+describe('assessEmptyPromise · 承诺体插字变体', () => {
+  // 只验 brokePromise，故 commandPending 置 false（躲指令是另一条路径）
+  const promised = (reply: string) =>
+    assessEmptyPromise({ reply, hasObservation: false, commandPending: false, hasOptions: false }).brokePromise
+
+  it('自称在前的插字说法本来就能抓（小女子这便…）', () => {
+    expect(promised('小女子这便一并办妥三件事。')).toBe(true)
+  })
+
+  it('不带自称的插字说法也要抓（原先漏网）', () => {
+    expect(promised('这便一并办妥三件事。')).toBe(true)
+    expect(promised('这便先去搜一遍。')).toBe(true)
+    expect(promised('这就立刻改卷纲。')).toBe(true)
+  })
+
+  it('"这便是…"是判断句不是承诺，不许误伤', () => {
+    expect(promised('这便是办不到的缘由。')).toBe(false)
+  })
+
+  it('否定句是拒绝不是承诺，不许误伤', () => {
+    expect(promised('这便不写了，公子另寻他法。')).toBe(false)
+  })
+
+  it('呈稿请看不是承诺，不许误伤', () => {
+    expect(promised('稿子在此，公子这便瞧瞧。')).toBe(false)
+  })
+})
+
 describe('shouldNudgeHalfDone', () => {
   const ok = { hasObservation: true, hasOptions: false, nudgeStreak: 0 }
 
   it('链条中途说还有事要办却没带工具 → 推她继续', () => {
-    // 真机实测：读完章说"这便办妥三件事"就直接停了
-    // 注意：承诺体是措辞白名单，"这便一并办妥"这类插字变体现在抓不到（已知缺口，另议）
-    expect(shouldNudgeHalfDone({ ...ok, reply: '这便办妥三件事。' })).toBe(true)
+    // 真机实测：读完章说"这便一并办妥三件事"就直接停了（插字变体已纳入承诺体，见下方 describe）
+    expect(shouldNudgeHalfDone({ ...ok, reply: '这便一并办妥三件事。' })).toBe(true)
   })
 
   it('呈稿等公子过目是合法停点，不推', () => {
