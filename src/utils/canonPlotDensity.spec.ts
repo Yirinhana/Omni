@@ -97,9 +97,45 @@ describe('resolveVolumeCount', () => {
   it('回退 volumeChapterTargets 长度', () => {
     expect(resolveVolumeCount({ volumeChapterTargets: [5, 5, 5, 5], targetChapters: 20 })).toBe(4)
   })
-  it('最后按章数 /6 派生', () => {
+  // 百万字阻断 B：旧实现是 targetChapters/6，400 章书算出 67 卷，而卷架构师按
+  // G13"少卷大卷"只切 3-4 卷。这个数字被用作 canon 的 targetVolumes 提示和 revealBy
+  // 的夹取上限——预估偏大就会把谜底安排在"第 40 卷揭示"，而全书只有 4 卷，
+  // 卷末核销永远查不到该揭的东西（暗线静默烂尾）。15 章测试书恰好 round(15/6)=3
+  // 与实际吻合，所以这个矛盾被测试规模系统性遮住了。
+  // 新口径：按总字数套用与卷架构师同一张档位表，并取各档下界（宁可夹early不可指向不存在的卷）。
+  it('百万字书按少卷大卷档位派生，不再线性膨胀', () => {
+    // 400 章 × 2500 字 = 100 万字 → 少卷大卷 3-5 卷，取下界 3
+    expect(resolveVolumeCount({ targetChapters: 400, targetWordsPerChapter: 2500 })).toBe(3)
+  })
+
+  it('160-220 万字档取 4 卷', () => {
+    expect(resolveVolumeCount({ targetChapters: 640, targetWordsPerChapter: 2500 })).toBe(4)
+  })
+
+  it('220 万字以上档取 5 卷', () => {
+    expect(resolveVolumeCount({ targetChapters: 880, targetWordsPerChapter: 2500 })).toBe(5)
+  })
+
+  it('每章字数参与档位判定（同章数不同字数可落不同档）', () => {
+    expect(resolveVolumeCount({ targetChapters: 400, targetWordsPerChapter: 1800 })).toBe(3)
+    expect(resolveVolumeCount({ targetChapters: 400, targetWordsPerChapter: 5000 })).toBe(4)
+  })
+
+  it('不给每章字数时按 2500 兜底', () => {
+    expect(resolveVolumeCount({ targetChapters: 400 })).toBe(3)
+  })
+
+  it('短篇保持原有卷数（15 章测试书行为不变）', () => {
     expect(resolveVolumeCount({ targetChapters: 15 })).toBe(3)
-    expect(resolveVolumeCount({ targetChapters: 60 })).toBe(10)
+  })
+
+  it('中篇不再按 /6 线性膨胀', () => {
+    // 60 章 × 2500 = 15 万字，旧实现给 10 卷
+    expect(resolveVolumeCount({ targetChapters: 60 })).toBeLessThanOrEqual(3)
+  })
+
+  it('极短篇至少一卷', () => {
+    expect(resolveVolumeCount({ targetChapters: 1 })).toBe(1)
   })
 })
 

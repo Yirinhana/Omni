@@ -1,3 +1,4 @@
+import { capWorldStateLists } from '@/utils/worldStateCap'
 // 长篇（100 章 +）自动模式专用 prompt 组。
 //
 // 拆两级：
@@ -133,8 +134,8 @@ JSON schema：
 ]
 
 要求：
-- 章数必须严格等于目标卷的 chapters_target
-- 首章必须承接上一卷卷末钩子（若有）；末章必须导向本卷 hook_to_next
+- 章数必须严格等于本次要求输出的章数（分批展开时只输出本批区间的章，多写少写都算失败）
+- 本卷首章必须承接上一卷卷末钩子（若有）；本卷末章必须导向本卷 hook_to_next；分批展开时这两条只对首批/末批生效
 - 中段章要覆盖 midpoint（转折）和 climax（高潮）
 - 每章标题 3-8 字，冲突/悬念/爽点导向，忌文艺
 - 每章 hook 和 cool_point 都不能空
@@ -149,7 +150,7 @@ JSON schema：
 严禁：
 - 输出 markdown 包装
 - 输出解释性文字
-- 章数与 chapters_target 不符`
+- 章数与本次要求输出的章数不符`
 }
 
 export function buildVolumeChapterExpansionUserPrompt(opts: {
@@ -167,8 +168,27 @@ export function buildVolumeChapterExpansionUserPrompt(opts: {
   previousVolumeEnding?: string  // 上一卷末章摘要 + 结尾原文
   usedTitles?: string            // 全书已用章节标题（顿号分隔）
   bible: string
+  /** 分批展开：本次只输出卷内 [from, to] 区间的章（1 起始）。不给则整卷一次出。 */
+  batch?: { from: number; to: number; priorSummaries?: string }
 }): string {
-  const previousBlock = opts.previousVolumeEnding?.trim()
+  const isFirstBatch = !opts.batch || opts.batch.from <= 1
+  const isLastBatch = !opts.batch || opts.batch.to >= opts.volumeChaptersTarget
+  const outputCount = opts.batch ? opts.batch.to - opts.batch.from + 1 : opts.volumeChaptersTarget
+  const batchBlock = opts.batch
+    ? `
+【本次任务：分批展开（本卷共 ${opts.volumeChaptersTarget} 章）】
+- 本次只输出本卷第 ${opts.batch.from}~${opts.batch.to} 章，共 ${outputCount} 章；多写少写都算失败
+- 本批覆盖本卷进度区间：${Math.round((opts.batch.from - 1) / opts.volumeChaptersTarget * 100)}%~${Math.round(opts.batch.to / opts.volumeChaptersTarget * 100)}%
+- ${isFirstBatch ? '本批含本卷首章：必须承接上一卷卷末钩子' : '本批不是首批：第一章紧接上一批末章往下写，不要重开场、不要复述已发生的剧情'}
+- ${isLastBatch ? '本批含本卷末章：必须导向本卷 hook_to_next' : '本批不是末批：不要收束本卷，把 climax 与卷末钩子留给后续批次'}
+- number 字段按本批内序号 1 起编即可，系统会统一重排
+${opts.batch.priorSummaries?.trim() ? `
+【本卷已展开章节（承接用，禁止与之重复剧情）】
+${opts.batch.priorSummaries.trim()}
+` : ''}`
+    : ''
+  // 上一卷承接只对首批有意义：后续批次要承接的是本卷上一批的末章
+  const previousBlock = isFirstBatch && opts.previousVolumeEnding?.trim()
     ? `\n【上一卷末章（本卷首章必须显式承接——把末章钩子的场景写出来或明确交代其结果，严禁用时间跳跃静默略过）】\n${opts.previousVolumeEnding.trim()}\n`
     : ''
   const usedTitlesBlock = opts.usedTitles?.trim()
@@ -190,9 +210,9 @@ ${opts.volumeAllOutlines}
 - 卷末钩子：${opts.volumeHookToNext}
 - 关键角色：${opts.keyCharacters}
 - 核心冲突：${opts.keyConflicts}${opts.volumeHiddenBeat ? `\n- 本卷暗线任务（hiddenBeat，排章时在暗处推进，前期只埋不揭）：${opts.volumeHiddenBeat}` : ''}
-${previousBlock}${usedTitlesBlock}${bibleBlock}
+${batchBlock}${previousBlock}${usedTitlesBlock}${bibleBlock}
 
-请直接输出符合 schema 的 ${opts.volumeChaptersTarget} 章细纲 JSON 数组。`
+请直接输出符合 schema 的 ${outputCount} 章细纲 JSON 数组。`
 }
 
 // ─── 档案师（世界状态更新） ────────────────────────────────
@@ -258,13 +278,19 @@ ${opts.chapterContent}
 
 export function formatWorldStateForPrompt(state: unknown): string {
   if (!state || typeof state !== 'object') return ''
-  const s = state as any
+  // 注入侧确定性上限（百万字体检 C）：伏笔与关键物品由档案师逐章追加、本无上限，
+  // 写到 300 章会变成几百行灌进每一章。截断只作用于这个只读视图，档案师的存档不动。
+  const capped = capWorldStateLists(state)
+  const s = capped.state as any
   const parts: string[] = []
   if (s.plot_state) parts.push(`主线：${s.plot_state}`)
   // 人物/势力段有意不再输出（即使旧文件里有）：人物唯一权威是角色卡+状态表（canon），
   // 双份人物信息会互相打架——见 v2 设计洞5/洞8
+  const omittedNote = capped.omittedForeshadow > 0
+    ? `（另有 ${capped.omittedForeshadow} 条更早的未收伏笔未列出，别当它们不存在）`
+    : ''
   if (Array.isArray(s.unresolved_foreshadowing) && s.unresolved_foreshadowing.length > 0) {
-    parts.push('未收伏笔：\n' + s.unresolved_foreshadowing.map((x: any) => `- ${x}`).join('\n'))
+    parts.push('未收伏笔：' + omittedNote + '\n' + s.unresolved_foreshadowing.map((x: any) => `- ${x}`).join('\n'))
   }
   if (s.key_items && typeof s.key_items === 'object') {
     const rows = Object.entries(s.key_items).map(([k, v]) => `- ${k}：${v}`)

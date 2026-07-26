@@ -42,6 +42,7 @@ import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegmen
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } from '@/utils/approvalMode'
+import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
 import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
@@ -1204,9 +1205,13 @@ async function callVolumeExpansion(
   bookTitle: string,
   bibleText: string,
   previousVolumeEnding: string,
-  usedTitles?: string[]
+  usedTitles?: string[],
+  /** 分批展开：本次只出卷内 [start, start+count-1] 章（1 起始）。不给则整卷一次出。 */
+  batch?: { start: number; count: number; priorSummaries?: string }
 ): Promise<AutoOutlineChapter[]> {
   const target = volumes[volumeIndex]
+  const outputCount = batch?.count ?? target.chapters_target
+  const chapterOffset = batch ? batch.start - 1 : 0
   const allSummary = volumes.map((v, i) => `${i === volumeIndex ? '→ ' : '  '}第${i + 1}卷《${v.title}》(${v.chapters_target}章)：${v.opening} → ${v.climax} → ${v.hook_to_next}`).join('\n')
   streamClient.reset()
   const result = await streamClient.invokeStream('Chronicler', {
@@ -1227,6 +1232,7 @@ async function callVolumeExpansion(
         keyConflicts: target.key_conflicts.join('、') || '(承本卷主题)',
         previousVolumeEnding,
         usedTitles: (usedTitles || []).join('、'),
+        batch: batch ? { from: batch.start, to: batch.start + batch.count - 1, priorSummaries: batch.priorSummaries } : undefined,
         bible: canonPromptBlock() + convergenceBlock(volumes, volumeIndex)
           + formatViewpointsForPrompt(applicableViewpoints(state.value.viewpoints || [], volumeIndex, true))
           + bibleText
@@ -1247,7 +1253,7 @@ async function callVolumeExpansion(
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('卷章纲数组为空')
   // 标题查重：prompt 已禁但模型偶尔仍撞，撞了就带卷号后缀（实测 110 章出 3 组撞名）
   const seen = new Set((usedTitles || []))
-  return parsed.slice(0, target.chapters_target).map((c: any, j: number) => {
+  return parsed.slice(0, outputCount).map((c: any, j: number) => {
     let title = String(c.title || `第${j + 1}章`)
     if (seen.has(title)) title = `${title}·${volumeIndex + 1}卷`
     seen.add(title)
@@ -1268,7 +1274,7 @@ async function callVolumeExpansion(
         satisfactionType: b?.satisfactionType ? String(b.satisfactionType) : undefined
       })).filter((b: any) => b.emotion && b.function) : undefined,
       // 明暗线期 2：本章暗线切片由程序从暗线书切出（不走模型，truth/readerBlind 不进）
-      darkSlice: buildDarkSlice(effectiveCanon(volumeIndex), volumes, volumeIndex, j, target.chapters_target) || undefined
+      darkSlice: buildDarkSlice(effectiveCanon(volumeIndex), volumes, volumeIndex, chapterOffset + j, target.chapters_target) || undefined
     }
   })
 }
@@ -3281,34 +3287,61 @@ async function runPipeline() {
             const usedTitles = state.value.chapters.map(c => c.title)
             let expanded: AutoOutlineChapter[] | null = null
             let expandErr = ''
-            for (let attempt = 1; attempt <= 2; attempt++) {
-              try {
-                const candidate = await callVolumeExpansion(
-                  state.value.volumes, loc.volumeIndex,
-                  state.value.outline!.title, bibleText, prevEnding, usedTitles
-                )
-                // 少交章超过 20% 直接重试：收下会让 locateVolume（按目标数）
-                // 和 flat（按实际数）从这卷起整体错位
-                assertOutlineCoverage(candidate.length, currentVolume.chapters_target)
-                if (seed.volumeChapterTargets?.length && candidate.length !== currentVolume.chapters_target) {
-                  throw new Error(`用户指定本卷 ${currentVolume.chapters_target} 章，细纲实际仅 ${candidate.length} 章`)
+            // 分批展开（百万字阻断 A）：一次调用装不下 100+ 章的章纲（32768 上限 ×
+            // beatSheet 后的单章体积），按批出再合并；15 章测试书是单批，行为不变。
+            const batches = planExpansionBatches(currentVolume.chapters_target)
+            if (batches.length > 1) {
+              pushLog(`第 ${loc.volumeIndex + 1} 卷 ${currentVolume.chapters_target} 章超过单批上限，分 ${batches.length} 批展开`)
+            }
+            const collected: AutoOutlineChapter[][] = []
+            const titleAccum = [...usedTitles]
+            for (const [bi, b] of batches.entries()) {
+              let batchOut: AutoOutlineChapter[] | null = null
+              for (let attempt = 1; attempt <= 2; attempt++) {
+                try {
+                  // 承接材料：本卷已展开批次的末几章摘要（首批没有，用上一卷末章）
+                  const prior = collected.flat().slice(-3)
+                    .map(c => `第${c.number}章《${c.title}》：${c.summary}`).join(String.fromCharCode(10))
+                  const candidate = await callVolumeExpansion(
+                    state.value.volumes, loc.volumeIndex,
+                    state.value.outline!.title, bibleText, prevEnding, titleAccum,
+                    batches.length > 1 ? { start: b.start, count: b.count, priorSummaries: prior } : undefined
+                  )
+                  // 少交章超过 20% 直接重试：收下会让 locateVolume（按目标数）
+                  // 和 flat（按实际数）从这卷起整体错位
+                  assertOutlineCoverage(candidate.length, b.count)
+                  if (seed.volumeChapterTargets?.length && candidate.length !== b.count) {
+                    throw new Error(`本批要求 ${b.count} 章，细纲实际仅 ${candidate.length} 章`)
+                  }
+                  batchOut = candidate
+                  break
+                } catch (e: any) {
+                  expandErr = e?.message || String(e)
+                  if (cancelRequested || stale()) break
+                  const errKind = classifyErrorKind(expandErr)
+                  if (errKind === 'overloaded') {
+                    // 临时过载退避续命（v33：529 两连挂直接杀书）——等 45s 再试一轮，最多两轮
+                    pushLog(`第 ${loc.volumeIndex + 1} 卷展开遇临时过载，45s 退避续命…`)
+                    await new Promise(r => setTimeout(r, 45_000))
+                    attempt--  // 过载轮不占 2 次预算
+                    continue
+                  }
+                  if (errKind !== 'other') throw e
+                  pushLog(`第 ${loc.volumeIndex + 1} 卷第 ${bi + 1}/${batches.length} 批展开第 ${attempt}/2 次失败：${expandErr}`)
                 }
-                expanded = candidate
-                break
-              } catch (e: any) {
-                expandErr = e?.message || String(e)
-                if (cancelRequested || stale()) break
-                const errKind = classifyErrorKind(expandErr)
-                if (errKind === 'overloaded') {
-                  // 临时过载退避续命（v33：529 两连挂直接杀书）——等 45s 再试一轮，最多两轮
-                  pushLog(`第 ${loc.volumeIndex + 1} 卷展开遇临时过载，45s 退避续命…`)
-                  await new Promise(r => setTimeout(r, 45_000))
-                  attempt--  // 过载轮不占 2 次预算
-                  continue
-                }
-                if (errKind !== 'other') throw e
-                pushLog(`第 ${loc.volumeIndex + 1} 卷展开第 ${attempt}/2 次失败：${expandErr}`)
               }
+              if (!batchOut) break
+              collected.push(batchOut)
+              titleAccum.push(...batchOut.map(c => c.title))
+              if (batches.length > 1) {
+                pushLog(`第 ${loc.volumeIndex + 1} 卷第 ${bi + 1}/${batches.length} 批已出 ${batchOut.length} 章`)
+              }
+            }
+            if (collected.length === batches.length && batches.length > 0) {
+              const merged = mergeExpandedBatches(collected)
+              // 合并后仍按整卷口径复核覆盖率（分批不放松总量要求）
+              assertOutlineCoverage(merged.length, currentVolume.chapters_target)
+              expanded = merged
             }
             if (stale()) return
             if (!expanded) {

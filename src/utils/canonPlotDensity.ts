@@ -86,14 +86,33 @@ export function capIntersectionsPerSegment(
 }
 
 /** 从种子解析全书卷数：targetVolumes 优先，其次 volumeChapterTargets 长度，最后按章数 /6 派生 */
+/** 默认每章字数（种子没给时的兜底，与起手表单默认值一致） */
+const DEFAULT_WORDS_PER_CHAPTER = 2500
+
+/**
+ * 全书卷数预估。用户钉了卷数就照办；否则按总字数套用与卷架构师 prompt 同一张
+ * "少卷大卷"档位表（G13），并取各档**下界**。
+ *
+ * 为什么必须与卷架构师同口径：这个值既做 canon 的 targetVolumes 提示，也做 revealBy
+ * 的夹取上限。旧实现按 targetChapters/6 派生，400 章书算出 67 卷，而架构师只切 3-4 卷
+ * ——谜底被安排到"第 40 卷揭示"，全书根本没有第 40 卷，卷末核销永远查不到，暗线静默烂尾。
+ * 取下界而非上界：夹得偏早只是揭示挤前面（可读），指向不存在的卷则是静默失效。
+ */
 export function resolveVolumeCount(seed: {
   targetVolumes?: number
   volumeChapterTargets?: number[]
   targetChapters: number
+  targetWordsPerChapter?: number
 }): number {
   if (seed.targetVolumes && seed.targetVolumes > 0) return seed.targetVolumes
   if (seed.volumeChapterTargets?.length) return seed.volumeChapterTargets.length
-  return Math.max(1, Math.round(seed.targetChapters / 6))
+
+  const words = seed.targetChapters * (seed.targetWordsPerChapter || DEFAULT_WORDS_PER_CHAPTER)
+  if (words >= 2_200_000) return 5   // 220 万字以上：5-7 卷
+  if (words >= 1_600_000) return 4   // 160-220 万字：4-6 卷
+  if (words >= 600_000) return 3     // 60-160 万字：3-4 / 3-5 卷
+  // 档位表不覆盖 60 万字以下：按章数派生但压在 3 卷以内（少卷大卷同精神）
+  return Math.min(3, Math.max(1, Math.round(seed.targetChapters / 6)))
 }
 
 /**
