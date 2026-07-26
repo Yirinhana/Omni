@@ -21,6 +21,7 @@ import { estimateContextUsage } from '@/utils/contextBudget'
 import { planHistoryCompression, promptWindowStart } from '@/utils/historyWindow'
 import { toProviderMessages, type ProviderMessage } from '@/utils/providerHistory'
 import { nextExternalAllowlist } from '@/utils/externalAllowlist'
+import { formatBookForPlatform, PLATFORM_PROFILES, type ExportPlatform } from '@/utils/platformExport'
 import {
   looksLikeHasMoreWork,
   isCeremonyReply,
@@ -1384,7 +1385,7 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     case 'delete_book':
       return await requestDeleteBook(String(a.id))
     case 'export_book':
-      return { observation: await exportBook(typeof a.id === 'string' ? a.id : undefined) }
+      return { observation: await exportBook(typeof a.id === 'string' ? a.id : undefined, (typeof a.platform === 'string' ? a.platform : 'general') as ExportPlatform) }
     case 'navigate_view':
       window.dispatchEvent(new CustomEvent('novgen:navigate', { detail: a.view }))
       return { observation: `已为公子引路至${String(a.view)}` }
@@ -1667,7 +1668,7 @@ async function dispatchSubagent(role: string, task: string, context?: string): P
 }
 
 /** export_book：无 id 导出当前书；有 id 导出藏本归档书。文本格式照抄 NovelReader.vue::doExport 的 single 模式。 */
-async function exportBook(id?: string): Promise<string> {
+async function exportBook(id?: string, platform: ExportPlatform = 'general'): Promise<string> {
   let title: string
   let chapters: Array<{ title: string; content: string }>
   if (!id) {
@@ -1687,15 +1688,10 @@ async function exportBook(id?: string): Promise<string> {
     title = raw.outlineDataSnapshot?.title || entry.title || '未命名'
     chapters = raw.chapters.map((c: any) => ({ title: c.title || `第${(c.index ?? 0) + 1}章`, content: c.content || '' }))
   }
-  const totalWords = chapters.reduce((sum, c) => sum + (c.content?.length || 0), 0)
-  const text = [
-    `《${title}》`,
-    `共 ${chapters.length} 章 · ${totalWords} 字`,
-    '',
-    ...chapters.map((c, i) => `第${i + 1}章 ${c.title}\n\n${c.content || '（本章无内容）'}\n`)
-  ].join('\n')
-  const finalPath = await exportTextFile(`《${title}》.txt`, text)
-  return `已导出到：${finalPath}`
+  const profile = PLATFORM_PROFILES[platform] || PLATFORM_PROFILES.general
+  const text = formatBookForPlatform({ title, chapters }, platform)
+  const finalPath = await exportTextFile(`《${title}》${profile.fileSuffix}.txt`, text)
+  return `已按${profile.label}格式导出到：${finalPath}`
 }
 
 /** read_chapter：1-based 章号，回填正文前 1500 字供砚秋作答用。 */

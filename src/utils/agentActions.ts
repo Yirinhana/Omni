@@ -288,8 +288,14 @@ export function validateAction(name: string, args: Record<string, unknown>): str
     }
     case 'delete_book':
       return typeof args.id === 'string' && args.id.trim() ? null : 'delete_book 缺少 id'
-    case 'export_book':
-      return args.id !== undefined && typeof args.id !== 'string' ? 'export_book 的 id 必须是字符串' : null
+    case 'export_book': {
+      if (args.id !== undefined && typeof args.id !== 'string') return 'export_book 的 id 必须是字符串'
+      const platforms = ['general', 'tomato', 'qidian', 'jjwxc', 'zongheng']
+      if (args.platform !== undefined && (typeof args.platform !== 'string' || !platforms.includes(args.platform))) {
+        return `export_book 的 platform 必须是 ${platforms.join('/')} 之一`
+      }
+      return null
+    }
     case 'navigate_view':
       return typeof args.view === 'string' && NAVIGABLE_VIEWS.includes(args.view)
         ? null

@@ -184,9 +184,12 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     properties: { id: { type: 'string' } },
     required: ['id']
   }),
-  tool('export_book', '导出书为 txt；不给 id 导出当前书，给 id 导出藏本。', {
+  tool('export_book', '导出书为 txt；不给 id 导出当前书，给 id 导出藏本；platform 选平台格式（各站章标题解析约定不同）。', {
     type: 'object',
-    properties: { id: { type: 'string' } }
+    properties: {
+      id: { type: 'string' },
+      platform: { type: 'string', enum: ['general', 'tomato', 'qidian', 'jjwxc', 'zongheng'] }
+    }
   }),
   tool('navigate_view', '带用户去某个页面。', {
     type: 'object',
