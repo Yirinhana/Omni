@@ -149,6 +149,17 @@ volumeCanon 卷前滚动：本卷角色弧细节/伏笔/暗线事件（每卷 �
 配套修复：v0.27.4 段落文风程序校正（fixParagraphStyle 拆多句号段+破折号限量 2 处，
 prompt 规则没有牙齿就学 canonGuard 程序化）。
 
+### G14 相位级跑批与模式切换健壮性（公子 07-26 提问排查，待修）
+- 章纲级停靠缺失：只写大纲可靠 step 停靠模拟（定调→圣经→canon→卷纲四闸），
+  但章纲展开（expanding-volume）无闸门直接开写——"只出章纲不写正文"做不到，
+  需新增章纲级停靠相位。
+- Bug 1：`awaiting-arena_choice` 漏进 setApprovalMode 的 auto 放行清单（useAutoNovel.ts:4076-4081），
+  竞技场停靠时切完全访问不自动按推荐选定，书卡死。修法：auto 分支补
+  `else if (phase==='awaiting-arena-choice') await chooseArenaDirection(arena?.recommended ?? 0)`。
+- Bug 2：step→auto→step 往返后 volumeReview/chapterReview/reviewCanon 被永久清 false
+  （useAutoNovel.ts:4065-4067）不恢复，卷间/逐章停靠静默丢失。修法：切 auto 前备份、切回 step 恢复。
+- 提示（非 bug）：discuss 只锁工具不冻结管线（注释写明的预期），若预期全局冻结需另议。
+
 ### G8 多书并行实施（期1 ✅ 按书分文件 books/<id>/；期2 ✅ v0.26.0 多任务切换+任务面板；期3 待做）
 按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
 registry 地基（行为不变、测试平绿是验收线）→ 并行+任务面板 → 砚秋调度。
