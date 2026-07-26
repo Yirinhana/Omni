@@ -53,6 +53,7 @@ import { buildHiddenLineBlock, buildMysteryRevealPlan, findEarlyLeaks, parseReve
 import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
+import { checkBeatWordDeviation, checkInfoDensity, checkChapterHook } from '@/utils/chapterGates'
 import {
   parseGrillAssessment,
   runGrillLoop,
@@ -3700,6 +3701,14 @@ async function runPipeline() {
         const paceWarnings = checkChapterPace(chapter.pace, written.body)
         trackProgramGate('chapterPace', paceWarnings.length)
         for (const w of paceWarnings) pushLog(`第${i + 1}章节奏校验⚠ ${w}`)
+        // G7.6 期3：三个确定性章级闸（beat 字数偏差 / 信息密度 / 章末钩），同样只红标不杀书
+        const structureWarnings = [
+          ...checkBeatWordDeviation(chapter.beats || [], countProseCharacters(written.body)),
+          ...checkInfoDensity(written.body),
+          ...checkChapterHook(written.body)
+        ]
+        trackProgramGate('chapterStructure', structureWarnings.length)
+        for (const w of structureWarnings) pushLog(`第${i + 1}章结构校验⚠ ${w}`)
         // 遮罩泄露闸（明暗线期 2，确定性只警告）：本章暗线的读者不可见侧片段出现在正文即点名
         const leakLoc = locateVolume(i)
         const leakVol = state.value.volumes[leakLoc.volumeIndex]

@@ -3,7 +3,7 @@ import type { GrillScope } from './grillLoop'
 export const SKILL_REPORT_SCHEMA_VERSION = 1
 export const SKILL_REPORT_INDEX_FILE = 'books/skill_report_index.json'
 
-export type ProgramGateName = 'maskLeak' | 'chapterPace' | 'motivationAudit' | 'plotLine' | 'emotionAudit' | 'emotionFlatline' | 'consistencyAudit'
+export type ProgramGateName = 'maskLeak' | 'chapterPace' | 'motivationAudit' | 'plotLine' | 'emotionAudit' | 'emotionFlatline' | 'consistencyAudit' | 'chapterStructure'
 
 export interface SkillGateTelemetry {
   checks: number
@@ -156,7 +156,8 @@ export function createSkillTelemetry(): SkillTelemetry {
       plotLine: { ...ZERO_GATE },
       emotionAudit: { ...ZERO_GATE },
       emotionFlatline: { ...ZERO_GATE },
-      consistencyAudit: { ...ZERO_GATE }
+      consistencyAudit: { ...ZERO_GATE },
+      chapterStructure: { ...ZERO_GATE }
     },
     readerReview: { ...ZERO_GATE }
   }
@@ -187,7 +188,8 @@ export function normalizeSkillTelemetry(value: unknown): SkillTelemetry {
       plotLine: normalizeGate(gates.plotLine),
       emotionAudit: normalizeGate(gates.emotionAudit),
       emotionFlatline: normalizeGate(gates.emotionFlatline),
-      consistencyAudit: normalizeGate(gates.consistencyAudit)
+      consistencyAudit: normalizeGate(gates.consistencyAudit),
+      chapterStructure: normalizeGate(gates.chapterStructure)
     },
     readerReview: normalizeGate(raw.readerReview)
   }
@@ -350,7 +352,8 @@ export function buildSkillReport(input: {
     plotLine: gateReport(telemetry.programGates.plotLine),
     emotionAudit: gateReport(telemetry.programGates.emotionAudit),
     emotionFlatline: gateReport(telemetry.programGates.emotionFlatline),
-    consistencyAudit: gateReport(telemetry.programGates.consistencyAudit)
+    consistencyAudit: gateReport(telemetry.programGates.consistencyAudit),
+    chapterStructure: gateReport(telemetry.programGates.chapterStructure)
   }
   const grill = buildGrillReport(input.grillReports)
   const successfulReaderReviews = Math.max(0, telemetry.readerReview.checks - telemetry.readerReview.failures)
