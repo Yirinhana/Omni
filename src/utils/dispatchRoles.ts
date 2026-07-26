@@ -16,6 +16,12 @@ export interface DispatchRoleDef {
   maxTokens: number
 }
 
+/**
+ * 只读工具说明：统一追加到各岗位 system 末尾（A2-4）。
+ * 子代理现在能自己查书/查台账/查设定，不必等主循环把材料贴过来；但一律不能写。
+ */
+export const SUBAGENT_TOOL_NOTE = '你可以调用只读工具查证：read_chapter(number) 读某章正文、list_foreshadows() 看未兑现伏笔、read_canon() 看故事圣经摘要。涉及书里已有内容时**先查再答**，不要凭想象。你没有任何写权限，改稿由主理人定夺。'
+
 export const DISPATCH_ROLES: Record<string, DispatchRoleDef> = {
   polisher: {
     label: '史官',

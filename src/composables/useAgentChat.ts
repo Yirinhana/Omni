@@ -16,12 +16,13 @@ import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, 
 import { buildToolsParam } from '@/utils/agentToolSchemas'
 import { type ToolAvailabilityState } from '@/utils/toolAvailability'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
-import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
+import { DISPATCH_ROLES, buildDispatchUserMsg, SUBAGENT_TOOL_NOTE } from '@/utils/dispatchRoles'
 import { estimateContextUsage } from '@/utils/contextBudget'
 import { planHistoryCompression, promptWindowStart } from '@/utils/historyWindow'
 import { toProviderMessages, type ProviderMessage } from '@/utils/providerHistory'
 import { nextExternalAllowlist } from '@/utils/externalAllowlist'
 import { formatBookForPlatform, PLATFORM_PROFILES, type ExportPlatform } from '@/utils/platformExport'
+import { SUBAGENT_TOOL_SCHEMAS, isSubagentToolAllowed, parseSubagentArgs, MAX_SUBAGENT_ROUNDS } from '@/utils/subagentTools'
 import {
   looksLikeHasMoreWork,
   isCeremonyReply,
@@ -1647,23 +1648,83 @@ async function dispatchSubagent(role: string, task: string, context?: string): P
     }
   }
   const sub = useAgentStream()
+  // A2-4：子代理带只读工具的小循环——它现在能自己查书、查台账、查设定，
+  // 不必等主循环把材料贴给它。只读是硬边界（无权限体系/无确认流，写权限等于绕过所有闸门）。
+  const history: ProviderMessage[] = [
+    { role: 'user', content: buildDispatchUserMsg(role, task, context, searchResults) }
+  ]
+  const toolTrace: string[] = []
   try {
-    const r = await Promise.race([
-      sub.invokeStream(def.modelRole, {
-        system: def.system,
-        messages: [{ role: 'user', content: buildDispatchUserMsg(role, task, context, searchResults) }],
-        temperature: 0.5,
-        maxTokens: def.maxTokens
-      }, 300_000, `dispatch-${role}`),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('子代理超时（5 分钟）')), 300_000))
-    ])
-    const text = filterThinkingContent(r.content || '').trim()
-    if (!r.success || !text) return { observation: `${def.label}没交活（${r.error || '输出为空'}），换个说法再派或自己动手`, followUp: true }
-    const secs = Math.round((Date.now() - startedAt) / 1000)
-    return { observation: `【${def.label}交活】（用时 ${secs}s）\n${text}`, followUp: true }
+    for (let round = 1; round <= MAX_SUBAGENT_ROUNDS; round++) {
+      const closing = round === MAX_SUBAGENT_ROUNDS
+        ? '\n\n【这是最后一轮：不要再调用工具，直接交活】'
+        : ''
+      if (closing) history.push({ role: 'user', content: closing.trim() })
+      sub.reset()
+      const r = await Promise.race([
+        sub.invokeStream(def.modelRole, {
+          system: `${def.system}${String.fromCharCode(10)}${SUBAGENT_TOOL_NOTE}`,
+          messages: history,
+          temperature: 0.5,
+          maxTokens: def.maxTokens,
+          tools: round < MAX_SUBAGENT_ROUNDS ? (SUBAGENT_TOOL_SCHEMAS as unknown[]) : undefined
+        }, 300_000, `dispatch-${role}`),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('子代理超时（5 分钟）')), 300_000))
+      ])
+      const text = filterThinkingContent(r.content || '').trim()
+      const calls = (r.toolCalls || []).filter(c => isSubagentToolAllowed(c.name))
+
+      if (!calls.length) {
+        if (!r.success || !text) return { observation: `${def.label}没交活（${r.error || '输出为空'}），换个说法再派或自己动手`, followUp: true }
+        const secs = Math.round((Date.now() - startedAt) / 1000)
+        const traceLine = toolTrace.length ? `（查阅：${toolTrace.join('、')}）` : ''
+        return { observation: `【${def.label}交活】（用时 ${secs}s）${traceLine}\n${text}`, followUp: true }
+      }
+
+      // 只执行白名单内的只读工具；越权调用直接告诉它"没有这个权限"，不静默忽略
+      history.push({
+        role: 'assistant',
+        content: text,
+        tool_calls: calls.map((c, i) => ({ id: c.id || `sub-${round}-${i}`, type: 'function' as const, function: { name: c.name, arguments: c.arguments || '{}' } }))
+      })
+      for (const [i, call] of calls.entries()) {
+        const args = parseSubagentArgs(call.arguments || '')
+        const result = args === null
+          ? '参数不是合法 JSON，没有执行'
+          : await runSubagentReadTool(call.name, args)
+        toolTrace.push(call.name === 'read_chapter' ? `第${args?.number ?? '?'}章` : call.name)
+        history.push({ role: 'tool', tool_call_id: call.id || `sub-${round}-${i}`, content: result })
+      }
+    }
+    return { observation: `${def.label}反复查阅却没交活（已用满 ${MAX_SUBAGENT_ROUNDS} 轮），换个说法再派或自己动手`, followUp: true }
   } catch (e: any) {
     try { await sub.cancel() } catch { /* 已结束 */ }
     return { observation: `${def.label}办砸了：${e?.message || e}`, followUp: true }
+  }
+}
+
+/** 子代理只读工具的执行体。只读——任何写操作都不在这里。 */
+async function runSubagentReadTool(name: string, args: Record<string, unknown>): Promise<string> {
+  const s = auto().state.value
+  try {
+    if (name === 'read_chapter') {
+      const n = Number(args.number)
+      const chapter = s.chapters.find(c => c.index === n - 1)
+      if (!chapter) return `第 ${n} 章还没写出来（当前共 ${s.chapters.length} 章）`
+      return `第${n}章《${chapter.title}》\n${(chapter.content || '').slice(0, 6000)}`
+    }
+    if (name === 'list_foreshadows') {
+      const open = openForeshadows(foreshadowCache.value)
+      if (!open.length) return '当前没有未兑现的伏笔'
+      return open.map(f => `- ${f.text}${f.plannedPayoff ? `（计划兑现：${f.plannedPayoff}）` : ''}`).join('\n')
+    }
+    if (name === 'read_canon') {
+      if (!s.canon) return '这本书还没有故事圣经'
+      return buildCanonDigest(s.canon)
+    }
+    return `没有 ${name} 这个工具的权限（子代理只读）`
+  } catch (e: any) {
+    return `工具执行出错：${e?.message || e}`
   }
 }
 
