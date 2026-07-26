@@ -14,7 +14,7 @@ import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeB
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, shouldAutoPackageBook, shouldAutoResolveAgentOptions, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentActionName, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
 import { buildToolsParam } from '@/utils/agentToolSchemas'
-import { type ToolAvailabilityState } from '@/utils/toolAvailability'
+import { selectAvailableToolNames, type ToolAvailabilityState } from '@/utils/toolAvailability'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { DISPATCH_ROLES, buildDispatchUserMsg, SUBAGENT_TOOL_NOTE } from '@/utils/dispatchRoles'
 import { estimateContextUsage } from '@/utils/contextBudget'
@@ -617,7 +617,7 @@ async function runAgentTurn(
     }
 
     // ── 构建历史 ──
-    const systemPrompt = buildConciergeSystemPrompt(currentDigest())
+    const systemPrompt = buildConciergeSystemPrompt(currentDigest(), selectAvailableToolNames(currentToolState()))
     const history: ProviderMessage[] = []
     if (historySummary.value) {
       history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
@@ -2721,7 +2721,7 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
     messageTexts: messages.value.map(m => m.text || ''),
     summaryText: historySummary.value,
     model: conciergeModel(),
-    systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
+    systemPromptChars: buildConciergeSystemPrompt(currentDigest(), selectAvailableToolNames(currentToolState())).length,
     toolSchemaChars: toolSchemaChars()
   })
   if (!plan.shouldCompress) return
@@ -3111,7 +3111,7 @@ export function useAgentChat() {
       [historySummary.value, ...messages.value.map(m => (m.text || '') + (m.tool?.detail || ''))],
       {
         model: conciergeModel(),
-        systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
+        systemPromptChars: buildConciergeSystemPrompt(currentDigest(), selectAvailableToolNames(currentToolState())).length,
         toolSchemaChars: toolSchemaChars()
       }
     )),
