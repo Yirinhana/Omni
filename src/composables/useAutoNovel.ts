@@ -45,6 +45,7 @@ import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } 
 import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
 import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
+import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
 import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
@@ -367,6 +368,8 @@ export interface AutoNovelState {
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
   chapterOutlineReview: boolean  // 章纲停靠开关：默认关；开了以后每卷章纲展开完就停，正文不动
+  /** 滚动状态快照（每 5 章一格）：给史官有界的长程记忆，百万字时第 200 章不再完全失忆 */
+  stateSnapshots: StateSnapshot[]
   /** 进完全访问前备份的三个停靠开关；切回逐步审批时按它恢复（G14 bug ②）。 */
   stepGates?: ApprovalGates
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
@@ -430,6 +433,7 @@ function createInitialState(): AutoNovelState {
     emotionAudits: [],
     consistencyAudits: [],
     chapterOutlineReview: false,
+    stateSnapshots: [],
     grillReports: {},
     skillTelemetry: createSkillTelemetry(),
     skillReport: null,
@@ -536,6 +540,7 @@ async function loadPersistedState() {
       emotionAudits: Array.isArray(parsed.emotionAudits) ? parsed.emotionAudits : [],
       consistencyAudits: Array.isArray(parsed.consistencyAudits) ? parsed.consistencyAudits : [],
       chapterOutlineReview: parsed.chapterOutlineReview === true,
+      stateSnapshots: Array.isArray(parsed.stateSnapshots) ? parsed.stateSnapshots : [],
       arena: parsed.arena && typeof parsed.arena === 'object' ? parsed.arena : null,
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
@@ -1066,7 +1071,7 @@ function buildChronicerUserPrompt(
   actIndex: number,
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
-  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string },
   seed?: AutoNovelSeed
 ): string {
   const previous = previousChapters.slice(-3).map(c => `【第${c.index + 1}章 ${c.title} 摘要】${c.summary || '(无)'}`).join('\n')
@@ -1088,6 +1093,8 @@ function buildChronicerUserPrompt(
     ? `【当前卷（严格贴合）】\n${extras.volumeContext}\n`
     : `【所在卷】\n${act.title}（第${actIndex + 1}卷）：${act.summary}\n`
 
+  // 滚动快照：把长程记忆压在有界体积里（最近 2 格 = 10 章），补上"最近 3 章"看不见的那段
+  const snapshotBlock = extras?.snapshotText ? `${extras.snapshotText}${String.fromCharCode(10)}` : ''
   const worldBlock = extras?.worldStateText
     ? `【世界状态摘要（严格遵守，不得推翻）】\n${extras.worldStateText}\n【开写前核对】本章细纲涉及的每个角色，先对照世界状态里它的位置/状态/存亡：细纲与世界状态冲突时以世界状态为准，用一两句正文自然圆掉（走路/赶路/时间推进），严禁角色瞬移、复活或凭空知道没获取过的信息。\n`
     : ''
@@ -1108,7 +1115,7 @@ ${contractBlock}【作品设定】
 题材：${outline.genre || ''} · 基调：${outline.tone || ''} · 主题：${themes}
 核心创意：${outline.premise}
 ${outline.power_system ? `力量体系：${outline.power_system}` : ''}
-${worldBlock}
+${snapshotBlock}${worldBlock}
 ${endingBlock}【近三章摘要（用于衔接）】
 ${previous || '(本章是开篇，无前置章节)'}
 
@@ -2360,7 +2367,7 @@ async function callChronicler(
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
   targetWords: number,
-  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string },
+  extras?: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string },
   seed?: AutoNovelSeed,
   directive?: string,   // 批二：动机冲突返工等额外指令，追加在 user prompt 末尾
   opts?: { client?: ReturnType<typeof useAgentStream>; temperature?: number }  // 抽卡模式注入独立 stream 客户端 + 微抖温度，不传则用管线单例
@@ -2803,7 +2810,7 @@ async function enforceChapterConsistency(
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
   targetWords: number,
-  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined,
+  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
   seed: AutoNovelSeed
 ): Promise<{ body: string; summary: string }> {
   let best = initial
@@ -2851,7 +2858,7 @@ async function enforceChapterMotivation(
   outline: AutoOutline,
   previousChapters: AutoNovelChapter[],
   targetWords: number,
-  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined,
+  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
   seed: AutoNovelSeed,
   volumeIndex: number
 ): Promise<{ body: string; summary: string }> {
@@ -3344,7 +3351,7 @@ async function runPipeline() {
       state.value.currentChapter = i + 1
 
       // 长篇：lazy 展开当前卷（如果还没展开）
-      let chronicerExtras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined
+      let chronicerExtras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined
       if (isLong) {
         const loc = locateVolume(i)
         state.value.currentVolumeIndex = loc.volumeIndex
@@ -3497,7 +3504,8 @@ async function runPipeline() {
 关键角色：${currentVolume.key_characters.join('、')}
 核心冲突：${currentVolume.key_conflicts.join('、')}`
         const chapterInVolume = `第 ${loc.positionInVolume + 1} / ${currentVolume.chapters_target} 章（本卷中间位置：${Math.round((loc.positionInVolume + 1) / currentVolume.chapters_target * 100)}%）`
-        chronicerExtras = { worldStateText, volumeContext, chapterInVolume }
+        const snapshotText = formatSnapshotsForPrompt(pickRecentSnapshots(state.value.stateSnapshots || []))
+        chronicerExtras = { worldStateText, volumeContext, chapterInVolume, snapshotText }
       }
 
       const chapter = flat[i]
@@ -3645,6 +3653,13 @@ async function runPipeline() {
         }
         state.value.chapters = [...state.value.chapters, finished]
         state.value.progress = (i + 1) / state.value.totalChapters
+        // 滚动快照：每满 5 章确定性存一格（不调模型，少一个失败模式）。
+        // 史官注入只带最近 2 格——长程记忆覆盖面从 3 章扩到 13 章而体积几乎不变。
+        if (isSnapshotDue(state.value.chapters.length)) {
+          const snapshot = buildSnapshot(state.value.chapters, state.value.chapters.length)
+          state.value.stateSnapshots = appendSnapshot(state.value.stateSnapshots || [], snapshot)
+          pushLog(`已存第 ${snapshot.fromChapter}-${snapshot.toChapter} 章滚动摘要（共 ${state.value.stateSnapshots.length} 格）`)
+        }
         // 章级小观点用一次即熄灭（留痕不删）——只熄灭真正进了本章 prompt 的那批
         state.value.viewpoints = consumeChapterViewpointsById(state.value.viewpoints || [], chapterVpIds)
         // 章 pace 落地校验（漏洞5，确定性只警告不打回）：快章看对白密度，慢章看章尾强钩
