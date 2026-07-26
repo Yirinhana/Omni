@@ -38,4 +38,13 @@ describe('capEmDashes', () => {
     expect(r.capped).toBe(0)
     expect(r.text).toBe('他抬手——一刀。')
   })
-})
+
+
+  it('句尾破折号降级为省略号（真机 v44：逗号结尾段标点错用）', () => {
+    const nl = String.fromCharCode(10)
+    const { text, capped } = capEmDashes(['甲——', '乙——', '丙——', '丁——'].join(nl))
+    expect(capped).toBe(2)
+    expect(text).toBe(['甲——', '乙——', '丙…', '丁…'].join(nl))
+    // 句中仍然换逗号
+    expect(capEmDashes(['甲——', '乙——', '丙——后面还有话', '丁——结尾没了——'].join(nl)).text).toContain('丙，后面还有话')
+  })})

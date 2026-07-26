@@ -45,6 +45,12 @@ describe('fixParagraphStyle', () => {
     expect(fixed).toContain('————')
   })
 
+  it('句尾破折号降级为省略号而非逗号（真机 v44：13 处逗号结尾段）', () => {
+    const body = ['甲——', '乙——', '丙——', '丁——'].join(String.fromCharCode(10))
+    const { fixed } = fixParagraphStyle(body)
+    expect(fixed).toBe(['甲——', '乙——', '丙…', '丁…'].join(String.fromCharCode(10)))
+  })
+
   it('幂等：校正后的文本再过一遍不再变化', () => {
     const body = '陈炬握紧刀柄。他盯着黑处。\n「走。」他说。\n他愣住——刀落了。'
     const once = fixParagraphStyle(body).fixed

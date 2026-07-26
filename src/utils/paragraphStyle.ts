@@ -80,16 +80,17 @@ export function fixParagraphStyle(body: string): ParagraphStyleFix {
     }
     kept.push(line)
   }
-  // 破折号限量：保留前 EM_DASH_KEEP 处，超出的换成逗号（保留的分隔符行不参与）
+  // 破折号限量：保留前 EM_DASH_KEEP 处，超出的按语境降级——句尾是悬念收束换省略号
+  // （换逗号就成标点错用，真机 v44 实测 13 处逗号结尾段），句中才换逗号（保留的分隔符行不参与）
   let dashSeen = 0
   let dashesRemoved = 0
   const fixed = kept.map(line => {
     if (keptSeparatorLine !== null && line === keptSeparatorLine) return line
-    return line.replace(/——/g, () => {
+    return line.replace(/——/g, (match, offset: number) => {
       dashSeen++
       if (dashSeen <= EM_DASH_KEEP) return '——'
       dashesRemoved++
-      return '，'
+      return offset + 2 >= line.length ? '…' : '，'
     })
   }).join('\n')
   return { fixed, splitParagraphs, extraParagraphs, dashesRemoved, separatorLinesRemoved }

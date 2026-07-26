@@ -54,8 +54,9 @@ export function mergeFragmentedParagraphs(content: string, maxFragLen = 12, targ
   return out.join('\n')
 }
 
-/** 破折号截断：每章最多保留前 2 处「——」，多余按语境降级（句中→逗号，句首→直接删）。
- *  v35 实测全书 197 处（prompt 规则全章≤2 被模型无视）——确定性兜底。 */
+/** 破折号截断：每章最多保留前 2 处「——」，多余按语境降级
+ * （句中→逗号，句首→直接删，句尾→省略号——句尾破折号是悬念收束，换逗号就成标点错用，
+ * 真机 v44 实测 13 处逗号结尾段全是这么来的）。 */
 export function capEmDashes(content: string, maxKeep = 2): { text: string; capped: number } {
   let seen = 0
   let capped = 0
@@ -64,7 +65,10 @@ export function capEmDashes(content: string, maxKeep = 2): { text: string; cappe
     if (seen <= maxKeep) return match
     capped++
     const before = content.slice(Math.max(0, offset - 1), offset)
-    return before === String.fromCharCode(10) || offset === 0 ? '' : '，'
+    if (before === String.fromCharCode(10) || offset === 0) return ''
+    const after = content.slice(offset + 2, offset + 3)
+    if (after === String.fromCharCode(10) || offset + 2 >= content.length) return '…'
+    return '，'
   })
   return { text: out, capped }
 }
