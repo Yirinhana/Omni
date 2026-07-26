@@ -104,6 +104,8 @@ import {
 import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from '@/prompts/agents/motivationAudit'
 import { buildEmotionAuditSystemPrompt, buildEmotionAuditUserPrompt } from '@/prompts/agents/emotionAudit'
 import { parseEmotionAudit, explainEmotionAuditFailure, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
+import { buildConsistencyAuditSystemPrompt, buildConsistencyAuditUserPrompt } from '@/prompts/agents/consistencyAudit'
+import { parseConsistencyAudit, blockingConsistencyIssues, type ConsistencyAuditResult } from '@/utils/consistencyAuditResult'
 import { checkEmotionFlatlines } from '@/utils/emotionPacing'
 import { fixParagraphStyle } from '@/utils/paragraphStyle'
 import { scanInstructionPollution, collectCanonTerms } from '@/utils/instructionPollution'
@@ -2683,6 +2685,82 @@ async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChap
   return { beats: [], degraded: true }
 }
 
+/**
+ * 章级一致性审计（真机 v44 公子实测）：动机审计管"行为合不合理"，校雠官管"事实冲不冲突"——
+ * 同一章内物件状态/性质/时间线/已知信息前后矛盾（兽核先入体又在口袋还冒出第二颗、
+ * 前文发热后文冰凉、开篇三十七天后文活不过三天）。证据匹配走骨架三级，不杀书。
+ */
+async function auditChapterConsistency(chapterText: string): Promise<ConsistencyAuditResult> {
+  let lastError = ''
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      streamClient.reset()
+      const response = await streamClient.invokeStream('Auditor_Prime', {
+        system: buildConsistencyAuditSystemPrompt(),
+        messages: [{ role: 'user', content: buildConsistencyAuditUserPrompt(chapterText) }],
+        temperature: 0.1,
+        maxTokens: 2048
+      }, 120_000, 'auto-consistency-audit')
+      if (!response.success) throw new Error(response.error || '一致性审计调用失败')
+      const parsed = parseConsistencyAudit(
+        extractJsonFromText(filterThinkingContent(response.content)),
+        chapterText
+      )
+      if (!parsed) throw new Error('一致性审计结果结构无效或证据不在正文中')
+      trackProgramGate('consistencyAudit', parsed.issues.length)
+      return parsed
+    } catch (error: any) {
+      lastError = error?.message || String(error)
+      if (cancelRequested || classifyErrorKind(lastError) !== 'other') throw error
+      pushLog(`一致性审计第 ${attempt}/2 次无法采信：${lastError}`)
+    }
+  }
+  trackProgramGate('consistencyAudit', 0, true)
+  pushLog(`一致性审计两次无法采信，本章降级跳过（红标）：${lastError.slice(0, 80)}`)
+  return { ok: true, issues: [], degraded: true }
+}
+
+/** 高危矛盾给一次带证返工；仍高危红标放行（不杀书，留给精修工厂）。 */
+async function enforceChapterConsistency(
+  initial: { body: string; summary: string },
+  chapter: AutoOutlineChapter,
+  act: AutoOutlineAct,
+  actIndex: number,
+  outline: AutoOutline,
+  previousChapters: AutoNovelChapter[],
+  targetWords: number,
+  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string } | undefined,
+  seed: AutoNovelSeed
+): Promise<{ body: string; summary: string }> {
+  let best = initial
+  let audit = await auditChapterConsistency(best.body)
+  const blocking = blockingConsistencyIssues(audit)
+  if (!blocking.length) {
+    for (const issue of audit.issues) pushLog(`一致性低风险：${issue.problem}`)
+    return best
+  }
+  pushLog(`一致性审计发现 ${blocking.length} 项高危矛盾，带证返工一次`)
+  const directive = `【一致性返工·必须修正】上一稿有以下经正文原句作证的事实矛盾：${String.fromCharCode(10)}${blocking.map(issue =>
+    `- ${issue.problem}（证据甲「${issue.quoteA}」/ 证据乙「${issue.quoteB}」）`
+  ).join(String.fromCharCode(10))}${String.fromCharCode(10)}重写完整章节：让物件状态、性质、时间线、人物已知信息全章自洽。保留已定剧情事件、信息边界和章尾钩子。`
+  const candidate = await callChronicler(chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, directive)
+  if (state.value.canon) {
+    const correction = correctChapterAgainstCanon(candidate.body, state.value.canon)
+    candidate.body = correction.corrected
+  }
+  candidate.body = fixParagraphStyle(candidate.body).fixed
+  const nextAudit = await auditChapterConsistency(candidate.body)
+  if (blockingConsistencyIssues(nextAudit).length < blocking.length) {
+    best = candidate
+    audit = nextAudit
+  }
+  const remaining = blockingConsistencyIssues(audit)
+  if (remaining.length) {
+    pushLog(`一致性返工后仍存 ${remaining.length} 项高危矛盾（红标放行，待精修）：${remaining[0].problem.slice(0, 60)}`)
+  }
+  return best
+}
+
 async function enforceChapterMotivation(
   initial: { body: string; summary: string },
   chapter: AutoOutlineChapter,
@@ -3374,6 +3452,11 @@ async function runPipeline() {
               })
             }
           }
+          // 章级一致性审计（真机 v44：兽核先入体又在口袋/发热vs冰凉/37天vs三天——动机审计不管事实冲突）
+          candidate = await enforceChapterConsistency(
+            candidate, chapter, act, actIndex, outline, state.value.chapters,
+            seed.targetWordsPerChapter, chronicerExtras, seed
+          )
           written = candidate
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break

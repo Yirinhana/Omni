@@ -3,7 +3,7 @@ import type { GrillScope } from './grillLoop'
 export const SKILL_REPORT_SCHEMA_VERSION = 1
 export const SKILL_REPORT_INDEX_FILE = 'books/skill_report_index.json'
 
-export type ProgramGateName = 'maskLeak' | 'chapterPace' | 'motivationAudit' | 'plotLine' | 'emotionAudit' | 'emotionFlatline'
+export type ProgramGateName = 'maskLeak' | 'chapterPace' | 'motivationAudit' | 'plotLine' | 'emotionAudit' | 'emotionFlatline' | 'consistencyAudit'
 
 export interface SkillGateTelemetry {
   checks: number
@@ -142,6 +142,7 @@ const SCORE_LABELS: Record<string, string> = {
   plotLineClean: '明暗线结构洁净度',
   emotionAuditClean: '情绪落点兑现度',
   emotionFlatlineClean: '情绪节奏洁净度',
+  consistencyAuditClean: '章内一致性洁净度',
   grillClosure: '拷问修订闭环率',
   readerAcceptance: '试读审读通过率'
 }
@@ -154,7 +155,8 @@ export function createSkillTelemetry(): SkillTelemetry {
       motivationAudit: { ...ZERO_GATE },
       plotLine: { ...ZERO_GATE },
       emotionAudit: { ...ZERO_GATE },
-      emotionFlatline: { ...ZERO_GATE }
+      emotionFlatline: { ...ZERO_GATE },
+      consistencyAudit: { ...ZERO_GATE }
     },
     readerReview: { ...ZERO_GATE }
   }
@@ -184,7 +186,8 @@ export function normalizeSkillTelemetry(value: unknown): SkillTelemetry {
       motivationAudit: normalizeGate(gates.motivationAudit),
       plotLine: normalizeGate(gates.plotLine),
       emotionAudit: normalizeGate(gates.emotionAudit),
-      emotionFlatline: normalizeGate(gates.emotionFlatline)
+      emotionFlatline: normalizeGate(gates.emotionFlatline),
+      consistencyAudit: normalizeGate(gates.consistencyAudit)
     },
     readerReview: normalizeGate(raw.readerReview)
   }
@@ -346,7 +349,8 @@ export function buildSkillReport(input: {
     motivationAudit: gateReport(telemetry.programGates.motivationAudit),
     plotLine: gateReport(telemetry.programGates.plotLine),
     emotionAudit: gateReport(telemetry.programGates.emotionAudit),
-    emotionFlatline: gateReport(telemetry.programGates.emotionFlatline)
+    emotionFlatline: gateReport(telemetry.programGates.emotionFlatline),
+    consistencyAudit: gateReport(telemetry.programGates.consistencyAudit)
   }
   const grill = buildGrillReport(input.grillReports)
   const successfulReaderReviews = Math.max(0, telemetry.readerReview.checks - telemetry.readerReview.failures)
@@ -381,6 +385,7 @@ export function buildSkillReport(input: {
     plotLineClean: qualityFromGate(programGates.plotLine),
     emotionAuditClean: qualityFromGate(programGates.emotionAudit),
     emotionFlatlineClean: qualityFromGate(programGates.emotionFlatline),
+    consistencyAuditClean: qualityFromGate(programGates.consistencyAudit),
     grillClosure: grill.closureRate === null ? null : round(grill.closureRate * 100, 1),
     readerAcceptance: readerReview.rejectionRate === null ? null : round((1 - readerReview.rejectionRate) * 100, 1)
   }
