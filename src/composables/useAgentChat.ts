@@ -14,6 +14,7 @@ import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeB
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, shouldAutoPackageBook, shouldAutoResolveAgentOptions, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentActionName, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
 import { buildToolsParam } from '@/utils/agentToolSchemas'
+import { type ToolAvailabilityState } from '@/utils/toolAvailability'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
 import { estimateContextUsage } from '@/utils/contextBudget'
@@ -53,7 +54,9 @@ export const AGENT_SKILLS_FILE = 'agent_skills.json'
 export const AGENT_MEMORY_FILE = 'agent_memory.json'
 const COMPRESS_MAX_CHARS = 500
 /** 工具 schema 是静态的，固定开销算一次即可（token 估算用） */
-const TOOL_SCHEMA_CHARS = JSON.stringify(buildToolsParam()).length
+function toolSchemaChars(): number {
+  return JSON.stringify(buildToolsParam(currentToolState())).length
+}
 const READ_CHAPTER_PREVIEW_CHARS = 1500
 const DEFAULT_CHAT_TITLE = '新对话'
 
@@ -294,6 +297,19 @@ async function persistMemory() {
 
 function auto() {
   return useAutoNovel()
+}
+
+/** 工具表按当前状态门控：这个状态下调不通的工具不进 tools（省 token + 少无效调用）。 */
+function currentToolState(): ToolAvailabilityState {
+  const s = auto().state.value
+  return {
+    hasBook: !!s.seed,
+    canStart: auto().canStart.value,
+    phase: s.phase,
+    chapterCount: s.chapters.length,
+    libraryCount: libraryCache.value.length,
+    hasSchedules: false
+  }
 }
 
 /** 砚秋当前用的模型名（上下文窗口按它查表）。store 未就绪不影响主流程。 */
@@ -612,7 +628,7 @@ async function runAgentTurn(
       summaryText: historySummary.value,
       model: conciergeModel(),
       systemPromptChars: systemPrompt.length,
-      toolSchemaChars: TOOL_SCHEMA_CHARS
+      toolSchemaChars: toolSchemaChars()
     })
     if (windowStart > 0) {
       console.warn(`[useAgentChat] 上下文兜底：压缩未能压住，丢弃最早 ${windowStart} 条消息`)
@@ -654,7 +670,7 @@ async function runAgentTurn(
       messages: history,
       temperature: 0.4,
       maxTokens: 16384,
-      tools: buildToolsParam()
+      tools: buildToolsParam(currentToolState())
     }, 300_000, 'concierge')
     controlInstruction = ''
 
@@ -2644,7 +2660,7 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
     summaryText: historySummary.value,
     model: conciergeModel(),
     systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
-    toolSchemaChars: TOOL_SCHEMA_CHARS
+    toolSchemaChars: toolSchemaChars()
   })
   if (!plan.shouldCompress) return
   const batch = messages.value.slice(0, plan.compressCount)
@@ -3034,7 +3050,7 @@ export function useAgentChat() {
       {
         model: conciergeModel(),
         systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
-        toolSchemaChars: TOOL_SCHEMA_CHARS
+        toolSchemaChars: toolSchemaChars()
       }
     )),
     skills: readonly(skills),

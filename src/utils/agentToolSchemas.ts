@@ -3,6 +3,7 @@
 // 另加第 N+1 个 present_options——原生通道没有 options 字段，选择卡改走工具。
 // 正文 JSON 协议仍保留作 fallback（见 prompts/agents/concierge.ts）。
 import { ACTION_NAMES } from './agentActions'
+import { selectAvailableToolNames, type ToolAvailabilityState } from './toolAvailability'
 
 export interface AgentToolSchema {
   type: 'function'
@@ -343,9 +344,15 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
   })
 ]
 
-/** 给 LLM 请求的 tools 参数（OpenAI 兼容格式）。 */
-export function buildToolsParam(): unknown[] {
-  return AGENT_TOOL_SCHEMAS as unknown[]
+/**
+ * 给 LLM 请求的 tools 参数（OpenAI 兼容格式）。
+ * 传 state 时按状态门控裁剪（见 toolAvailability.ts）——52 个 schema 全量传是
+ * 每轮 17.1k token 固定开销的大头；不传则给全量（降级/诊断用）。
+ */
+export function buildToolsParam(state?: ToolAvailabilityState): unknown[] {
+  if (!state) return AGENT_TOOL_SCHEMAS as unknown[]
+  const allowed = new Set(selectAvailableToolNames(state))
+  return AGENT_TOOL_SCHEMAS.filter(schema => allowed.has(schema.function.name)) as unknown[]
 }
 
 // 防漂移：agentActions 加了新工具而这里没跟上时，尽早暴露（spec 里有同款断言）。
