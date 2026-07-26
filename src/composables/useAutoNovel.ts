@@ -781,8 +781,13 @@ async function buildArena(seed: AutoNovelSeed): Promise<ArenaResult> {
       const cleaned = filterThinkingContent(r.content)
       let parsed = extractJsonFromText(cleaned)
       if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned))
+      // 真机 v45：竞技场连挂两次——canon 有括号配平层这里漏了，同一模型同一种括号病
+      if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnmatchedBracketsInJson(cleaned))
       const result = coerceArenaResult(parsed)
-      if (!result) throw new Error('竞技场输出结构不符（决赛必须恰好 3 个方向）')
+      if (!result) {
+        void writeSharedFile('arena_last_failed.txt', cleaned).catch(() => { /* 诊断落盘失败不拦 */ })
+        throw new Error('竞技场输出结构不符（决赛必须恰好 3 个方向）')
+      }
       return result
     } catch (e: any) {
       lastErr = e?.message || String(e)
@@ -840,6 +845,7 @@ async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
       const cleaned = filterThinkingContent(r.content)
       let parsed = extractJsonFromText(cleaned)
       if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned))
+      if (!parsed || typeof parsed !== 'object') parsed = extractJsonFromText(repairUnmatchedBracketsInJson(cleaned))
       const doc = coerceTuningDoc(parsed, elements)
       if (!doc) throw new Error('定调输出结构不符')
       const violations = checkTuningDoc(doc)
