@@ -2664,6 +2664,12 @@ async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChap
       const rawJson = extractJsonFromText(filterThinkingContent(response.content))
       const parsed = parseEmotionAudit(rawJson, chapterText, beats.length)
       if (!parsed) throw new Error(`情绪核销不可采信：${explainEmotionAuditFailure(rawJson, chapterText, beats.length)}`)
+      // 爽点类型从章纲节拍表按拍号回填（真机 v42：审计员输出 schema 里没有 satisfactionType，
+      // tally 全 0——爽点配额空转， declared 永远是 0）
+      for (const b of parsed.beats) {
+        const ref = beats[b.index - 1]
+        if (ref?.satisfactionType && !b.satisfactionType) b.satisfactionType = ref.satisfactionType
+      }
       trackProgramGate('emotionAudit', undeliveredBeats(parsed).length)
       return parsed
     } catch (error: any) {
