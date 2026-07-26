@@ -290,3 +290,48 @@ describe('runGrillLoop · 修订预算与重试（v46/v47 回归线）', () => {
     expect(result.stopReason).toBe('max-rounds')
   })
 })
+
+/**
+ * v48 实测暴露：findingsByRound=[13, 8, 12]——第一轮修订 13→8 是改好了，
+ * 第二轮 8→12 是改坏了，而循环照单全收（沿用了更糟的那一稿）。
+ * 这与明暗线返工"无条件采纳返工稿"是同一类 bug，v0.35.1 已在那边统一到 pickCleanerDraft，
+ * 拷问循环自己却没用上。修订让问题变多时，应当回退到修订前的工件。
+ */
+describe('runGrillLoop · 修订变糟时回退（v48 回归线）', () => {
+  const withIssues = (n: number): GrillAssessment => ({
+    ok: false,
+    valid: true,
+    issues: Array.from({ length: n }, (_, i) => ({
+      severity: '高', branch: 'b', where: 'w', problem: `问题${i}`, fix: '修'
+    }))
+  })
+
+  it('修订让发现变多时，沿用修订前的工件', async () => {
+    const critic = vi.fn()
+      .mockResolvedValueOnce(withIssues(13))
+      .mockResolvedValueOnce(withIssues(8))
+      .mockResolvedValueOnce(withIssues(12))
+    let n = 0
+    const repair = vi.fn(async () => `稿${++n}`)
+
+    const result = await runGrillLoop({ initial: '首稿', maxRounds: 3, critic, repair })
+
+    // 第 2 稿（8 处）比第 3 稿（12 处）干净，末态该是第 2 稿
+    expect(result.artifact).toBe('稿1')
+    expect(result.unresolvedIssues).toHaveLength(8)
+  })
+
+  it('修订持续改善时正常沿用最新稿', async () => {
+    const critic = vi.fn()
+      .mockResolvedValueOnce(withIssues(10))
+      .mockResolvedValueOnce(withIssues(6))
+      .mockResolvedValueOnce(withIssues(2))
+    let n = 0
+    const repair = vi.fn(async () => `稿${++n}`)
+
+    const result = await runGrillLoop({ initial: '首稿', maxRounds: 3, critic, repair })
+
+    expect(result.artifact).toBe('稿2')
+    expect(result.unresolvedIssues).toHaveLength(2)
+  })
+})

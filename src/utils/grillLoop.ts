@@ -185,6 +185,10 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
   const maxCriticRetries = options.maxCriticRetries ?? DEFAULT_CRITIC_RETRIES
   const rounds: GrillRound[] = []
   let artifact = options.initial
+  // v48 实测 findingsByRound=[13, 8, 12]：第二轮修订把问题从 8 改成 12，循环却照单全收。
+  // 与明暗线返工"无条件采纳"是同一类 bug——留住迄今最干净的一稿，别让修订越修越糟。
+  let bestArtifact = options.initial
+  let bestIssues: GrillIssue[] | null = null
   let repairs = 0
   let authorDecisions: AuthorDecision[] = []
   let criticRetries = 0
@@ -239,6 +243,13 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
 
     round++
 
+    // 本轮复核针对的是当前 artifact。持平时沿用较新的一稿——修订确实推进了，
+    // 只是又发现了别的问题；只有**变糟**（发现变多）才回退到上一稿。
+    if (bestIssues === null || assessment.issues.length <= bestIssues.length) {
+      bestArtifact = artifact
+      bestIssues = assessment.issues
+    }
+
     if (assessment.ok && assessment.issues.length === 0) {
       return {
         artifact,
@@ -253,11 +264,12 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
       }
     }
 
-    // 末轮是终验轮：只复核不再修订（保持既有语义）
+    // 末轮是终验轮：只复核不再修订（保持既有语义）。
+    // 交回迄今最干净的一稿，而不是最后一稿——修订可能越修越糟（v48 实测）。
     if (round === maxRounds) {
-      const unresolvedIssues = assessment.issues
+      const unresolvedIssues = bestIssues ?? assessment.issues
       return {
-        artifact,
+        artifact: bestArtifact,
         converged: false,
         exhausted: true,
         rounds,
