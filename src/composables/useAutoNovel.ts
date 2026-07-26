@@ -54,6 +54,7 @@ import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import { checkBeatWordDeviation, checkInfoDensity, checkChapterHook } from '@/utils/chapterGates'
+import { checkSentenceRhythm } from '@/utils/sentenceRhythm'
 import {
   parseGrillAssessment,
   runGrillLoop,
@@ -3705,7 +3706,8 @@ async function runPipeline() {
         const structureWarnings = [
           ...checkBeatWordDeviation(chapter.beats || [], countProseCharacters(written.body)),
           ...checkInfoDensity(written.body),
-          ...checkChapterHook(written.body)
+          ...checkChapterHook(written.body),
+          ...checkSentenceRhythm(written.body)
         ]
         trackProgramGate('chapterStructure', structureWarnings.length)
         for (const w of structureWarnings) pushLog(`第${i + 1}章结构校验⚠ ${w}`)
