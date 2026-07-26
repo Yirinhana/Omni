@@ -51,3 +51,44 @@ export function parseConsistencyAudit(value: unknown, chapterText: string): Cons
 export function blockingConsistencyIssues(result: ConsistencyAuditResult): ConsistencyIssue[] {
   return result.issues.filter(issue => issue.severity === 'high')
 }
+
+/** 逐章审计留档：v46 实测发现审计结果只进技能报告的聚合数字，事后无法把 finding 与正文配对判误报。 */
+export interface ConsistencyAuditRecord {
+  chapterIndex: number
+  /** clean=无高危（含仅低风险）｜reworked=返工后清零｜unresolved=返工后仍有高危｜degraded=审计员两次无法采信 */
+  status: 'clean' | 'reworked' | 'unresolved' | 'degraded'
+  /** 返工前的高危项数（判"校雠官抓到的是不是真问题"要看这个和 status 的组合） */
+  blockingBefore: number
+  reworked: boolean
+  issues: ConsistencyIssue[]
+}
+
+const MAX_QUOTE_CHARS = 120
+
+export function buildConsistencyAuditRecord(opts: {
+  chapterIndex: number
+  audit: ConsistencyAuditResult
+  reworked: boolean
+  blockingBefore: number
+}): ConsistencyAuditRecord {
+  const remaining = blockingConsistencyIssues(opts.audit).length
+  const status: ConsistencyAuditRecord['status'] = opts.audit.degraded
+    ? 'degraded'
+    : remaining > 0
+      ? 'unresolved'
+      : opts.reworked && opts.blockingBefore > 0
+        ? 'reworked'
+        : 'clean'
+  return {
+    chapterIndex: opts.chapterIndex,
+    status,
+    blockingBefore: opts.blockingBefore,
+    reworked: opts.reworked,
+    // 低风险项也留档：判误报要的正是"它报了什么、正文里是什么"
+    issues: opts.audit.issues.map(issue => ({
+      ...issue,
+      quoteA: issue.quoteA.slice(0, MAX_QUOTE_CHARS),
+      quoteB: issue.quoteB.slice(0, MAX_QUOTE_CHARS)
+    }))
+  }
+}

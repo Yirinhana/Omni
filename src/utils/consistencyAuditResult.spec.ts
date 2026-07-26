@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockingConsistencyIssues, parseConsistencyAudit } from './consistencyAuditResult'
+import { blockingConsistencyIssues, buildConsistencyAuditRecord, parseConsistencyAudit } from './consistencyAuditResult'
 
 const chapter = '那颗兽核三天前就已经入体了，倒计时刻在他的视网膜上。\n他伸手摸进口袋，那颗暗金色珠子还在，微微发热。\n雷横笑了。「交出兽核，我饶你不死。」'
 
@@ -54,5 +54,60 @@ describe('parseConsistencyAudit', () => {
   it('结构坏 → null', () => {
     expect(parseConsistencyAudit(null, chapter)).toBeNull()
     expect(parseConsistencyAudit({ issues: 'nope' }, chapter)).toBeNull()
+  })
+})
+
+describe('buildConsistencyAuditRecord', () => {
+  const issue = (severity: 'high' | 'medium' | 'low', problem: string) => ({
+    severity, problem, quoteA: '兽核已然入体', quoteB: '他摸了摸口袋里的兽核'
+  })
+
+  it('无矛盾记 clean', () => {
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 0, audit: { ok: true, issues: [] }, reworked: false, blockingBefore: 0
+    })
+    expect(r.status).toBe('clean')
+    expect(r.issues).toEqual([])
+  })
+
+  it('只有低风险项也算 clean，但问题要留档（否则事后无从判误报）', () => {
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 2, audit: { ok: false, issues: [issue('low', '措辞小出入')] }, reworked: false, blockingBefore: 0
+    })
+    expect(r.status).toBe('clean')
+    expect(r.issues).toHaveLength(1)
+    expect(r.chapterIndex).toBe(2)
+  })
+
+  it('高危返工后清零记 reworked', () => {
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 1, audit: { ok: true, issues: [] }, reworked: true, blockingBefore: 2
+    })
+    expect(r.status).toBe('reworked')
+    expect(r.blockingBefore).toBe(2)
+  })
+
+  it('返工后仍有高危记 unresolved', () => {
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 3, audit: { ok: false, issues: [issue('high', '时间线打架')] }, reworked: true, blockingBefore: 2
+    })
+    expect(r.status).toBe('unresolved')
+  })
+
+  it('审计员两次无法采信记 degraded——不许当成内容通过', () => {
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 4, audit: { ok: true, issues: [], degraded: true }, reworked: false, blockingBefore: 0
+    })
+    expect(r.status).toBe('degraded')
+  })
+
+  it('引证做长度上限，避免状态文件被证据撑爆', () => {
+    const long = '甲'.repeat(200)
+    const r = buildConsistencyAuditRecord({
+      chapterIndex: 5,
+      audit: { ok: false, issues: [{ severity: 'high', problem: 'x', quoteA: long, quoteB: long }] },
+      reworked: false, blockingBefore: 1
+    })
+    expect(r.issues[0].quoteA.length).toBeLessThanOrEqual(120)
   })
 })

@@ -107,7 +107,7 @@ import { buildMotivationAuditSystemPrompt, buildMotivationAuditUserPrompt } from
 import { buildEmotionAuditSystemPrompt, buildEmotionAuditUserPrompt } from '@/prompts/agents/emotionAudit'
 import { parseEmotionAudit, explainEmotionAuditFailure, undeliveredBeats, satisfactionTally, type EmotionAuditResult } from '@/utils/emotionAuditResult'
 import { buildConsistencyAuditSystemPrompt, buildConsistencyAuditUserPrompt } from '@/prompts/agents/consistencyAudit'
-import { parseConsistencyAudit, blockingConsistencyIssues, type ConsistencyAuditResult } from '@/utils/consistencyAuditResult'
+import { parseConsistencyAudit, blockingConsistencyIssues, buildConsistencyAuditRecord, type ConsistencyAuditResult, type ConsistencyAuditRecord } from '@/utils/consistencyAuditResult'
 import { checkEmotionFlatlines } from '@/utils/emotionPacing'
 import { fixParagraphStyle } from '@/utils/paragraphStyle'
 import { scanInstructionPollution, collectCanonTerms } from '@/utils/instructionPollution'
@@ -372,6 +372,8 @@ export interface AutoNovelState {
   volumePlotLineAudits: VolumePlotLineAudit[]
   /** 章级情绪落点核销汇总（G7.6 期2）：爽点声明/落地数与未兑现拍，供卷报直接读取。 */
   emotionAudits: Array<{ chapterIndex: number; volumeNumber: number; declared: number; delivered: number; missedBeats: string[]; flatlines: number }>
+  /** 章级一致性审计留档（v46 教训：只进技能报告聚合数字，事后无法把 finding 与正文配对判误报） */
+  consistencyAudits: ConsistencyAuditRecord[]
   /** 拷问质量门报告：持久化供主界面、里程碑与后续技能效果报告读取。 */
   grillReports: Partial<Record<GrillScope, GrillGateReport>>
   /** 技能效果运行时计数。只存次数，不存隐藏真相文本。 */
@@ -421,6 +423,7 @@ function createInitialState(): AutoNovelState {
     plotIntersectionLedger: [],
     volumePlotLineAudits: [],
     emotionAudits: [],
+    consistencyAudits: [],
     grillReports: {},
     skillTelemetry: createSkillTelemetry(),
     skillReport: null,
@@ -525,6 +528,7 @@ async function loadPersistedState() {
       plotIntersectionLedger: Array.isArray(parsed.plotIntersectionLedger) ? parsed.plotIntersectionLedger : [],
       volumePlotLineAudits: Array.isArray(parsed.volumePlotLineAudits) ? parsed.volumePlotLineAudits : [],
       emotionAudits: Array.isArray(parsed.emotionAudits) ? parsed.emotionAudits : [],
+      consistencyAudits: Array.isArray(parsed.consistencyAudits) ? parsed.consistencyAudits : [],
       arena: parsed.arena && typeof parsed.arena === 'object' ? parsed.arena : null,
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
@@ -2739,6 +2743,7 @@ async function auditChapterConsistency(chapterText: string): Promise<Consistency
 
 /** 高危矛盾给一次带证返工；仍高危红标放行（不杀书，留给精修工厂）。 */
 async function enforceChapterConsistency(
+  chapterIndex: number,
   initial: { body: string; summary: string },
   chapter: AutoOutlineChapter,
   act: AutoOutlineAct,
@@ -2752,8 +2757,15 @@ async function enforceChapterConsistency(
   let best = initial
   let audit = await auditChapterConsistency(best.body)
   const blocking = blockingConsistencyIssues(audit)
+  const record = (reworked: boolean, blockingBefore: number) => {
+    state.value.consistencyAudits = [
+      ...state.value.consistencyAudits.filter(item => item.chapterIndex !== chapterIndex),
+      buildConsistencyAuditRecord({ chapterIndex, audit, reworked, blockingBefore })
+    ]
+  }
   if (!blocking.length) {
     for (const issue of audit.issues) pushLog(`一致性低风险：${issue.problem}`)
+    record(false, 0)
     return best
   }
   pushLog(`一致性审计发现 ${blocking.length} 项高危矛盾，带证返工一次`)
@@ -2775,6 +2787,7 @@ async function enforceChapterConsistency(
   if (remaining.length) {
     pushLog(`一致性返工后仍存 ${remaining.length} 项高危矛盾（红标放行，待精修）：${remaining[0].problem.slice(0, 60)}`)
   }
+  record(true, blocking.length)
   return best
 }
 
@@ -3498,7 +3511,7 @@ async function runPipeline() {
           }
           // 章级一致性审计（真机 v44：兽核先入体又在口袋/发热vs冰凉/37天vs三天——动机审计不管事实冲突）
           candidate = await enforceChapterConsistency(
-            candidate, chapter, act, actIndex, outline, state.value.chapters,
+            i, candidate, chapter, act, actIndex, outline, state.value.chapters,
             seed.targetWordsPerChapter, chronicerExtras, seed
           )
           written = candidate
