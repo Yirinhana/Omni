@@ -43,6 +43,7 @@ import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/ag
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
 import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } from '@/utils/approvalMode'
 import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
+import { mergeCanonPatch } from '@/utils/canonPatch'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
 import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
@@ -137,6 +138,7 @@ import {
   buildCanonReviewSystemPrompt, buildCanonReviewUserPrompt,
   buildPromoteCardSystemPrompt, buildPromoteCardUserPrompt,
   buildCanonCoreSystemPrompt, buildCanonCoreUserPrompt, buildCanonDarkSystemPrompt, buildCanonDarkUserPrompt,
+  buildCanonPatchSystemPrompt, buildCanonPatchUserPrompt,
   buildVolumeCanonSystemPrompt, buildVolumeCanonUserPrompt
 } from '@/prompts/agents/canon'
 import {
@@ -1873,12 +1875,57 @@ function announceGrillOutcome(label: string, report: GrillGateReport): void {
   pushLog(`拷问官 ${label} 达到轮数上限：仍有 ${report.unresolvedTotal} 处非高危发现，保留报告继续`)
 }
 
+/**
+ * canon 定点增量修订（A1-1 深化）：只重写被拷问点名的条目，其余原样保留。
+ * 整份重新生成继承了初次生成的全部失败模式——v46 实测被"核心层输出被截断（17574 字）"
+ * 一次判死。补丁输出小一个量级，截断风险随之下降；补丁不可用时回退整份重生成，能力不减。
+ */
+async function repairCanonByPatch(artifact: StoryCanon, issuesSummary: string, seed: AutoNovelSeed): Promise<StoryCanon | null> {
+  // 只把被点名的相关切片喂回去（主键以此为准），不重述整份 canon
+  const slice = JSON.stringify({
+    cards: (artifact.cards || []).map(c => ({ name: c.name, role: c.role, motivation: c.motivation, engine: c.engine })),
+    mysteries: artifact.mysteries || [],
+    brightLine: (artifact.brightLine || []).map(b => ({ id: b.id, goal: b.goal, result: b.result })),
+    darkLine: (artifact.darkLine || []).map(d => ({ id: d.id, surface: d.surface }))
+  }, null, 1)
+  streamClient.reset()
+  const result = await streamClient.invokeStream('Architect', {
+    system: buildCanonPatchSystemPrompt(),
+    messages: [{ role: 'user', content: buildCanonPatchUserPrompt({ issuesSummary, canonSlice: slice }) }],
+    temperature: 0.4,
+    maxTokens: 16384
+  }, 300_000, 'auto-canon-patch')
+  if (!result.success) {
+    pushLog(`canon 定点修订调用失败，回退整份重生成：${result.error || '未知错误'}`)
+    return null
+  }
+  const cleaned = filterThinkingContent(result.content)
+  const parsed = extractJsonFromText(cleaned)
+  if (!parsed || typeof parsed !== 'object') {
+    void writeSharedFile('canon_patch_last_failed.txt', cleaned.slice(0, 4000)).catch(() => { /* 诊断落盘失败不拦 */ })
+    pushLog('canon 定点修订输出不可解析，回退整份重生成')
+    return null
+  }
+  const merged = mergeCanonPatch(artifact, parsed)
+  if (!merged.applied.length) {
+    void writeSharedFile('canon_patch_last_failed.txt', cleaned.slice(0, 4000)).catch(() => { /* 诊断落盘失败不拦 */ })
+    pushLog(`canon 定点修订没有落到任何条目上${merged.skipped.length ? `（跳过：${merged.skipped.join('、')}）` : ''}，回退整份重生成`)
+    return null
+  }
+  pushLog(`canon 定点修订改动 ${merged.applied.length} 处：${merged.applied.slice(0, 6).join('、')}${merged.applied.length > 6 ? ' 等' : ''}`)
+  if (merged.skipped.length) pushLog(`canon 定点修订跳过 ${merged.skipped.length} 项：${merged.skipped.join('、')}`)
+  return coerceCanon(merged.canon, seed)
+}
+
 async function runStoryCanonGrillLoop(initial: StoryCanon, seed: AutoNovelSeed, bibleText: string): Promise<GrillLoopResult<StoryCanon>> {
   return runGrillLoop({
     initial,
     maxRounds: 3,
     critic: artifact => grillStoryCanon(artifact, seed.targetChapters),
-    repair: (_artifact, context) => buildStoryCanonOnce(seed, bibleText, context.summary),
+    repair: async (artifact, context) => {
+      const patched = await repairCanonByPatch(artifact, context.summary, seed)
+      return patched ?? await buildStoryCanonOnce(seed, bibleText, context.summary)
+    },
     onAssessment: (round, maxRounds) => logGrillRound('canon', round, maxRounds),
     onRepairStart: context => logRepairSummary('canon', context.round, context.issues)
   })

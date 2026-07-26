@@ -365,3 +365,46 @@ ${opts.sampledChapters}
 
 请按考古纪律输出逆向设定 JSON。`
 }
+
+// ─── 拷问闭环：定点增量修订（A1-1 深化） ───────────────────
+
+/**
+ * 只重写被拷问点名的条目，其余原样保留。
+ * 整份重新生成继承了初次生成的全部失败模式——v46 实测被"核心层输出被截断（17574 字）"
+ * 一次判死。补丁输出体积小一个量级，截断风险随之下降。
+ */
+export function buildCanonPatchSystemPrompt(): string {
+  return `你是故事圣经的修补师。
+输入：当前 canon 的相关切片 + 拷问官点名的问题清单。
+输出：严格 JSON 对象，**只含你改动的条目**，不要重述整份 canon。
+
+JSON schema（所有字段都可选，只给你要改的）：
+{
+  "cards": [{ "name": "角色名（主键，必须与现有卡完全一致；新增角色才用新名字）", "…只写要改的字段…": "" }],
+  "mysteries": [{ "question": "谜题原文（主键，必须逐字一致）", "answer": "新答案" }],
+  "brightLine": [{ "id": "B2", "…只写要改的字段…": "" }],
+  "darkLine": [{ "id": "D3", "…只写要改的字段…": "" }],
+  "endingDirection": "只在结局走向本身要改时给"
+}
+
+铁律：
+- **主键必须与现有条目逐字一致**（cards 用 name、mysteries 用 question、明暗线用 id）——对不上会被当成新增
+- **只写要改的字段**：没写的字段系统会原样保留，不必复述
+- **一个问题至少落到一个条目上**：不许只回一句"已修正"而不给具体字段
+- 不许删除条目；不许把问题甩回给作者；不许输出解释性文字或 markdown 包装
+- 改动要真正解决问题：动机矛盾就改 motivation/engine，人格空白就补 personality/speechStyle，
+  弧段与事实不符就改 brightLine 对应段的 result/stateDelta`;
+}
+
+export function buildCanonPatchUserPrompt(opts: {
+  issuesSummary: string
+  canonSlice: string
+}): string {
+  return `【拷问官点名的问题】
+${opts.issuesSummary}
+
+【当前 canon 的相关切片（主键以此为准）】
+${opts.canonSlice}
+
+请只输出改动条目的 JSON 补丁。`;
+}
