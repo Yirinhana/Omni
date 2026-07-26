@@ -210,3 +210,83 @@ describe('buildRepairSummary', () => {
     expect(buildRepairSummary(2, flawed().issues)).toContain('补齐因果桥')
   })
 })
+
+/**
+ * v46/v47 两轮验收的实测缺陷：两本书 repairs 都是 0——修订路径从来没成功跑起来过。
+ * ① v46：repair 抛异常零重试。canon 的 repair 是整份重新生成（6 个 throw 点），
+ *    一次"核心层输出被截断（17574 字）"就 repair-failed 收场。
+ * ② v47：critic 调用失败也占轮次预算。findingsByRound=[0,0,8]——前两轮 critic invalid，
+ *    第三轮才拿到 8 个有效发现，但 round===maxRounds 直接返回，一次修订都没跑。
+ */
+describe('runGrillLoop · 修订预算与重试（v46/v47 回归线）', () => {
+  it('修订抛异常先重试一次，重试成功即继续闭环', async () => {
+    const critic = vi.fn()
+      .mockResolvedValueOnce(flawed())
+      .mockResolvedValueOnce(clean())
+    let attempts = 0
+    const repair = vi.fn(async () => {
+      if (++attempts === 1) throw new Error('canon 核心层输出被截断（17574 字，未闭合）')
+      return '修订稿'
+    })
+
+    const result = await runGrillLoop({ initial: '首稿', maxRounds: 3, critic, repair })
+
+    expect(attempts).toBe(2)
+    expect(result.repairs).toBe(1)
+    expect(result.converged).toBe(true)
+    expect(result.stopReason).toBe('clean')
+  })
+
+  it('修订两次都失败才判 repair-failed，且失败原因进未闭环项', async () => {
+    const repair = vi.fn(async () => { throw new Error('canon 核心层输出被截断') })
+    const result = await runGrillLoop({
+      initial: '首稿', maxRounds: 3, critic: async () => flawed(), repair
+    })
+
+    expect(repair).toHaveBeenCalledTimes(2)
+    expect(result.stopReason).toBe('repair-failed')
+    expect(result.repairs).toBe(0)
+    expect(result.unresolvedIssues.some(i => i.problem.includes('输出被截断'))).toBe(true)
+  })
+
+  it('拷问官调用失败不占修订预算——失败轮之后仍能修订（v47 根因）', async () => {
+    const invalid: GrillAssessment = { ok: false, valid: false, issues: [], error: '拷问官输出不可解析' }
+    const critic = vi.fn()
+      .mockResolvedValueOnce(invalid)
+      .mockResolvedValueOnce(invalid)
+      .mockResolvedValueOnce(flawed())
+      .mockResolvedValueOnce(clean())
+    const repair = vi.fn(async () => '修订稿')
+
+    const result = await runGrillLoop({ initial: '首稿', maxRounds: 3, critic, repair })
+
+    // 旧实现：三轮全被无效复核吃掉，第三轮拿到发现却 round===maxRounds 直接返回，repairs=0
+    expect(result.repairs).toBe(1)
+    expect(result.converged).toBe(true)
+  })
+
+  it('拷问官连续失败超出重试预算才判 critic-failed', async () => {
+    const invalid: GrillAssessment = { ok: false, valid: false, issues: [], error: '拷问官输出不可解析' }
+    const critic = vi.fn(async () => invalid)
+    const result = await runGrillLoop({
+      initial: '首稿', maxRounds: 2, critic, repair: async () => '修订稿'
+    })
+
+    expect(result.stopReason).toBe('critic-failed')
+    expect(result.repairs).toBe(0)
+    // 不许无限重试烧钱
+    expect(critic.mock.calls.length).toBeLessThanOrEqual(6)
+  })
+
+  it('最后一轮是终验轮：拿到发现也不再修订（保持既有语义）', async () => {
+    const critic = vi.fn()
+      .mockResolvedValueOnce(flawed())
+      .mockResolvedValueOnce(flawed())
+    const repair = vi.fn(async () => '修订稿')
+
+    const result = await runGrillLoop({ initial: '首稿', maxRounds: 2, critic, repair })
+
+    expect(repair).toHaveBeenCalledTimes(1)
+    expect(result.stopReason).toBe('max-rounds')
+  })
+})

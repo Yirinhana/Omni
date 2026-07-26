@@ -67,6 +67,8 @@ export interface GrillLoopOptions<T> {
   repair: (artifact: T, context: GrillRepairContext) => Promise<T>
   onAssessment?: (round: GrillRound, maxRounds: number) => void
   onRepairStart?: (context: GrillRepairContext) => void
+  /** 拷问官无效输出的重试预算（不占修订轮次），默认 2 */
+  maxCriticRetries?: number
 }
 
 function compact(value: unknown, max = 280): string {
@@ -173,17 +175,27 @@ function executionIssue(problem: string, fix: string): GrillIssue {
   return { severity: '高', branch: '拷问执行', where: '质量门', problem: compact(problem), fix }
 }
 
+/** 构建者修订调用的重试次数（v46：canon 修订=整份重新生成，一次截断就把闭环判死）。 */
+const REPAIR_ATTEMPTS = 2
+/** 拷问官无效输出的重试预算，不占修订轮次（v47：3 轮里 2 轮废在无效复核上，一次修订都没跑）。 */
+const DEFAULT_CRITIC_RETRIES = 2
+
 export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<GrillLoopResult<T>> {
   const maxRounds = Math.max(1, Math.floor(options.maxRounds))
+  const maxCriticRetries = options.maxCriticRetries ?? DEFAULT_CRITIC_RETRIES
   const rounds: GrillRound[] = []
   let artifact = options.initial
   let repairs = 0
   let authorDecisions: AuthorDecision[] = []
+  let criticRetries = 0
+  // 轮次只在"拿到有效复核"时推进——无效复核走独立重试预算，不许吃掉修订机会
+  let round = 0
 
-  for (let round = 1; round <= maxRounds; round++) {
+  while (round < maxRounds) {
+    const attemptRound = round + 1
     let assessment: GrillAssessment
     try {
-      assessment = await options.critic(artifact, round)
+      assessment = await options.critic(artifact, attemptRound)
     } catch (error) {
       assessment = {
         ok: false,
@@ -197,14 +209,37 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
     if (assessment.valid) authorDecisions = [...(assessment.authorDecisions || [])]
 
     const record: GrillRound = {
-      round,
+      round: attemptRound,
       assessment,
       highRiskCount: assessment.issues.filter(isHighRiskIssue).length
     }
     rounds.push(record)
     options.onAssessment?.(record, maxRounds)
 
-    if (assessment.valid && assessment.ok && assessment.issues.length === 0) {
+    // 无效复核对构建者没有可执行发现，重试复核而不是让它盲修；也不推进轮次。
+    if (!assessment.valid) {
+      criticRetries++
+      if (criticRetries <= maxCriticRetries) continue
+      const unresolvedIssues = [executionIssue(
+        assessment.error || '拷问官连续未产出可验证结果',
+        '检查模型调用与输出格式后重新运行质量门'
+      )]
+      return {
+        artifact,
+        converged: false,
+        exhausted: true,
+        rounds,
+        repairs,
+        stopReason: 'critic-failed',
+        unresolvedIssues,
+        unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length,
+        authorDecisions
+      }
+    }
+
+    round++
+
+    if (assessment.ok && assessment.issues.length === 0) {
       return {
         artifact,
         converged: true,
@@ -218,39 +253,45 @@ export async function runGrillLoop<T>(options: GrillLoopOptions<T>): Promise<Gri
       }
     }
 
+    // 末轮是终验轮：只复核不再修订（保持既有语义）
     if (round === maxRounds) {
-      const unresolvedIssues = assessment.valid
-        ? assessment.issues
-        : [executionIssue(assessment.error || '拷问官连续未产出可验证结果', '检查模型调用与输出格式后重新运行质量门')]
+      const unresolvedIssues = assessment.issues
       return {
         artifact,
         converged: false,
         exhausted: true,
         rounds,
         repairs,
-        stopReason: assessment.valid ? 'max-rounds' : 'critic-failed',
+        stopReason: 'max-rounds',
         unresolvedIssues,
         unresolvedHighCount: unresolvedIssues.filter(isHighRiskIssue).length,
         authorDecisions
       }
     }
 
-    // A failed critic has no actionable findings for the builder. Retry the critic
-    // against the unchanged artifact instead of asking the builder to repair blind.
-    if (!assessment.valid) continue
-
     const summary = buildRepairSummary(round, assessment.issues)
     record.repairSummary = summary
     const context: GrillRepairContext = { round, issues: assessment.issues, summary }
     options.onRepairStart?.(context)
-    try {
-      artifact = await options.repair(artifact, context)
-      repairs += 1
-      // 工件已变化，上一稿的作者取舍可能失效；只信下一轮有效复核重新给出的列表。
-      authorDecisions = []
-    } catch (error) {
+    // 修订带重试：canon 的"修订"其实是整份重新生成，截断/解析失败是常态而非绝症
+    // （v46 实测：第 1 轮修订因"核心层输出被截断 17574 字"直接把整个闭环判死，repairs=0）
+    let repairError: unknown = null
+    let repaired = false
+    for (let attempt = 1; attempt <= REPAIR_ATTEMPTS; attempt++) {
+      try {
+        artifact = await options.repair(artifact, context)
+        repairs += 1
+        // 工件已变化，上一稿的作者取舍可能失效；只信下一轮有效复核重新给出的列表。
+        authorDecisions = []
+        repaired = true
+        break
+      } catch (error) {
+        repairError = error
+      }
+    }
+    if (!repaired) {
       const failure = executionIssue(
-        `第 ${round} 轮构建者修订失败：${error instanceof Error ? error.message : String(error)}`,
+        `第 ${round} 轮构建者修订失败（已重试 ${REPAIR_ATTEMPTS} 次）：${repairError instanceof Error ? repairError.message : String(repairError)}`,
         '保留当前工件并停靠，修复构建调用后重新发起修订'
       )
       const unresolvedIssues = [...assessment.issues, failure]
