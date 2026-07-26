@@ -35,7 +35,7 @@ const ALWAYS: readonly string[] = [
 const NEEDS_BOOK: readonly string[] = [
   'pause_pipeline', 'resume_pipeline', 'cancel_pipeline',
   'inject_viewpoint', 'remove_viewpoint',
-  'update_canon', 'update_volume_outline', 'set_volume_review', 'set_chapter_review',
+  'update_canon', 'update_volume_outline', 'set_volume_review', 'set_chapter_review', 'set_chapter_outline_review',
   'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop',
   'archive_book', 'package_book', 'kb_push', 'author_setting'
 ]

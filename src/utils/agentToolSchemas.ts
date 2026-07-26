@@ -230,6 +230,11 @@ export const AGENT_TOOL_SCHEMAS: AgentToolSchema[] = [
     },
     required: ['steps']
   }),
+  tool('set_chapter_outline_review', '开/关章纲停靠：开了以后每卷章纲展开完就停车，正文一个字都不写（用户说"先只出章纲""大纲我要先看"时用）。', {
+    type: 'object',
+    properties: { enabled: { type: 'boolean' } },
+    required: ['enabled']
+  }),
   tool('set_chapter_review', '开/关逐章停靠（默认关，用户明说"每章都给我看看"才开）。', {
     type: 'object',
     properties: { enabled: { type: 'boolean' } },

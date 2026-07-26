@@ -12,9 +12,11 @@ export interface ApprovalGates {
   reviewCanon: boolean
   volumeReview: boolean
   chapterReview: boolean
+  /** 章纲展开后停靠（G14 第三项：让"只出章纲不写正文"成为可能） */
+  chapterOutlineReview: boolean
 }
 
-const GATES_OFF: ApprovalGates = { reviewCanon: false, volumeReview: false, chapterReview: false }
+const GATES_OFF: ApprovalGates = { reviewCanon: false, volumeReview: false, chapterReview: false, chapterOutlineReview: false }
 
 export interface ApprovalModeSwitch {
   from: ApprovalMode
@@ -60,6 +62,7 @@ export function resolveAutoReleaseAction(phase: string): AutoReleaseAction | nul
     case 'awaiting-bible-review':
     case 'awaiting-outline-review':
     case 'awaiting-chapter-review':
+    case 'awaiting-chapter-outline-review':
       return 'resume'
     default: return null
   }

@@ -193,6 +193,7 @@ export type AutoPhase =
   | 'awaiting-bible-review'   // ★ 逐步审批：设定圣经出稿等用户过目
   | 'awaiting-outline-review' // ★ 逐步审批：大纲/卷纲出稿等用户过目
   | 'awaiting-chapter-review' // ★ 逐章停靠（chapterReview 开关打开时，每章写完等用户放行）
+  | 'awaiting-chapter-outline-review' // ★ 章纲停靠（G14 第三项：章纲展开后停，让"只出章纲不写正文"可行）
   | 'awaiting-agent-step'   // ★ 砚秋驾驶模式：大方向工件（圣经/canon/大纲）出稿，等她 advance_pipeline
   | 'planning-outline'    // 短篇：flat outline；长篇：卷纲
   | 'expanding-volume'    // ★ 长篇专用：展开当前卷的章纲
@@ -365,6 +366,7 @@ export interface AutoNovelState {
   approvalMode: 'step' | 'auto' | 'discuss'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动, discuss=只读讨论(她只聊不动手，gate 视同 step)
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
+  chapterOutlineReview: boolean  // 章纲停靠开关：默认关；开了以后每卷章纲展开完就停，正文不动
   /** 进完全访问前备份的三个停靠开关；切回逐步审批时按它恢复（G14 bug ②）。 */
   stepGates?: ApprovalGates
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
@@ -427,6 +429,7 @@ function createInitialState(): AutoNovelState {
     volumePlotLineAudits: [],
     emotionAudits: [],
     consistencyAudits: [],
+    chapterOutlineReview: false,
     grillReports: {},
     skillTelemetry: createSkillTelemetry(),
     skillReport: null,
@@ -532,6 +535,7 @@ async function loadPersistedState() {
       volumePlotLineAudits: Array.isArray(parsed.volumePlotLineAudits) ? parsed.volumePlotLineAudits : [],
       emotionAudits: Array.isArray(parsed.emotionAudits) ? parsed.emotionAudits : [],
       consistencyAudits: Array.isArray(parsed.consistencyAudits) ? parsed.consistencyAudits : [],
+      chapterOutlineReview: parsed.chapterOutlineReview === true,
       arena: parsed.arena && typeof parsed.arena === 'object' ? parsed.arena : null,
       grillReports: parsed.grillReports && typeof parsed.grillReports === 'object' ? parsed.grillReports : {},
       skillTelemetry: normalizeSkillTelemetry(parsed.skillTelemetry),
@@ -3450,6 +3454,14 @@ async function runPipeline() {
             )
             await persistState()
             pushLog(`第 ${loc.volumeIndex + 1} 卷章纲展开完成：${expanded.length} 章`)
+            // G14 第三项：章纲停靠——开了这个开关就停在这里，正文一个字都不写
+            if (state.value.chapterOutlineReview && state.value.approvalMode !== 'auto') {
+              state.value.phase = 'awaiting-chapter-outline-review'
+              await persistState()
+              pushLog(`第 ${loc.volumeIndex + 1} 卷章纲已出，等公子过目后再动正文`)
+              running.value = false
+              return
+            }
           } catch (e: any) {
             if (stale()) return
             const msg = e?.message || String(e)
@@ -3899,7 +3911,7 @@ export function useAutoNovel() {
     // 老条件会让错误卡上的"继续"按钮渲染出来但点了没反应（黑盒实测的死按钮）
     ((state.value.phase === 'error' || state.value.phase === 'insufficient-balance')
       && !!state.value.seed) ||
-    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review', 'awaiting-agent-step', 'awaiting-arena-choice'].includes(state.value.phase) && !!state.value.seed) ||
+    (['awaiting-volume-review', 'awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review', 'awaiting-chapter-outline-review', 'awaiting-agent-step', 'awaiting-arena-choice'].includes(state.value.phase) && !!state.value.seed) ||
     // "停止"会落到 idle：只要还有已写章节就必须能续跑，否则起手表单只剩
     // "开始生成"，一点就覆盖（用户误点停止后差点丢 155 万字的根因）
     (state.value.phase === 'idle' && state.value.chapters.length > 0 && !!state.value.seed)
@@ -4153,6 +4165,13 @@ export function useAutoNovel() {
     void runPipeline()
   }
 
+  /** 章纲停靠开关：开了以后每卷章纲展开完就停，正文不动（"只出章纲"用）。 */
+  async function setChapterOutlineReview(enabled: boolean) {
+    state.value.chapterOutlineReview = enabled
+    await persistState()
+    pushLog(enabled ? '章纲停靠已开启：每卷章纲出稿后停车等放行' : '章纲停靠已关闭')
+  }
+
   async function setVolumeReview(enabled: boolean) {
     state.value.volumeReview = enabled
     await persistState()
@@ -4179,13 +4198,15 @@ export function useAutoNovel() {
       gates: {
         reviewCanon: state.value.reviewCanon,
         volumeReview: state.value.volumeReview,
-        chapterReview: state.value.chapterReview
+        chapterReview: state.value.chapterReview,
+        chapterOutlineReview: state.value.chapterOutlineReview
       },
       savedGates: state.value.stepGates
     })
     state.value.reviewCanon = plan.gates.reviewCanon
     state.value.volumeReview = plan.gates.volumeReview
     state.value.chapterReview = plan.gates.chapterReview
+    state.value.chapterOutlineReview = plan.gates.chapterOutlineReview
     state.value.stepGates = plan.savedGates
     if (mode === 'auto') {
       for (const scope of ['canon', 'outline'] as const) {
@@ -4417,6 +4438,7 @@ export function useAutoNovel() {
     applyChapterDraft,
     approveVolume,
     setVolumeReview,
+    setChapterOutlineReview,
     setChapterReview,
     setApprovalMode,
     resolveGrillDecisions,

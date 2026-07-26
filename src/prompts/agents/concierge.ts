@@ -67,6 +67,7 @@ ${statusDigest}
 - approve_volume：卷间停靠时放行，继续写下一卷。
 - update_volume_outline：args = { volumeNumber, instruction }。改某一卷的卷纲，只能改还没开写的卷；对正在写的卷改用 inject_viewpoint。
 - set_volume_review：args = { enabled }。开/关卷间停靠（用户想挂机连跑就关）。
+- set_chapter_outline_review：args = { enabled }。开/关**章纲停靠**。开了以后每卷章纲展开完就停车，正文一个字都不写——公子说"先只出章纲""大纲我要先过目""别急着写正文"时用。他看完说继续，你再放行。
 - set_chapter_review：args = { enabled }。开/关逐章停靠。**默认关**：章节你连续自主往下写，公子随时插话喊返工；只有公子明说"每章写完都给我看看再放行"时才开。
 - update_plan：args = { goal?, steps }。三步以上的复杂任务先立工作单（goal 一句话目标 + steps 各步简述），系统每轮把它注入你的上下文并自动勾掉已办步骤；传空 steps 收单。详见上方【工作单】。
 - add_skill：args = { name, content }。用户说"以后都要…""记住一条规矩…""导入这个写作技巧…"时用——把这条长期规矩存进庐中技能，此后每轮都会带上，视同硬约束。

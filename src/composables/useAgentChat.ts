@@ -472,7 +472,7 @@ pause_pipeline{} 暂停 | resume_pipeline{} 继续 | cancel_pipeline{} 停止本
 inject_viewpoint{text,scope:chapter/volume/global} 注入剧情观点 | remove_viewpoint{id} 撤销观点
 author_setting{setting?|fromUserMessage?} 定稿散文设定 | update_canon{instruction} 改故事圣经 | update_volume_outline{volumeNumber,instruction} 改卷纲
 web_search{query} 联网搜索 | web_fetch{url} 读网页 | export_book{id?} 导出txt | delete_book{id} 删书 | archive_book{} 归档当前书 | rename_book{title,id?} 改书名
-set_approval_mode{mode:step/auto} 权限 | set_volume_review{enabled} 卷间停靠 | set_chapter_review{enabled} 逐章停靠
+set_approval_mode{mode:step/auto} 权限 | set_volume_review{enabled} 卷间停靠 | set_chapter_review{enabled} 逐章停靠 | set_chapter_outline_review{enabled} 章纲停靠
 add_skill{name,content} 录技能 | remove_skill{id} | toggle_skill{id,enabled} | update_plan{goal,steps[]} 立工作单
 import_style{path} 导入文风 | import_skill{path,name?} 导入技能文件 | navigate_view{view:reader/refinery/health/config/settings} 引路
 update_role_config{role,provider?,model?,temperature?,maxTokens?} 换模型 | switch_profile{profile} 切记忆档案`
@@ -1044,6 +1044,7 @@ const ACTION_TOUCHED_FILES: Partial<Record<string, string[]>> = {
   update_volume_outline: ['auto_novel_state.json'],
   set_volume_review: ['auto_novel_state.json'],
   set_chapter_review: ['auto_novel_state.json'],
+  set_chapter_outline_review: ['auto_novel_state.json'],
   update_plan: [],
   add_skill: ['agent_skills.json'],
   propose_skill_revision: ['agent_skills.json'],
@@ -1099,6 +1100,7 @@ export function humanizeToolName(name: string, args?: Record<string, unknown>): 
     case 'update_volume_outline': return `修改第 ${a.volumeNumber ?? '?'} 卷卷纲`
     case 'set_volume_review': return a.enabled ? '开启卷间停靠' : '关闭卷间停靠'
     case 'set_chapter_review': return a.enabled ? '开启逐章停靠' : '关闭逐章停靠'
+    case 'set_chapter_outline_review': return a.enabled ? '开启章纲停靠' : '关闭章纲停靠'
     case 'update_plan': return Array.isArray(a.steps) && a.steps.length ? `立下工作单（${a.steps.length} 步）` : '收起工作单'
     case 'add_skill': return `录入庐规「${String(a.name ?? '')}」`
     case 'propose_skill_revision': return `技能修订提案「${String(a.name ?? '')}」`
@@ -1310,6 +1312,9 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     case 'set_chapter_review':
       await ctl.setChapterReview(Boolean(a.enabled))
       return { observation: a.enabled ? '逐章停靠检阅已开启：此后每章写完都停下等公子过目' : '逐章停靠检阅已关闭：小女子连续往下写，公子随时插话喊返工即可' }
+    case 'set_chapter_outline_review':
+      await ctl.setChapterOutlineReview(Boolean(a.enabled))
+      return { observation: a.enabled ? '章纲停靠已开启：此后每卷章纲展开完就停车，正文一个字都不动，等公子过目' : '章纲停靠已关闭：章纲出稿后直接接着写正文' }
     case 'update_plan': {
       const steps = Array.isArray(a.steps) ? a.steps as string[] : []
       if (!steps.length) {

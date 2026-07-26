@@ -7,8 +7,8 @@ import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } 
  * ② step→auto→step 往返后三个停靠开关被永久清 false 不恢复 → 卷间/逐章停靠静默丢失。
  */
 
-const allOn: ApprovalGates = { reviewCanon: true, volumeReview: true, chapterReview: true }
-const allOff: ApprovalGates = { reviewCanon: false, volumeReview: false, chapterReview: false }
+const allOn: ApprovalGates = { reviewCanon: true, volumeReview: true, chapterReview: true, chapterOutlineReview: true }
+const allOff: ApprovalGates = { reviewCanon: false, volumeReview: false, chapterReview: false, chapterOutlineReview: false }
 
 describe('planApprovalModeSwitch', () => {
   it('切完全访问：三闸清零，原值先备份', () => {
@@ -24,7 +24,7 @@ describe('planApprovalModeSwitch', () => {
   })
 
   it('往返一圈后停靠开关回到原样（这是 bug ② 的回归线）', () => {
-    const gates: ApprovalGates = { reviewCanon: true, volumeReview: true, chapterReview: false }
+    const gates: ApprovalGates = { reviewCanon: true, volumeReview: true, chapterReview: false, chapterOutlineReview: true }
     const toAuto = planApprovalModeSwitch({ from: 'step', to: 'auto', gates, savedGates: undefined })
     const backToStep = planApprovalModeSwitch({ from: 'auto', to: 'step', gates: toAuto.gates, savedGates: toAuto.savedGates })
     expect(backToStep.gates).toEqual(gates)
@@ -82,6 +82,10 @@ describe('resolveAutoReleaseAction', () => {
     expect(resolveAutoReleaseAction('awaiting-bible-review')).toBe('resume')
     expect(resolveAutoReleaseAction('awaiting-outline-review')).toBe('resume')
     expect(resolveAutoReleaseAction('awaiting-chapter-review')).toBe('resume')
+  })
+
+  it('章纲停靠 → 续跑（G14 第三项）', () => {
+    expect(resolveAutoReleaseAction('awaiting-chapter-outline-review')).toBe('resume')
   })
 
   it('正在写作时无需放行', () => {

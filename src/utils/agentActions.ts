@@ -44,6 +44,7 @@ export type AgentActionName =
   | 'set_approval_mode'
   | 'update_plan'
   | 'set_chapter_review'
+  | 'set_chapter_outline_review'
   | 'draw_chapter'
   | 'rewrite_chapter'
   | 'undo_chapter'
@@ -68,7 +69,7 @@ export const ACTION_NAMES: readonly string[] = [
   'approve_volume', 'update_volume_outline', 'set_volume_review',
   'add_skill', 'propose_skill_revision', 'list_tasks', 'switch_book', 'reverse_import', 'schedule_task', 'list_schedules', 'cancel_schedule', 'remove_skill', 'toggle_skill', 'update_role_config', 'delete_book',
   'export_book', 'navigate_view', 'read_chapter', 'remember', 'forget', 'switch_profile',
-  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop', 'dispatch_subagent'
+  'archive_book', 'set_approval_mode', 'update_plan', 'set_chapter_review', 'set_chapter_outline_review', 'draw_chapter', 'rewrite_chapter', 'undo_chapter', 'package_book', 'rename_book', 'web_search', 'web_fetch', 'import_style', 'import_skill', 'kb_push', 'kb_pull', 'foreshadow_add', 'foreshadow_payoff', 'foreshadow_drop', 'dispatch_subagent'
 ]
 
 /** 只在用户明确要求“生成包装资产”时兜底调用 package_book，查看/询问不会触发写入。 */
@@ -242,6 +243,8 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       return validatePlanArgs(args.goal, args.steps)
     case 'set_chapter_review':
       return typeof args.enabled === 'boolean' ? null : 'set_chapter_review 的 enabled 必须是布尔值'
+    case 'set_chapter_outline_review':
+      return typeof args.enabled === 'boolean' ? null : 'set_chapter_outline_review 的 enabled 必须是布尔值'
     case 'set_volume_review':
       return typeof args.enabled === 'boolean' ? null : 'set_volume_review 的 enabled 必须是布尔值'
     case 'add_skill': {
