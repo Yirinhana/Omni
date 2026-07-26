@@ -32,6 +32,19 @@ describe('fixParagraphStyle', () => {
     expect(fixed).toContain('他抬头，天亮了')
   })
 
+  it('独立分隔符行只留第一处，其余整行删除（真机 v42：58 处/15 章）', () => {
+    const body = '甲段。\n---\n乙段。\n---\n丙段。\n———\n丁段。'
+    const { fixed, separatorLinesRemoved } = fixParagraphStyle(body)
+    expect(separatorLinesRemoved).toBe(2)
+    expect(fixed).toBe('甲段。\n---\n乙段。\n丙段。\n丁段。')
+  })
+
+  it('保留的分隔符行不被破折号限量逗号化', () => {
+    const body = '甲段。\n————\n乙段——丙段——丁段——戊段。'
+    const { fixed } = fixParagraphStyle(body)
+    expect(fixed).toContain('————')
+  })
+
   it('幂等：校正后的文本再过一遍不再变化', () => {
     const body = '陈炬握紧刀柄。他盯着黑处。\n「走。」他说。\n他愣住——刀落了。'
     const once = fixParagraphStyle(body).fixed
@@ -48,6 +61,11 @@ describe('checkParagraphStyle', () => {
     const warnings = checkParagraphStyle('甲说了话。乙动了手。\n他愣住——刀落。她转身——风起。他抬头——天亮。')
     expect(warnings.some(w => w.includes('多个句号'))).toBe(true)
     expect(warnings.some(w => w.includes('破折号 3 处'))).toBe(true)
+  })
+
+  it('报独立分隔符行超限', () => {
+    const warnings = checkParagraphStyle('甲段。\n---\n乙段。\n---\n丙段。')
+    expect(warnings.some(w => w.includes('独立分隔符行 2 处'))).toBe(true)
   })
 
   it('合格文本零警告', () => {

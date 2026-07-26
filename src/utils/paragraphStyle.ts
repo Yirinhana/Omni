@@ -16,6 +16,11 @@ function hasEmbeddedQuote(line: string): boolean {
 /** 破折号每章保留上限（与 chronicler prompt "全章最多 2 处"一致） */
 export const EM_DASH_KEEP = 2
 
+/** 独立分隔符行（---/———/……/****）：prompt 规则每章最多 1 处（视角切换/重大时空跳跃专用）。
+ *  真机 v42：模型当场景切换万金油用（58 处/15 章，密度 3.3%，超参考上限 10 倍）。 */
+export const SEPARATOR_LINE_KEEP = 1
+const SEPARATOR_LINE_RE = /^(?:[*＊]{3,}|[-—_=~·•]{3,}|…{2,})$/
+
 export interface ParagraphStyleFix {
   fixed: string
   /** 被拆开的多句号叙述段数量 */
@@ -24,6 +29,8 @@ export interface ParagraphStyleFix {
   extraParagraphs: number
   /** 被替换成逗号的破折号处数 */
   dashesRemoved: number
+  /** 被删除的超额独立分隔符行数 */
+  separatorLinesRemoved: number
 }
 
 /**
@@ -53,17 +60,39 @@ export function fixParagraphStyle(body: string): ParagraphStyleFix {
       out.push(rawLine)
     }
   }
-  let fixed = out.join('\n')
-  // 破折号限量：保留前 EM_DASH_KEEP 处，超出的换成逗号
+  // 独立分隔符行限量：只留第一处，其余整行删除（分隔符行不是句子，不许逗号化）。
+  // 被保留的那一行跳过后续破折号限量（它是分隔符不是破折号用法）。
+  let sepSeen = 0
+  let separatorLinesRemoved = 0
+  const kept: string[] = []
+  let keptSeparatorLine: string | null = null
+  for (const line of out) {
+    const compact = line.trim().replace(/\s+/g, '')
+    if (compact && SEPARATOR_LINE_RE.test(compact)) {
+      sepSeen++
+      if (sepSeen <= SEPARATOR_LINE_KEEP) {
+        kept.push(line)
+        keptSeparatorLine = line
+      } else {
+        separatorLinesRemoved++
+      }
+      continue
+    }
+    kept.push(line)
+  }
+  // 破折号限量：保留前 EM_DASH_KEEP 处，超出的换成逗号（保留的分隔符行不参与）
   let dashSeen = 0
   let dashesRemoved = 0
-  fixed = fixed.replace(/——/g, () => {
-    dashSeen++
-    if (dashSeen <= EM_DASH_KEEP) return '——'
-    dashesRemoved++
-    return '，'
-  })
-  return { fixed, splitParagraphs, extraParagraphs, dashesRemoved }
+  const fixed = kept.map(line => {
+    if (keptSeparatorLine !== null && line === keptSeparatorLine) return line
+    return line.replace(/——/g, () => {
+      dashSeen++
+      if (dashSeen <= EM_DASH_KEEP) return '——'
+      dashesRemoved++
+      return '，'
+    })
+  }).join('\n')
+  return { fixed, splitParagraphs, extraParagraphs, dashesRemoved, separatorLinesRemoved }
 }
 
 /** 只查不改（红标文案）：多句号叙述段与破折号超限。 */
@@ -75,5 +104,7 @@ export function checkParagraphStyle(body: string): string[] {
   if (multi.length) warnings.push(`${multi.length} 个叙述段含多个句号（一段只许收一个句号）`)
   const dashes = (body.match(/——/g) || []).length
   if (dashes > EM_DASH_KEEP) warnings.push(`破折号 ${dashes} 处（全章最多 ${EM_DASH_KEEP} 处）`)
+  const sepLines = lines.filter(l => SEPARATOR_LINE_RE.test(l.replace(/\s+/g, ''))).length
+  if (sepLines > SEPARATOR_LINE_KEEP) warnings.push(`独立分隔符行 ${sepLines} 处（每章最多 ${SEPARATOR_LINE_KEEP} 处）`)
   return warnings
 }

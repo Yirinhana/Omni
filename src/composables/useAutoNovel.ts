@@ -3327,9 +3327,9 @@ async function runPipeline() {
           // 段落文风确定性校正（公子实测 v39：prompt 里"一段一个句号/破折号≤2"没有牙齿，
           // 史官不当回事——学 canonGuard，写完直接程序拆段、限量破折号，日志留痕）
           const styleFix = fixParagraphStyle(candidate.body)
-          if (styleFix.splitParagraphs || styleFix.dashesRemoved) {
+          if (styleFix.splitParagraphs || styleFix.dashesRemoved || styleFix.separatorLinesRemoved) {
             candidate.body = styleFix.fixed
-            pushLog(`段落文风校正第 ${i + 1} 章：拆多句号叙述段 ${styleFix.splitParagraphs} 处（+${styleFix.extraParagraphs} 段）、破折号限量替换 ${styleFix.dashesRemoved} 处`)
+            pushLog(`段落文风校正第 ${i + 1} 章：拆多句号叙述段 ${styleFix.splitParagraphs} 处（+${styleFix.extraParagraphs} 段）、破折号限量替换 ${styleFix.dashesRemoved} 处、删超额分隔符行 ${styleFix.separatorLinesRemoved} 行`)
           }
           candidate = await enforceChapterMotivation(
             candidate,
@@ -3346,9 +3346,9 @@ async function runPipeline() {
           // 动机返工稿要再过一遍段落文风校正（真机 v42：返工重写的正文绕过 fixParagraphStyle，
           // 分隔符密度不降反升 0.0215→0.0328——返工稿才是破折号大户）
           const styleReFix = fixParagraphStyle(candidate.body)
-          if (styleReFix.splitParagraphs || styleReFix.dashesRemoved) {
+          if (styleReFix.splitParagraphs || styleReFix.dashesRemoved || styleReFix.separatorLinesRemoved) {
             candidate.body = styleReFix.fixed
-            pushLog(`段落文风校正（返工稿）第 ${i + 1} 章：拆多句号叙述段 ${styleReFix.splitParagraphs} 处、破折号限量替换 ${styleReFix.dashesRemoved} 处`)
+            pushLog(`段落文风校正（返工稿）第 ${i + 1} 章：拆多句号叙述段 ${styleReFix.splitParagraphs} 处、破折号限量替换 ${styleReFix.dashesRemoved} 处、删超额分隔符行 ${styleReFix.separatorLinesRemoved} 行`)
           }
           // G7.6 期2：情绪节奏红线（连续 800 字无情绪转折，程序弱信号，只红标不杀书）
           const flatlines = checkEmotionFlatlines(candidate.body)
