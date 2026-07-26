@@ -7,14 +7,14 @@
 
 NovGen（听雪庐）：Windows 桌面应用（Tauri+Vue），主理人"砚秋"是自主 agent，
 目标产品形态 = 网文界的 Claude Code/Codex——自主规划、自主写书、指挥子代理。
-仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.28.0）。
+仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.30.0）。
 
 ## 1. 硬规矩（违反即返工）
 
 1. **任何代码修改前后都 git 提交并走 `node scripts/bump-version.mjs <major|minor|patch> "说明"`**
    （语义化版本+自动打 tag vX.Y.Z；不许手改 Cargo.toml 版本号；push 必须用户明说）。
 2. 验证基线：`node_modules/.bin/vue-tsc.cmd --noEmit` 零错误 + `node_modules/.bin/vitest.cmd run` 全绿
-   （当前 80 文件 818 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
+   （当前 83 文件 843 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
 3. **truth 与 mask.readerBlind 永不进史官（写正文模型）上下文**——明暗线红线。
 4. 真机验证：前端改动必须 `vite build && cargo build --release` 并重启
    `src-tauri/target/release/novgen.exe`（release 嵌 dist；exe 压缩资产，grep 二进制验不了版本）。

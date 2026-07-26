@@ -152,6 +152,30 @@
   模式层（v0.29.0 语料 DNA）+ 分隔符行限量（v0.29.2）是本轮拉升主力。
   脚本验收 JSON 里仍有未过项（与目标四线无关，记入后续）：章长硬区间个别章超标、
   明暗线核销台账结构性细节、种子硬约束逐字保留校验——归 G7.6 期3/明暗线期 4 候选。
+- **⚡ 交接给 Codex（2026-07-26 晚，Kimi 额度尽）**：
+  **正在跑**：v45 验证轮（后台任务 bash-k87jkd0q，工作区 `D:/Omni-Factory/novgen-g5-test-workspace-v45`，
+  日志 `scratchpad/g5-test-v45.log`，巡检闹钟 id `7ac36ec1` 每 12 分钟——CronList 可见）。
+  v45 验收三件事：① 校雠官（v0.30.0 新闸 consistencyAudit）抓矛盾的命中率/误报率；
+  ② 逗号结尾段是否绝迹（v0.29.4：句尾——应换成省略号；扫阅读稿正则 `，$` 计数，v44 是 13 处）；
+  ③ 情绪核销覆盖率保持 ≥80%（v44 是 93.3%）。
+  **v45 完本后动作**：读 `books/<id>/skill_report.json`（含新闸 consistencyAuditClean）→
+  扫阅读稿逗号结尾段 → 读数归档进本节 → 达标则本批闭环，不达标继续修。
+  **最近三个版本**：v0.29.4 句尾破折号→省略号（公子实测 v44 十三处逗号结尾段）；
+  v0.30.0 章级一致性审计（校雠官：物件状态/性质/时间线/已知信息/断档复读五类，
+  两句正文原句作证走 evidenceMatch 骨架三级，高危带证返工一次不杀书）；
+  此前 v44 四线全过（风格 64/核销 93.3%/declared>0/分隔符 0.0087，读数见下文）。
+  **下一步优先级**：v45 验证 → G7.6 期3（核销不兑现→触发返工/beat 字数偏差/信息密度闸/章末钩校验）
+  → G8 期3 多书真并发（唯一大件，设计稿 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md`）
+  → 明暗线期 4 候选（核销 missed→自动补写）。
+  **坑位备忘（都是实测踩过）**：
+  ① useAutoNovel.ts/useAgentChat.ts 混合行尾，Edit 常失败——一律 python 补丁（断言 count==1）；
+  ② Bash heredoc 会吃反斜杠转义——补丁脚本用 Write 写文件再跑，TS 里换行用 String.fromCharCode(10)；
+  ③ 真机验证必须 vite build + cargo build --release + 重启 exe（release 嵌 dist）；
+  ④ CDP 测试脚本 `scratchpad/cdp-g5-15-chapter-test.mjs`：env NOVGEN_RUN_LABEL/NOVGEN_TEST_ROOT，
+  WATCH_ONLY=1 纯盯盘，readState 已修（读 books/<id>/，根目录 state 不刷新）；
+  ⑤ 目标计时器比墙钟快——判断"卡死"前先跑 `date` 对表；
+  ⑥ git 规矩：conventional 前缀+中文+尾行 Co-Authored-By: Kimi Code <noreply@moonshot.cn>，
+  版本只走 `node scripts/bump-version.mjs <major|minor|patch> "说明"`（自动 commit+tag），push 必须公子明说。
 - **当前待办（最新，对齐 GOAL.md，2026-07-26 更新）**：核心清单已基本清完——G1-G5/G6/G7/G7.5（期1-3）/
   G7.6（期1-2）/G7.7（两期）/G7.9/G8（期1-2）/G10（含逆向导入 v0.23.0）/G11（三期）/G12/G13 全落。
   **唯一剩的大件：G8 期3 多书真并发**（两条管线同时跑+并发闸≤2，设计稿在
