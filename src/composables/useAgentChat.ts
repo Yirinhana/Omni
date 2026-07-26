@@ -19,6 +19,7 @@ import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
 import { estimateContextUsage } from '@/utils/contextBudget'
 import { planHistoryCompression, promptWindowStart } from '@/utils/historyWindow'
 import { toProviderMessages, type ProviderMessage } from '@/utils/providerHistory'
+import { nextExternalAllowlist } from '@/utils/externalAllowlist'
 import {
   looksLikeHasMoreWork,
   isCeremonyReply,
@@ -414,17 +415,6 @@ function humanizeApiError(raw: string, kind: string): string {
   if (kind === 'auth') return 'API 密钥无效，请检查设置'
   // 截断过长的原始信息，只保留前 100 字
   return msg.length > 100 ? msg.slice(0, 100) + '…' : msg
-}
-
-/** 从工具观察结果中提取 URL 列表，用于外部策略白名单。 */
-function extractUrlsFromObservation(obs: string): string[] {
-  const urls: string[] = []
-  const urlRe = /https?:\/\/[^\s，。！？）》\]）]+/g
-  let m: RegExpExecArray | null
-  while ((m = urlRe.exec(obs)) !== null) {
-    urls.push(m[0].replace(/[.,;:!?)]+$/, ''))
-  }
-  return [...new Set(urls)]
 }
 
 /** 用户消息里的行动动词：命中即视为行动指令（事前提醒 + 事后督促共用）。 */
@@ -987,9 +977,15 @@ async function runAgentTurn(
     // followUp 类工具：用结果作为下轮 observation 继续
     if (outcome.followUp && outcome.observation) {
       currentObservation = outcome.observation
+      // 白名单累积而非覆盖：读第一篇失败不该把其余搜索结果一起锁死（v47 实测）。
+      // 且只有搜索能扩充——fetch 回来的页面正文不许自己往白名单里塞地址。
       externalPolicy = outcome.external
         ? {
-            allowedFetchUrls: extractUrlsFromObservation(outcome.observation),
+            allowedFetchUrls: nextExternalAllowlist({
+              current: externalPolicy?.allowedFetchUrls || [],
+              toolName: turn.action.name,
+              observation: outcome.observation
+            }),
             preauthorizedActions: [...externalPreauthorizations]
           }
         : undefined
