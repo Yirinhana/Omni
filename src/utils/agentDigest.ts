@@ -80,6 +80,8 @@ export interface VolumeReportInput {
   }
   /** 卷纲校验违规（弧状态相叠/不可逆变量/节奏带），来自 checkVolumeGuardrails */
   paceWarnings?: string[]
+  /** 情绪落点核销（G7.6 期2）：本卷爽点声明/落地与未兑现拍汇总，来自 state.emotionAudits */
+  emotionTally?: { declared: number; delivered: number; missedBeats: string[]; flatlines: number }
 }
 
 export function buildVolumeReport(r: VolumeReportInput): string {
@@ -124,6 +126,12 @@ export function buildVolumeReport(r: VolumeReportInput): string {
   }
   if (r.arcCheck?.irreversible) {
     lines.push(`不可逆变量落地：本卷承诺的不可逆改变是「${r.arcCheck.irreversible}」——核对正文是否真的落地；没落地的卷等于原地踏步，下卷开篇前要先补。`)
+  }
+  if (r.emotionTally) {
+    const e = r.emotionTally
+    const missed = e.missedBeats.length ? `；未兑现拍：${e.missedBeats.slice(0, 5).join('、')}` : ''
+    const flat = e.flatlines ? `；连续 800 字无情绪转折红线 ${e.flatlines} 处` : ''
+    lines.push(`情绪落点核销：本卷爽点声明 ${e.declared} / 落地 ${e.delivered}${missed}${flat}`)
   }
   if (r.paceWarnings?.length) {
     lines.push(`卷纲校验警告（先观察，不阻断）：\n${r.paceWarnings.map(w => `- ${w}`).join('\n')}`)

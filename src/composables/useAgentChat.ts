@@ -2258,7 +2258,19 @@ function startPhaseWatcher() {
     return { gatheredApprox: Math.min(total, Math.round(total * s.chapters.length / s.totalChapters)), total, approximate: true }
   }
 
-  function plotLineAuditFor(s: typeof ctl.state.value, volumeNumber: number) {
+  /** G7.6 期2：聚合本卷情绪落点核销（爽点声明/落地/未兑现拍/红线），供卷报渲染。 */
+function emotionTallyFor(s: any, volumeNumber: number): { declared: number; delivered: number; missedBeats: string[]; flatlines: number } | undefined {
+  const rows = (s.emotionAudits || []).filter((r: any) => r.volumeNumber === volumeNumber)
+  if (!rows.length) return undefined
+  return {
+    declared: rows.reduce((n: number, r: any) => n + (r.declared || 0), 0),
+    delivered: rows.reduce((n: number, r: any) => n + (r.delivered || 0), 0),
+    missedBeats: rows.flatMap((r: any) => r.missedBeats || []),
+    flatlines: rows.reduce((n: number, r: any) => n + (r.flatlines || 0), 0)
+  }
+}
+
+function plotLineAuditFor(s: typeof ctl.state.value, volumeNumber: number) {
     return (s.volumePlotLineAudits || []).find(item => item.volumeNumber === volumeNumber)
   }
 
@@ -2367,6 +2379,7 @@ function startPhaseWatcher() {
           arcCheck: vol ? { promisedArcState: vol.arcState, irreversible: vol.irreversible } : undefined,
           endingConditionProgress: endingProgress(s),
           plotLineAudit: plotLineAuditFor(s, s.currentVolumeIndex + 1),
+          emotionTally: emotionTallyFor(s, s.currentVolumeIndex + 1),
           paceWarnings: checkVolumeGuardrails(s.volumes),
           openForeshadows: fsCur
             ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff, plantAt: f.plantAt }))
@@ -2400,6 +2413,7 @@ function startPhaseWatcher() {
             arcCheck: { promisedArcState: finalVolume.arcState, irreversible: finalVolume.irreversible },
             endingConditionProgress: endingProgress(s),
             plotLineAudit: finalAudit,
+            emotionTally: emotionTallyFor(s, finalVolume?.number || s.volumes.length),
             paceWarnings: checkVolumeGuardrails(s.volumes),
             openForeshadows: finalForeshadows
               ? openForeshadows(finalForeshadows.list).map(item => ({ plantedChapter: item.plantedChapter, text: item.text, plannedPayoff: item.plannedPayoff, plantAt: item.plantAt }))
@@ -2473,6 +2487,7 @@ function startPhaseWatcher() {
       arcCheck: { promisedArcState: vol.arcState, irreversible: vol.irreversible },
       endingConditionProgress: endingProgress(s),
       plotLineAudit: plotLineAuditFor(s, prev + 1),
+      emotionTally: emotionTallyFor(s, prev + 1),
       paceWarnings: checkVolumeGuardrails(s.volumes),
       openForeshadows: fsCur
         ? openForeshadows(fsCur.list).map(f => ({ plantedChapter: f.plantedChapter, text: f.text, plannedPayoff: f.plannedPayoff, plantAt: f.plantAt }))
