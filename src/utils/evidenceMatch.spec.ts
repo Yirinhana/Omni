@@ -21,3 +21,30 @@ describe('evidenceMatch', () => {
     expect(evidenceSkeleton('，。！？')).toBe('')
   })
 })
+
+describe('matchEvidence 三级（v43 截断缝合/轻微改写）', () => {
+  const body = '陈炬的瞳孔猛地一缩。\n「你杀了他。」\n雷横笑了。\n「那你以为呢？」'
+
+  it('截断缝合引证：分段皆中判 exact', async () => {
+    const { matchEvidence } = await import('./evidenceMatch')
+    expect(matchEvidence('陈炬的瞳孔猛地一缩。「你杀了他。」「那你…', body)).toBe('exact')
+  })
+
+  it('轻微改写（个别字词替换）：fuzzy 采信', async () => {
+    const { matchEvidence } = await import('./evidenceMatch')
+    // 把「猛地一缩」改成「猛然一缩」、「笑了」改成「笑了一声」——整体仍高度相似
+    expect(matchEvidence('陈炬的瞳孔猛然一缩。「你杀了他。」雷横笑了一声。「那你以为呢？」', body)).toBe('fuzzy')
+  })
+
+  it('重度缝合/编造：拒', async () => {
+    const { matchEvidence } = await import('./evidenceMatch')
+    expect(matchEvidence('陈炬拔出黑刀冲向雷横，一刀斩下了他的头颅', body)).toBe(null)
+    expect(matchEvidence('苏晚在帐篷里等着他回来，手里攥着那枚旧滤芯', body)).toBe(null)
+  })
+
+  it('布尔版与三级版一致', async () => {
+    const { matchEvidence, evidenceInText: inText } = await import('./evidenceMatch')
+    expect(inText('陈炬的瞳孔猛地一缩。「你杀了他。」「那你…', body)).toBe(true)
+    expect(matchEvidence('', body)).toBe(null)
+  })
+})
