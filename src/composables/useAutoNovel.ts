@@ -251,6 +251,9 @@ export interface LongVolume {
 }
 
 /** 超过此章数走长篇路径（两级大纲 + 世界状态 + 渐进式上下文） */
+/** 情绪核销漏几拍才触发定向返工：漏 1 拍不折腾，漏 2 拍以上说明这章情绪设计没落地 */
+const EMOTION_REWORK_THRESHOLD = 2
+
 export const LONG_FORM_THRESHOLD = (() => {
   // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路
   if (import.meta.env.DEV) {
@@ -3569,11 +3572,42 @@ async function runPipeline() {
           const flatlines = checkEmotionFlatlines(candidate.body)
           trackProgramGate('emotionFlatline', flatlines.length)
           for (const f of flatlines) pushLog(`情绪节奏红线⚠ ${f}`)
-          // G7.6 期2：情绪落点核销（只核销不返工，未兑现拍与爽点落地数进卷报）
+          // G7.6 期3：情绪落点核销 —— 未兑现拍现在会触发一次定向返工（此前只核销不返工，
+          // 与 plotLine/明暗线同属"程序闸有发现却没有修复回路"那一族）
           if (chapter.beats?.length) {
-            const emoAudit = await auditChapterEmotion(candidate.body, chapter)
+            let emoAudit = await auditChapterEmotion(candidate.body, chapter)
             if (!emoAudit.degraded && emoAudit.beats.length) {
-              const missed = undeliveredBeats(emoAudit)
+              let missed = undeliveredBeats(emoAudit)
+              // 只有真的漏了拍才返工；漏 1 拍不折腾，漏 2 拍以上说明这章的情绪设计没落地
+              if (missed.length >= EMOTION_REWORK_THRESHOLD) {
+                pushLog(`情绪核销漏 ${missed.length} 拍，带证定向返工一次`)
+                const directive = '【情绪落点返工·必须补上】上一稿以下节拍没有兑现：' + String.fromCharCode(10)
+                  + missed.map(b => `- 第${b.index}拍 应让读者感到「${b.emotion}」${b.satisfactionType ? `（爽点类型：${b.satisfactionType}）` : ''}${b.note ? `；审计意见：${b.note}` : ''}`).join(String.fromCharCode(10))
+                  + String.fromCharCode(10) + '重写完整章节：把这些情绪落点写实到具体动作、对白与反应上，不要只用形容词点名情绪。保留已定剧情事件、信息边界和章尾钩子。'
+                try {
+                  const retry = await callChronicler(chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras, seed, directive)
+                  if (state.value.canon) retry.body = correctChapterAgainstCanon(retry.body, state.value.canon).corrected
+                  retry.body = fixParagraphStyle(retry.body).fixed
+                  const retryAudit = await auditChapterEmotion(retry.body, chapter)
+                  if (!retryAudit.degraded && retryAudit.beats.length) {
+                    const retryMissed = undeliveredBeats(retryAudit)
+                    const before = missed.length
+                    // 各程序闸共用一把尺：只在真的更少时才采纳返工稿
+                    const choice = pickCleanerDraft(
+                      { artifact: { draft: candidate, audit: emoAudit }, violations: missed.map(b => String(b.index)) },
+                      { artifact: { draft: retry, audit: retryAudit }, violations: retryMissed.map(b => String(b.index)) }
+                    )
+                    candidate = choice.artifact.draft
+                    emoAudit = choice.artifact.audit
+                    missed = undeliveredBeats(emoAudit)
+                    pushLog(choice.improved
+                      ? `情绪返工：未兑现 ${before} → ${retryMissed.length} 拍，采纳返工稿`
+                      : `情绪返工未改善（${before} → ${retryMissed.length} 拍），沿用原稿`)
+                  }
+                } catch (e: any) {
+                  pushLog(`情绪返工失败（沿用原稿）：${e?.message || e}`)
+                }
+              }
               for (const b of missed) {
                 pushLog(`情绪核销未兑现：第${b.index}拍 情绪=${b.emotion}${b.note ? `（${b.note}）` : ''}`)
                 if (b.satisfactionType) pushLog(`爽点未落地：第${b.index}拍 类型=${b.satisfactionType}`)
