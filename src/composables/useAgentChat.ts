@@ -17,6 +17,16 @@ import { buildToolsParam } from '@/utils/agentToolSchemas'
 import { createPlan, advancePlan, pendingSteps, formatPlanForPrompt, type AgentPlan } from '@/utils/agentPlan'
 import { DISPATCH_ROLES, buildDispatchUserMsg } from '@/utils/dispatchRoles'
 import { estimateContextUsage } from '@/utils/contextBudget'
+import { planHistoryCompression, promptWindowStart } from '@/utils/historyWindow'
+import { toProviderMessages, type ProviderMessage } from '@/utils/providerHistory'
+import {
+  looksLikeHasMoreWork,
+  isCeremonyReply,
+  isSpinning,
+  assessEmptyPromise,
+  shouldNudgeHalfDone,
+  shouldContinueAfterTool
+} from '@/utils/agentLoopPolicy'
 import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
@@ -40,10 +50,9 @@ export const AGENT_CHAT_FILE = 'agent_chat_state.json'
 export const AGENT_CHATS_INDEX_FILE = 'agent_chats_index.json'
 export const AGENT_SKILLS_FILE = 'agent_skills.json'
 export const AGENT_MEMORY_FILE = 'agent_memory.json'
-const MAX_TURNS_IN_PROMPT = 24
-const COMPRESS_THRESHOLD = 60
-const COMPRESS_BATCH = 30
 const COMPRESS_MAX_CHARS = 500
+/** 工具 schema 是静态的，固定开销算一次即可（token 估算用） */
+const TOOL_SCHEMA_CHARS = JSON.stringify(buildToolsParam()).length
 const READ_CHAPTER_PREVIEW_CHARS = 1500
 const DEFAULT_CHAT_TITLE = '新对话'
 
@@ -67,6 +76,10 @@ export interface ChatMessage {
     fileChanges?: ToolFileChange[]
     durationMs?: number
   }
+  /** 这条工具日志承载的原始调用（回灌 assistant.tool_calls 用；与 tool.name 的人话展示名区分） */
+  toolCall?: { id: string; name: string; args: Record<string, unknown> }
+  /** 工具回执正文（回灌 role:"tool" 的 content） */
+  toolResult?: string
   /** 工作单状态机卡：立单时挂上，勾单/收单/作废时原位更新 */
   plan?: { goal: string; steps: Array<{ text: string; status: 'pending' | 'done' }>; state: 'active' | 'done' | 'closed' | 'abandoned' }
   /** 系统确定性播报（相位 watcher/管线里程碑）：给公子看的，不进砚秋的上下文——
@@ -82,6 +95,9 @@ export interface ChatIndexEntry {
   title: string
   updatedAt: string
 }
+
+/** 原生 function calling 是否可用：通道层降级一次后置 false，历史回灌随之改走拍平模式 */
+const nativeToolsSupported = ref(true)
 
 const messages = ref<ChatMessage[]>([])
 const busy = ref(false)
@@ -279,6 +295,11 @@ function auto() {
   return useAutoNovel()
 }
 
+/** 砚秋当前用的模型名（上下文窗口按它查表）。store 未就绪不影响主流程。 */
+function conciergeModel(): string | undefined {
+  try { return useFactoryConfigStore().config?.roles?.concierge?.model } catch { return undefined }
+}
+
 function currentDigest(): string {
   const s = auto().state.value
   const vol = s.volumes[s.currentVolumeIndex]
@@ -368,11 +389,6 @@ async function refreshForeshadowCache() {
 
 /** 一条用户消息最多引出的连续 LLM 轮数（含督促与工具后续谈），防循环烧钱。 */
 const MAX_AGENT_ROUNDS = 16
-
-/** 判断 LLM 回复是否暗示还有后续工作要做（非 followUp 工具执行完后使用）。 */
-function looksLikeHasMoreWork(reply: string): boolean {
-  return /再[来接着继续]|下一步|接下来|然后|还[要需要]|稍等|马上/.test(reply)
-}
 
 /** 把 API 原始错误信息转为用户可读的自然语言。 */
 function humanizeApiError(raw: string, kind: string): string {
@@ -486,13 +502,6 @@ ${EXTRACTOR_TOOL_TABLE}`,
 
 /** 仪式性废话识别：承诺体（这便去办/稍候）与道歉体（见谅/失职/补上）。
  *  这类短消息一律不进对话——用户要的是 Trae 式的实质输出，不是"公子稍候"和道歉循环。 */
-const CEREMONY_RE = /这便|这就|稍候|稍等|马上|立马|接下来|见谅|恕罪|抱歉|失礼|失职|是我的错|知错|补上|赔罪|罪过/
-/** 短且带仪式腔 → 压掉不显示（办没办成都不显示；实质内容交给后续的工具卡与总结）。 */
-function isCeremonyReply(text: string): boolean {
-  const t = (text || '').trim()
-  return t.length > 0 && t.length < 160 && CEREMONY_RE.test(t)
-}
-
 /** 督促类系统痕迹不进她的上下文：满屏"空承诺→督促→执行"会反过来教她先空承诺再等督促。 */
 function isGuardNote(m: ChatMessage): boolean {
   return m.role === 'note' && !m.tool && /^（(上一轮未附带|砚秋没接上|砚秋两次都没能)/.test(m.text)
@@ -600,12 +609,26 @@ async function runAgentTurn(
     }
 
     // ── 构建历史 ──
-    const history: Array<{ role: string; content: string }> = []
+    const systemPrompt = buildConciergeSystemPrompt(currentDigest())
+    const history: ProviderMessage[] = []
     if (historySummary.value) {
       history.push({ role: 'user', content: `【前情摘要（更早的对话已压缩）】${historySummary.value}` })
     }
+    // 无黑洞契约：凡是没被压进摘要的消息一律进 prompt（旧实现固定切最后 24 条，
+    // 而压缩要等 60 条才触发——中间那几十条既不在摘要也不在窗口，公子的指令被静默吞掉）。
+    // promptWindowStart 只在压缩失效（摘要模型连挂）时兜底丢弃最早的消息，常态恒为 0。
+    const windowStart = promptWindowStart({
+      messageTexts: messages.value.map(m => m.text || ''),
+      summaryText: historySummary.value,
+      model: conciergeModel(),
+      systemPromptChars: systemPrompt.length,
+      toolSchemaChars: TOOL_SCHEMA_CHARS
+    })
+    if (windowStart > 0) {
+      console.warn(`[useAgentChat] 上下文兜底：压缩未能压住，丢弃最早 ${windowStart} 条消息`)
+    }
     // 双重隔离：督促 note、"被督促的那条空承诺回复"、系统确定性播报都不进上下文
-    const recent = messages.value.slice(-MAX_TURNS_IN_PROMPT)
+    const recent = messages.value.slice(windowStart)
     const cleaned = recent.filter((m, i) => {
       if (m.external) return false
       if (m.fromSystem) return false
@@ -613,10 +636,12 @@ async function runAgentTurn(
       if (m.role === 'assistant' && i + 1 < recent.length && isGuardNote(recent[i + 1])) return false
       return true
     })
-    history.push(...cleaned.map(m => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.role === 'note' ? `【系统观察】${m.text}` : m.text
-    })))
+    // 协议保真：工具调用回灌成 assistant.tool_calls + role:"tool" 成对（见 utils/providerHistory.ts）。
+    // 供应商不支持 tools 时降级为拍平的自然语言观察。
+    history.push(...toProviderMessages(
+      cleaned.map(m => ({ role: m.role, text: m.text, toolCall: m.toolCall, toolResult: m.toolResult })),
+      nativeToolsSupported.value ? 'native' : 'flat'
+    ))
     if (currentObservation) {
       // 最后两轮强制收口：不收口她会在"再搜一次/再读一篇"里飘到耗尽
       const isClosingRound = round >= MAX_AGENT_ROUNDS - 1
@@ -635,7 +660,7 @@ async function runAgentTurn(
     // ── LLM 调用（原生 function calling：tools 随请求透传，provider 不支持时通道层自动降级）──
     chatStream.reset()
     const result = await chatStream.invokeStream('concierge', {
-      system: buildConciergeSystemPrompt(currentDigest()),
+      system: systemPrompt,
       messages: history,
       temperature: 0.4,
       maxTokens: 16384,
@@ -644,6 +669,13 @@ async function runAgentTurn(
     controlInstruction = ''
 
     if (!isCurrentTurn(context)) return
+
+    // 通道层降级过一次，本会话此后的历史也必须拍平——否则带着 tool_calls 的历史配上
+    // 不支持 tools 的请求会被供应商直接拒掉
+    if (result.toolsDropped && nativeToolsSupported.value) {
+      nativeToolsSupported.value = false
+      console.warn('[useAgentChat] 供应商不支持原生 tools，历史回灌降级为拍平模式')
+    }
 
     if (!result.success) {
       if (result.error === 'cancelled by user') return
@@ -817,16 +849,17 @@ async function runAgentTurn(
       //   LLM 基于工具结果做综合分析是合法收口，即使用了"这便去搜"等措辞。
       // ★ 但"躲指令"不限轮次：公子给了行动指令、链条里至今一个工具都没真调，
       //   第几轮收口都算躲——真机实测她在督促轮照样只会鹦鹉学舌（场景 C 教训）。
-      const PROMISE_RE = /二次确认|已发起|正在发起|这就去|这便[去发办试搜重写放]|已办妥|已录入|已记下|已注入|已删除|已归档|已导出|已停止|已暂停|已切换|已修改|已更新|已重写|马上安排|稍等片刻|即刻拟单|拟单发车|小女子这就|小女子这便|再试一回|这就再|重新搜|再搜|带上|不再空|绝不再/
       const lastUser = [...messages.value].reverse().find(m => m.role === 'user')?.text || ''
       if (round === 1) commandPending = looksLikeCommand(lastUser)
 
-      const brokePromise = !currentObservation && PROMISE_RE.test(turn.reply)
-      // 带 options 的是向公子提问/给选择（参数不全先问清），合法停点，不算躲；
-      // 长回复且不带承诺措辞 = 她已实质作答（比如把文件内容呈给公子检查），也不算躲
-      const answeredInText = turn.reply.length >= 300 && !PROMISE_RE.test(turn.reply)
-      const dodgedCommand = commandPending && !turn.options.length && !answeredInText
-      if (brokePromise || dodgedCommand) {
+      // 规则见 utils/agentLoopPolicy.ts（带测试）：followUp 轮不算空口，但躲指令不限轮次
+      const { brokePromise, isEmptyPromise } = assessEmptyPromise({
+        reply: turn.reply,
+        hasObservation: !!currentObservation,
+        commandPending,
+        hasOptions: turn.options.length > 0
+      })
+      if (isEmptyPromise) {
         commandCheckDone = true
         emptyActionStreak++
         if (emptyActionStreak < 2) {
@@ -857,9 +890,12 @@ async function runAgentTurn(
       // ── 半拉子收口核验：链条中途她说"这便办 X/还要办 X"却没带 action，
       // 推她继续（真机实测：读完章说"这便一并办妥三件事"就直接停了）。最多推两次。
       // 豁免：她在呈稿等公子过目（长回复/含"过目审阅"语），那是合法停点不是半拉子。
-      if (currentObservation && !turn.options.length && workNudgeStreak < 2
-        && turn.reply.length < 400 && !/过目|审阅|请查|检查一遍|点头|瞧瞧|看了再说/.test(turn.reply)
-        && (PROMISE_RE.test(turn.reply) || looksLikeHasMoreWork(turn.reply))) {
+      if (shouldNudgeHalfDone({
+        hasObservation: !!currentObservation,
+        hasOptions: turn.options.length > 0,
+        nudgeStreak: workNudgeStreak,
+        reply: turn.reply
+      })) {
         workNudgeStreak++
         const moreHints = suggestToolsForCommand(turn.reply)
         currentObservation = `你上面说了还有事要办，但这一轮没有带工具——要办就现在在 action 里带上对应工具${moreHints.length ? `（可能是：${moreHints.join('；')}）` : ''}；没有要办的了就直接给公子总结收口，别留半拉子话。`
@@ -896,7 +932,7 @@ async function runAgentTurn(
 
     // 自旋熔断：同一工具同一参数连续第 3 次 = 在打转（M3 卡壳的典型形态），先停下
     const actionKey = `${turn.action.name}:${JSON.stringify(turn.action.args)}`
-    if (recentActionKeys.length >= 2 && recentActionKeys.slice(-2).every(k => k === actionKey)) {
+    if (isSpinning(recentActionKeys, actionKey)) {
       push({ role: 'note', text: '（小女子在同一件事上打转了三次，先停笔——请公子换个说法示下，或稍后再试）' })
       return
     }
@@ -964,7 +1000,7 @@ async function runAgentTurn(
     // （用户反馈：别让她每条简单指令都连跑两轮）。继续仅限三种：她明说还有活 /
     // 工作单上有未办步骤 / 公子的指令本身就是复合多意图。
     const planLeft = activePlan.value ? pendingSteps(activePlan.value).length : 0
-    const moreToDo = looksLikeHasMoreWork(turn.reply) || planLeft > 0 || multiIntentCommand
+    const moreToDo = shouldContinueAfterTool({ reply: turn.reply, planLeft, multiIntentCommand })
     if (round < MAX_AGENT_ROUNDS && moreToDo) {
       currentObservation = `工具"${humanizeToolName(turn.action.name, turn.action.args)}"已办妥。${multiIntentCommand ? '公子的吩咐里还有别的活儿，接着办；' : ''}结果：${(outcome.observation || '').slice(0, 200)}`
       continue
@@ -1111,16 +1147,22 @@ function diffFileSizes(before: Record<string, number | null>, after: Record<stri
   })
 }
 
-function pushToolNote(tool: NonNullable<ChatMessage['tool']>): string {
+function pushToolNote(tool: NonNullable<ChatMessage['tool']>, toolCall?: ChatMessage['toolCall']): string {
   const id = mkId()
-  messages.value = [...messages.value, { id, role: 'note', text: tool.detail, tool, at: new Date().toISOString() }]
+  messages.value = [...messages.value, { id, role: 'note', text: tool.detail, tool, toolCall, at: new Date().toISOString() }]
   void persistChat()
   return id
 }
 
-function updateToolNote(id: string, patch: { text?: string; tool?: NonNullable<ChatMessage['tool']>; external?: boolean }): void {
+function updateToolNote(id: string, patch: { text?: string; tool?: NonNullable<ChatMessage['tool']>; external?: boolean; toolResult?: string }): void {
   messages.value = messages.value.map(m => (m.id === id
-    ? { ...m, ...(patch.text !== undefined ? { text: capNoteText(patch.text) } : {}), ...(patch.tool ? { tool: patch.tool } : {}), ...(patch.external !== undefined ? { external: patch.external } : {}) }
+    ? {
+        ...m,
+        ...(patch.text !== undefined ? { text: capNoteText(patch.text) } : {}),
+        ...(patch.tool ? { tool: patch.tool } : {}),
+        ...(patch.external !== undefined ? { external: patch.external } : {}),
+        ...(patch.toolResult !== undefined ? { toolResult: capNoteText(patch.toolResult) } : {})
+      }
     : m))
   void persistChat()
 }
@@ -1138,7 +1180,9 @@ async function runToolAndLog(
   const label = humanizeToolName(action.name, action.args)
   activeToolLabel.value = label
   const startedAt = Date.now()
-  const noteId = action.name === 'update_plan' ? '' : pushToolNote({ name: label, status: 'running', detail: '正在执行…', files })
+  // 回灌用的调用身份：id 只需在本次历史里自洽（供应商不校验它与上一次响应的对应关系）
+  const toolCall = { id: mkId(), name: action.name, args: action.args || {} }
+  const noteId = action.name === 'update_plan' ? '' : pushToolNote({ name: label, status: 'running', detail: '正在执行…', files }, toolCall)
   const before = await snapshotFileSizes(files)
   try {
     const outcome = await executeAction(action, externalPolicy)
@@ -1147,7 +1191,7 @@ async function runToolAndLog(
       name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files,
       fileChanges: diffFileSizes(before, after, files), durationMs: Date.now() - startedAt
     }
-    if (noteId) updateToolNote(noteId, { text: tool.detail, tool, external: !!outcome.external })
+    if (noteId) updateToolNote(noteId, { text: tool.detail, tool, external: !!outcome.external, toolResult: tool.detail })
     return { ...outcome, tool }
   } catch (e: any) {
     const detail = e?.message || String(e)
@@ -1155,7 +1199,7 @@ async function runToolAndLog(
       name: label, status: 'error', detail, files,
       fileChanges: diffFileSizes(before, await snapshotFileSizes(files), files), durationMs: Date.now() - startedAt
     }
-    if (noteId) updateToolNote(noteId, { text: `工具执行出错：${detail}`, tool })
+    if (noteId) updateToolNote(noteId, { text: `工具执行出错：${detail}`, tool, toolResult: `工具执行出错：${detail}` })
     return { observation: `工具执行出错：${detail}`, tool }
   } finally {
     activeToolLabel.value = ''
@@ -2598,8 +2642,16 @@ async function loadChatState() {
 /** 消息超阈值时把最旧一批压成摘要，控制 prompt 里的对话历史体量。失败静默跳过，下次再试。
  *  两段式摘要（关键事实+经过要点），另有确定性的"东家指令存档"兜底——LLM 摘要漏了指令也不怕。 */
 async function maybeCompressHistory(context: TurnContext): Promise<void> {
-  if (messages.value.length <= COMPRESS_THRESHOLD) return
-  const batch = messages.value.slice(0, COMPRESS_BATCH)
+  // token 制触发（旧实现是条数制 60 条，与 prompt 窗口 24 条不咬合造成黑洞）
+  const plan = planHistoryCompression({
+    messageTexts: messages.value.map(m => m.text || ''),
+    summaryText: historySummary.value,
+    model: conciergeModel(),
+    systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
+    toolSchemaChars: TOOL_SCHEMA_CHARS
+  })
+  if (!plan.shouldCompress) return
+  const batch = messages.value.slice(0, plan.compressCount)
   const batchText = batch.map(m => `[${m.role === 'assistant' ? '砚秋' : m.role === 'note' ? '系统' : '东家'}] ${m.text}`).join('\n')
   const priorSummary = historySummary.value ? `【已有摘要】\n${historySummary.value}\n\n` : ''
   chatStream.reset()
@@ -2623,7 +2675,7 @@ async function maybeCompressHistory(context: TurnContext): Promise<void> {
     .map(m => m.text.trim().replace(/\s+/g, ' ').slice(0, 80))
   const pinnedBlock = pinned.length ? `\n【东家指令存档】${pinned.map(p => `· ${p}`).join(' ')}` : ''
   historySummary.value = filterThinkingContent(r.content).trim() + pinnedBlock
-  messages.value = messages.value.slice(COMPRESS_BATCH)
+  messages.value = messages.value.slice(plan.compressCount)
   await persistChat()
 }
 
@@ -2982,8 +3034,12 @@ export function useAgentChat() {
     pendingSeed: readonly(pendingSeed),
     /** 上下文窗口占用估算（UI 实时指示：消息全文+系统提示词/工具表固定开销） */
     contextUsage: computed(() => estimateContextUsage(
-      messages.value.map(m => (m.text || '') + (m.tool?.detail || '')),
-      { model: useFactoryConfigStore().config?.roles?.concierge?.model }
+      [historySummary.value, ...messages.value.map(m => (m.text || '') + (m.tool?.detail || ''))],
+      {
+        model: conciergeModel(),
+        systemPromptChars: buildConciergeSystemPrompt(currentDigest()).length,
+        toolSchemaChars: TOOL_SCHEMA_CHARS
+      }
     )),
     skills: readonly(skills),
     memoryStore: readonly(memoryStore),

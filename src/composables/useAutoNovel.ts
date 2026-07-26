@@ -41,6 +41,7 @@ import { repairUnmatchedBracketsInJson } from '@/utils/jsonBracketRepair'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
+import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } from '@/utils/approvalMode'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
 import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
@@ -360,6 +361,8 @@ export interface AutoNovelState {
   approvalMode: 'step' | 'auto' | 'discuss'   // 权限模式：step=逐步审批(圣经/大纲停靠), auto=完全访问全自动, discuss=只读讨论(她只聊不动手，gate 视同 step)
   volumeReview: boolean   // 卷间停靠检阅开关，agent 模式默认开
   chapterReview: boolean  // 逐章停靠检阅开关：默认关（自主写作=连续写，用户随时插话返工，见交接文档 §5.5）
+  /** 进完全访问前备份的三个停靠开关；切回逐步审批时按它恢复（G14 bug ②）。 */
+  stepGates?: ApprovalGates
   driver: 'pipeline' | 'agent'  // 驾驶模式：pipeline=管线自动跑到底；agent=大方向工件出稿即停，等砚秋 advance_pipeline（她才是引擎）
   endingConditions: Array<{ text: string; met: boolean; metAtChapter?: number }>   // 终局条件账本（漏洞1）：canon 定稿时从 conditionList 初始化，每卷收尾由 Auditor 核销
   /** 卷间明暗线交汇核销台账；只存交汇 key 与正文证据，不持久化 truth/readerBlind。 */
@@ -4060,11 +4063,25 @@ export function useAutoNovel() {
 
   /** 权限模式即时切换：step=逐步审批，auto=完全访问。停靠在审批 gate 上时切 auto 立即放行。 */
   async function setApprovalMode(mode: 'step' | 'auto' | 'discuss') {
+    const prevMode = state.value.approvalMode
     state.value.approvalMode = mode
+    // G14 bug ②：进 auto 前先备份三闸，切回 step 时恢复——旧实现只清不还，
+    // 公子"先全自动跑一段再切回逐步审批"之后卷间/逐章停靠就永远不再停车了
+    const plan = planApprovalModeSwitch({
+      from: prevMode,
+      to: mode,
+      gates: {
+        reviewCanon: state.value.reviewCanon,
+        volumeReview: state.value.volumeReview,
+        chapterReview: state.value.chapterReview
+      },
+      savedGates: state.value.stepGates
+    })
+    state.value.reviewCanon = plan.gates.reviewCanon
+    state.value.volumeReview = plan.gates.volumeReview
+    state.value.chapterReview = plan.gates.chapterReview
+    state.value.stepGates = plan.savedGates
     if (mode === 'auto') {
-      state.value.reviewCanon = false
-      state.value.volumeReview = false
-      state.value.chapterReview = false
       for (const scope of ['canon', 'outline'] as const) {
         if (hasPendingAuthorDecisions(state.value.grillReports?.[scope])) {
           await resolveGrillDecisions(scope, 'auto-recommended')
@@ -4074,10 +4091,14 @@ export function useAutoNovel() {
     await persistState()
     pushLog(`权限模式已切换：${mode === 'step' ? '逐步审批' : mode === 'discuss' ? '只读讨论' : '完全访问（全自动）'}`)
     if (mode === 'auto') {
-      if (state.value.phase === 'awaiting-agent-step') await resume()
-      else if (state.value.phase === 'awaiting-canon-review') await approveCanon()
-      else if (state.value.phase === 'awaiting-volume-review') await approveVolume()
-      else if (['awaiting-bible-review', 'awaiting-outline-review', 'awaiting-chapter-review'].includes(state.value.phase)) await resume()
+      // G14 bug ①：竞技场停靠也要放行——漏了它，停在选方向时切完全访问会把书卡死
+      switch (resolveAutoReleaseAction(state.value.phase)) {
+        case 'chooseArena': await chooseArenaDirection(state.value.arena?.recommended ?? 0); break
+        case 'approveCanon': await approveCanon(); break
+        case 'approveVolume': await approveVolume(); break
+        case 'resume': await resume(); break
+        default: break
+      }
     }
   }
 

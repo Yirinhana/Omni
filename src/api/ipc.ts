@@ -27,8 +27,12 @@ export interface LlmUsage {
 }
 
 export interface LlmMessage {
-  role: 'system' | 'user' | 'assistant'
+  role: 'system' | 'user' | 'assistant' | 'tool'
   content: string
+  /** 原生 function calling：assistant 轮发起的工具调用（回灌历史时带上，供应商据此认账） */
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
+  /** role='tool' 的回执对应哪次调用 */
+  tool_call_id?: string
 }
 
 /** 一次聚合完成的原生工具调用（OpenAI function calling）。arguments 是完整 JSON 字符串。 */

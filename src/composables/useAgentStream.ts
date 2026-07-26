@@ -26,6 +26,8 @@ export interface AgentStreamResult {
   firstTokenMs?: number
   /** 原生 function calling：聚合完成的工具调用（arguments 为完整 JSON 字符串） */
   toolCalls?: LlmToolCall[]
+  /** 供应商不支持 tools，本次已去掉 tools 降级重试——调用方据此把历史也降级为拍平模式 */
+  toolsDropped?: boolean
 }
 
 // ★★★ 过滤 thinking 内容 — 白名单方式 ★★★
@@ -135,7 +137,7 @@ export function useAgentStream() {
     role: string,
     request: {
       system: string
-      messages: Array<{ role: string; content: string }>
+      messages: Array<{ role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
       temperature?: number
       maxTokens?: number
       thinking?: { type: string }  // DeepSeek thinking mode control
@@ -155,7 +157,7 @@ export function useAgentStream() {
       const effectiveRequest = toolsDropped ? { ...request, tools: undefined } : request
       const result = await _invokeStreamOnce(role, effectiveRequest, timeoutMs, workspace)
       if (explicitlyCancelled) return { success: false, content: result.content, error: 'cancelled by user' }
-      if (result.success) return result
+      if (result.success) return toolsDropped ? { ...result, toolsDropped: true } : result
 
       if (!toolsDropped && effectiveRequest.tools?.length &&
           /tool_calls|tools|function.*not.*support|unknown.*field|Invalid.*param/i.test(result.error || '')) {
@@ -192,7 +194,7 @@ export function useAgentStream() {
     role: string,
     request: {
       system: string
-      messages: Array<{ role: string; content: string }>
+      messages: Array<{ role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
       temperature?: number
       maxTokens?: number
       thinking?: { type: string }  // DeepSeek thinking mode control
