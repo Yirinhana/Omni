@@ -7,14 +7,14 @@
 
 NovGen（听雪庐）：Windows 桌面应用（Tauri+Vue），主理人"砚秋"是自主 agent，
 目标产品形态 = 网文界的 Claude Code/Codex——自主规划、自主写书、指挥子代理。
-仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.30.0）。
+仓：`E:\Omni-Factory-UI`，分支 `codex/project-health-clean`，版本唯一源 `src-tauri/Cargo.toml`（当前 v0.32.0）。
 
 ## 1. 硬规矩（违反即返工）
 
 1. **任何代码修改前后都 git 提交并走 `node scripts/bump-version.mjs <major|minor|patch> "说明"`**
    （语义化版本+自动打 tag vX.Y.Z；不许手改 Cargo.toml 版本号；push 必须用户明说）。
 2. 验证基线：`node_modules/.bin/vue-tsc.cmd --noEmit` 零错误 + `node_modules/.bin/vitest.cmd run` 全绿
-   （当前 83 文件 843 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
+   （当前 90 文件 930 测试；本机 npm 坏，必须用 node_modules/.bin 直路径）。
 3. **truth 与 mask.readerBlind 永不进史官（写正文模型）上下文**——明暗线红线。
 4. 真机验证：前端改动必须 `vite build && cargo build --release` 并重启
    `src-tauri/target/release/novgen.exe`（release 嵌 dist；exe 压缩资产，grep 二进制验不了版本）。
@@ -149,16 +149,45 @@ volumeCanon 卷前滚动：本卷角色弧细节/伏笔/暗线事件（每卷 �
 配套修复：v0.27.4 段落文风程序校正（fixParagraphStyle 拆多句号段+破折号限量 2 处，
 prompt 规则没有牙齿就学 canonGuard 程序化）。
 
-### G14 相位级跑批与模式切换健壮性（公子 07-26 提问排查，待修）
-- 章纲级停靠缺失：只写大纲可靠 step 停靠模拟（定调→圣经→canon→卷纲四闸），
-  但章纲展开（expanding-volume）无闸门直接开写——"只出章纲不写正文"做不到，
-  需新增章纲级停靠相位。
-- Bug 1：`awaiting-arena_choice` 漏进 setApprovalMode 的 auto 放行清单（useAutoNovel.ts:4076-4081），
-  竞技场停靠时切完全访问不自动按推荐选定，书卡死。修法：auto 分支补
-  `else if (phase==='awaiting-arena-choice') await chooseArenaDirection(arena?.recommended ?? 0)`。
-- Bug 2：step→auto→step 往返后 volumeReview/chapterReview/reviewCanon 被永久清 false
-  （useAutoNovel.ts:4065-4067）不恢复，卷间/逐章停靠静默丢失。修法：切 auto 前备份、切回 step 恢复。
+### G14 相位级跑批与模式切换健壮性（两 bug ✅ v0.31.0；章纲级停靠待做）
+- ✅ Bug 1：`awaiting-arena-choice` 漏进 setApprovalMode 的 auto 放行清单，竞技场停靠时
+  切完全访问书卡死。已修：放行动作改走 `utils/approvalMode.ts::resolveAutoReleaseAction` 查表。
+- ✅ Bug 2：step→auto→step 往返后 volumeReview/chapterReview/reviewCanon 被永久清 false
+  不恢复。已修：进 auto 前备份进新字段 `state.stepGates`，切回 step 按备份恢复
+  （`planApprovalModeSwitch`，14 测覆盖往返/重复切/经 discuss 中转）。
+- 待做：章纲级停靠缺失——章纲展开（expanding-volume）无闸门直接开写，
+  "只出章纲不写正文"做不到，需新增章纲级停靠相位。
 - 提示（非 bug）：discuss 只锁工具不冻结管线（注释写明的预期），若预期全局冻结需另议。
+
+### G15 agent 体系框架地基（Claude Code 对标体检，07-26）
+对标结论：作为写网文的垂直 agent 够用且领域深度超 CC，作为通用 agent 框架不是——
+它是专用状态机 + 45 个动词白名单。已修三处地基问题（v0.31.0）：
+- ✅ 上下文黑洞：窗口 24 条 / 压缩阈值 60 条 / 每批 30 条三个常数不咬合，
+  中间几十条既不进摘要也不进 prompt（长书项目静默吞公子指令）。改 token 制
+  `utils/historyWindow.ts`，契约=凡未压进摘要的一律进 prompt。
+- ✅ 工具协议保真：`utils/providerHistory.ts` 让 assistant.tool_calls 与 role:"tool"
+  成对回灌（此前拍平成【系统观察】，她看不见自己调了什么参数——自旋外挂的根因之一）；
+  供应商不支持 tools 时整段历史降级拍平。
+- ✅ 主循环规则可测：`utils/agentLoopPolicy.ts` 抽出六条决策规则（26 测固化事故场景），
+  行为逐字不变；`runAgentTurn` 的 13 个状态标志此前零测试。
+待议（未改行为）：
+- 承诺体正则是措辞白名单，"这便一并办妥"这类插字变体抓不到。
+- 子代理无工具无循环（单发 prompt），"指挥子代理"愿景尚未兑现。
+- `useAgentChat` 是模块级单例，G8 期3 真并发要先能实例化多份。
+- 工具是动词而非原语，能力边界=已实现的动词数（对封闭域是正确取舍，但决定了它是产品不是框架）。
+
+### G16 百万字规模化（400 章体检，07-26；A/B/C ✅ v0.32.0）
+- ✅ A（硬阻断）：卷展开一次出整卷章纲撞 32768 上限——G13 少卷大卷（3-4 卷 → 每卷
+  100-133 章）× G7.6 beatSheet（单章 100→350 token）的乘积回归，v0.5.2 那次 800 章能过
+  是因为当年没这些字段。已改分批展开（`utils/volumeExpansionBatch.ts`，单批 ≤25 章，
+  按批重试、跨批重排章号、prompt 带区间与承接材料）。
+- ✅ B：`resolveVolumeCount` 的 /6 口径与少卷大卷矛盾（400 章算出 67 卷），
+  revealBy 被夹到不存在的卷 → 暗线核销静默烂尾。已改按总字数套同一张档位表并取下界。
+- ✅ C 一半：`utils/worldStateCap.ts` 给史官注入侧的伏笔/关键物品加确定性上限
+  （档案师权威存档不截断）。store 侧滚动摘要仍归 G7.8。
+- 待做 D：`auto_novel_state.json` 全量重写（400 章约 3MB+，每章多次 + publishing 镜像
+  再抄一份，整本 GB 级写盘 + 主线程 stringify 卡顿）——与既有"状态瘦身"技术债同一件。
+- 未验证：以上都只过了类型/单测/构建，**没跑过真机百万字**（真机验证见下）。
 
 ### G8 多书并行实施（期1 ✅ 按书分文件 books/<id>/；期2 ✅ v0.26.0 多任务切换+任务面板；期3 待做）
 按 `docs/superpowers/specs/2026-07-23-multi-book-parallel-design.md` 三期走：
