@@ -256,6 +256,10 @@ export interface LongVolume {
 /** 情绪核销漏几拍才触发定向返工：漏 1 拍不折腾，漏 2 拍以上说明这章情绪设计没落地 */
 const EMOTION_REWORK_THRESHOLD = 2
 
+/** 章级审计的输出预算。v48 落盘诊断：2048 被推演吃光、JSON 未吐即截断，
+ *  校雠官降级 3/22（v46 是 7/21）全是这一种死法。留足推演 + 紧凑 JSON 的余量。 */
+const AUDIT_MAX_TOKENS = 8192
+
 export const LONG_FORM_THRESHOLD = (() => {
   // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路
   if (import.meta.env.DEV) {
@@ -2713,7 +2717,7 @@ async function auditChapterMotivation(
           conflictSides: chapter.conflictSides
         }) }],
         temperature: 0.1,
-        maxTokens: 1536
+        maxTokens: AUDIT_MAX_TOKENS
       }, 120_000, 'auto-motivation-audit')
       if (!response.success) throw new Error(response.error || '动机审计调用失败')
       const parsed = parseMotivationAudit(
@@ -2752,7 +2756,8 @@ async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChap
         system: buildEmotionAuditSystemPrompt(),
         messages: [{ role: 'user', content: buildEmotionAuditUserPrompt({ chapterText, beats }) }],
         temperature: 0.1,
-        maxTokens: 2048
+        // v48 落盘诊断：2048 全被 <think> 推演吃光，JSON 还没吐就截断——审计降级的真正原因
+        maxTokens: AUDIT_MAX_TOKENS
       }, 120_000, 'auto-emotion-audit')
       if (!response.success) throw new Error(response.error || '情绪核销调用失败')
       const rawJson = extractJsonFromText(filterThinkingContent(response.content))
@@ -2791,7 +2796,7 @@ async function auditChapterConsistency(chapterText: string): Promise<Consistency
         system: buildConsistencyAuditSystemPrompt(),
         messages: [{ role: 'user', content: buildConsistencyAuditUserPrompt(chapterText) }],
         temperature: 0.1,
-        maxTokens: 2048
+        maxTokens: AUDIT_MAX_TOKENS
       }, 120_000, 'auto-consistency-audit')
       if (!response.success) throw new Error(response.error || '一致性审计调用失败')
       const rawJson = extractJsonFromText(filterThinkingContent(response.content))
