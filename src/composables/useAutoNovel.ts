@@ -2708,11 +2708,13 @@ async function auditChapterConsistency(chapterText: string): Promise<Consistency
         maxTokens: 2048
       }, 120_000, 'auto-consistency-audit')
       if (!response.success) throw new Error(response.error || '一致性审计调用失败')
-      const parsed = parseConsistencyAudit(
-        extractJsonFromText(filterThinkingContent(response.content)),
-        chapterText
-      )
-      if (!parsed) throw new Error('一致性审计结果结构无效或证据不在正文中')
+      const rawJson = extractJsonFromText(filterThinkingContent(response.content))
+      const parsed = parseConsistencyAudit(rawJson, chapterText)
+      if (!parsed) {
+        // 真机 v46 首章连挂：落盘模型原文，供诊断是结构病还是引证病（对齐 canon 惯例）
+        void writeSharedFile('consistency_last_failed.txt', JSON.stringify(rawJson ?? filterThinkingContent(response.content)).slice(0, 4000)).catch(() => { /* 诊断落盘失败不拦 */ })
+        throw new Error('一致性审计结果结构无效或证据不在正文中')
+      }
       trackProgramGate('consistencyAudit', parsed.issues.length)
       return parsed
     } catch (error: any) {
