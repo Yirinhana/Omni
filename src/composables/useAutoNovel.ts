@@ -44,6 +44,7 @@ import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateA
 import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } from '@/utils/approvalMode'
 import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
 import { mergeCanonPatch } from '@/utils/canonPatch'
+import { pickCleanerDraft } from '@/utils/repairAcceptance'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
 import { assessChapterSurfaceQuality, countProseCharacters, findOpeningDuplicate } from '@/utils/chapterSurfaceQuality'
@@ -3130,11 +3131,23 @@ async function runPipeline() {
         // 明暗线程序校验升级修订轮（真机 v22：暗线被错写成明线段、darkLine 空，校验只进日志挡不住）
         const plotViolations = checkPlotLines(canon)
         if (plotViolations.length) {
+          const directive = '【上轮 canon 的明暗线程序校验违规，本次必须逐条修正】' + String.fromCharCode(10)
+            + plotViolations.map(v => '- ' + v).join(String.fromCharCode(10))
           try {
-            const repaired = await buildStoryCanonOnce(seed, bibleText, '【上轮 canon 的明暗线程序校验违规，本次必须逐条修正】' + String.fromCharCode(10) + plotViolations.map(v => '- ' + v).join(String.fromCharCode(10)))
+            // 先走定点补丁（体积小、截断风险低），不可用再回退整份重生成
+            const patched = await repairCanonByPatch(canon, directive, seed)
+            const repaired = patched ?? await buildStoryCanonOnce(seed, bibleText, directive)
             const left = checkPlotLines(repaired)
-            pushLog(`明暗线校验修订轮：违规 ${plotViolations.length} → ${left.length} 处`)
-            canon = repaired
+            // 只在真的更干净时才采纳：旧实现无条件 canon = repaired，
+            // 返工把违规改多了照样收下（各程序闸统一走 pickCleanerDraft）
+            const choice = pickCleanerDraft(
+              { artifact: canon, violations: plotViolations },
+              { artifact: repaired, violations: left }
+            )
+            canon = choice.artifact
+            pushLog(choice.improved
+              ? `明暗线校验修订轮：违规 ${plotViolations.length} → ${left.length} 处，采纳返工稿`
+              : `明暗线校验修订轮未改善（${plotViolations.length} → ${left.length} 处），沿用原稿`)
           } catch (e: any) { pushLog(`明暗线校验修订轮失败（沿用首稿）：${e?.message || e}`) }
         }
         state.value.canon = canon
