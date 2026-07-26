@@ -79,6 +79,7 @@ spec：`docs/superpowers/specs/2026-07-23-tuning-question-chain-spec.md`。
 进度：期1 beatSheet ✅；**期2 情绪落点核销 ✅ v0.27.0**（Auditor 逐拍核销情绪兑现、
 证据必须正文原句、爽点声明/落地数进 emotionAudits 卷报、连续 800 字无情绪转折程序红线、
 两个新程序闸 emotionAudit/emotionFlatline 进技能报告；只核销不返工）。
+**v44 实弹验收（07-26）：核销覆盖率 93.3%、爽点 declared>0、文风指纹 64 分、分隔符密度 0.0087——四线全过。**
 待做：beat 字数偏差校验、信息密度闸、章末钩程序校验、核销不兑现→触发返工（期3）。
 
 ### G7.7 canon 拆两层 ✅（期 1 v0.12.0 核心层+暗线层两相生成；期 2 volumeCanon 卷级滚动已落）
