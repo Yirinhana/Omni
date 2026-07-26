@@ -202,7 +202,7 @@ export function buildCanonCoreSystemPrompt(): string {
   "brightLine": [ {
     "id": "B1", "volumeHint": "约第1卷",
     "goal": "本段主角的目标", "actions": "关键行动线", "result": "本段结果",
-    "stateDelta": { "地位": "", "关系": "", "能力": "", "真相": "" },
+    "stateDelta": { "地位": "本段地位怎么变（无变化才留空）", "关系": "…", "能力": "…", "真相": "…" },
     "readerEvents": ["读者真能看见的事件1"]
   } ]
 }
@@ -215,7 +215,7 @@ export function buildCanonCoreSystemPrompt(): string {
 - ★ 体量硬约束（真机 v41：本层两次超 2.4 万字被模型输出上限截断杀书）：
   engine 八问每问一句（≤25 字）；appearance/background/personality 一句（≤30 字）；
   motivation 每件一句；brightLine 每段 actions/result ≤40 字。全篇宁简勿缺——字段写短可以后补，写长截断全书卡死。
-- 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；每段 stateDelta 四维至少一维实质变化。
+- 明线弧段链相叠：第 N 段开局 = 第 N-1 段 result；★ 每段 stateDelta 四维（地位/关系/能力/真相）**至少一维必须写实**（≤20 字），四维全空 = 真空段，程序校验会判违规；actions 也不许留空——上面 schema 里的空串只是占位，不是让你照抄。
 - 覆盖种子点名的角色 + 主角父母/关键血缘 + 可预见的主要反派/盟友/导师。
 - ★ 定调文档是宪法（若用户消息附了【定调文档】，以下每条都必须从它直接推导，不许另起炉灶）：
   · endingPlan.finalState 必须就是定调 road 的同义表述（代价 cost 也要对应）；

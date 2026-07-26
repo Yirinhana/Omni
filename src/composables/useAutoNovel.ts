@@ -1899,11 +1899,20 @@ function announceGrillOutcome(label: string, report: GrillGateReport): void {
  */
 async function repairCanonByPatch(artifact: StoryCanon, issuesSummary: string, seed: AutoNovelSeed): Promise<StoryCanon | null> {
   // 只把被点名的相关切片喂回去（主键以此为准），不重述整份 canon
+  // ★ 切片必须包含**校验器会检查的每一个字段**——v48 实测教训：
+  // 明线段十段全是 stateDelta:{} / actions:''，而切片只喂了 id/goal/result，
+  // 模型根本看不到这两个字段存在，被要求"补上四维变化"时无从下手，修订自然空转。
   const slice = JSON.stringify({
     cards: (artifact.cards || []).map(c => ({ name: c.name, role: c.role, motivation: c.motivation, engine: c.engine })),
     mysteries: artifact.mysteries || [],
-    brightLine: (artifact.brightLine || []).map(b => ({ id: b.id, goal: b.goal, result: b.result })),
-    darkLine: (artifact.darkLine || []).map(d => ({ id: d.id, surface: d.surface }))
+    brightLine: (artifact.brightLine || []).map(b => ({
+      id: b.id, goal: b.goal, actions: b.actions, result: b.result,
+      stateDelta: b.stateDelta, readerEvents: b.readerEvents
+    })),
+    darkLine: (artifact.darkLine || []).map(d => ({
+      id: d.id, surface: d.surface, intersections: d.intersections, revealBy: d.revealBy
+    })),
+    foreshadowPlan: artifact.foreshadowPlan || []
   }, null, 1)
   streamClient.reset()
   const result = await streamClient.invokeStream('Architect', {
