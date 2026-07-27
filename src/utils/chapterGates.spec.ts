@@ -86,6 +86,24 @@ describe('checkChapterHook', () => {
     expect(checkChapterHook('他张了张嘴。\n那个名字，他终究没能说出口……')).toEqual([])
   })
 
+  /**
+   * v53 实测：章结构闸 15/15 章全触发，ch15 的证据是「---」——
+   * 史官偶尔用分隔符行收尾（项目允许每章 1 处用于视角切换），
+   * 闸就拿这行分隔符当章末段落判"无钩"。一个每章必响的闸是噪音不是信号。
+   */
+  it('末尾的分隔符行不算章末段落（v53：15/15 误报的根因）', () => {
+    expect(checkChapterHook('他张了张嘴。\n那个名字，他终究没能说出口……\n---')).toEqual([])
+    expect(checkChapterHook('他推开门。\n门后站着的，是本该死了三年的人。\n***')).toEqual([])
+  })
+
+  it('分隔符之前确实平铺直叙的，照报不误', () => {
+    expect(checkChapterHook('他回到家。\n吃过饭后，他洗了个澡，然后安稳地睡了过去。\n---')).toHaveLength(1)
+  })
+
+  it('整章只有分隔符时不报（没内容就没法判）', () => {
+    expect(checkChapterHook('---')).toEqual([])
+  })
+
   it('空正文不报（没内容就没法判）', () => {
     expect(checkChapterHook('')).toEqual([])
     expect(checkChapterHook('   \n  ')).toEqual([])

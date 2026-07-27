@@ -19,7 +19,7 @@ export const EM_DASH_KEEP = 2
 /** 独立分隔符行（---/———/……/****）：prompt 规则每章最多 1 处（视角切换/重大时空跳跃专用）。
  *  真机 v42：模型当场景切换万金油用（58 处/15 章，密度 3.3%，超参考上限 10 倍）。 */
 export const SEPARATOR_LINE_KEEP = 1
-const SEPARATOR_LINE_RE = /^(?:[*＊]{3,}|[-—_=~·•]{3,}|…{2,})$/
+export const SEPARATOR_LINE_RE = /^(?:[*＊]{3,}|[-—_=~·•]{3,}|…{2,})$/
 
 export interface ParagraphStyleFix {
   fixed: string

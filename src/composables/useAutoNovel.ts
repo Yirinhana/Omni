@@ -48,6 +48,7 @@ import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } 
 import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
 import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
+import { createBestDraftTracker } from '@/utils/bestDraftTracker'
 import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { createPersistGuard } from '@/utils/persistGuard'
 import { resolveOutputBudget, type BudgetTier } from '@/utils/modelOutputBudget'
@@ -3017,16 +3018,19 @@ async function enforceChapterQuality(
   extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
   seed: AutoNovelSeed,
   volumeIndex: number
-): Promise<{ body: string; summary: string; emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null }> {
-  let best = initial
-  let bestScore = Number.POSITIVE_INFINITY
-  let bestMotivation: MotivationAuditResult = { ok: true, issues: [] }
-  let bestEmotion: EmotionAuditResult | null = null
-  let bestConsistency: ConsistencyAuditResult | null = null
-  let bestFindings: AuditFinding[] = []
+): Promise<{ body: string; summary: string; emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null; reworkRounds: number; blockingFirstRound: number }> {
+  // v53 实测真 bug：原来 best 一个变量身兼两职（最优稿 + 下一轮输入），返工稿直接赋给它，
+  // 下一轮评分更差时 `score < bestScore` 不成立、best 就停在那份更差的稿上，
+  // 而随稿返回的审计仍是旧稿的——留档描述的不是保存下来的那一稿。
+  // 与 v48 拷问循环那次是同一类错，现在由 bestDraftTracker 把两者分开记账。
+  const tracker = createBestDraftTracker<{ body: string; summary: string }, {
+    motivation: MotivationAuditResult; emotion: EmotionAuditResult | null;
+    consistency: ConsistencyAuditResult | null; findings: AuditFinding[]
+  }>(initial)
+  let blockingFirstRound = 0
 
   for (let round = 1; round <= MAX_QUALITY_ROUNDS; round++) {
-    const target = round === 1 ? initial : best
+    const target = tracker.nextInput()
     const clients = [useAgentStream(), useAgentStream(), useAgentStream()]
     const started = Date.now()
     const [motivation, emotion, consistency] = await Promise.all([
@@ -3065,14 +3069,8 @@ async function enforceChapterQuality(
 
     // 打分：高危权重最大，用来决定要不要换稿（各闸共用"更干净才采纳"的一把尺）
     const score = findings.reduce((sum, f) => sum + (f.severity === 'high' ? 5 : f.severity === 'medium' ? 2 : 1), 0)
-    if (score < bestScore) {
-      bestScore = score
-      best = target
-      bestMotivation = motivation
-      bestEmotion = emotion
-      bestConsistency = consistency
-      bestFindings = findings
-    }
+    if (round === 1) blockingFirstRound = findings.filter(f => f.severity === 'high').length
+    tracker.observe(target, score, { motivation, emotion, consistency, findings })
 
     if (!findings.length) break
     if (round === MAX_QUALITY_ROUNDS) break   // 末轮只复核不再返工
@@ -3085,13 +3083,19 @@ async function enforceChapterQuality(
       )
       if (state.value.canon) candidate.body = correctChapterAgainstCanon(candidate.body, state.value.canon).corrected
       candidate.body = fixParagraphStyle(candidate.body).fixed
-      best = candidate   // 下一轮复核它；若更差，上面的 score 比较会把 best 换回来
+      tracker.rework(candidate)   // 只换下一轮输入；这稿还没复核，没资格顶掉最优稿
     } catch (error: any) {
       pushLog(`第${chapterIndex + 1}章合并返工失败（沿用原稿）：${error?.message || error}`)
       break
     }
   }
 
+  const chosen = tracker.bestPayload()
+  const bestMotivation: MotivationAuditResult = chosen?.motivation ?? { ok: true, issues: [] }
+  const bestEmotion = chosen?.emotion ?? null
+  const bestConsistency = chosen?.consistency ?? null
+  const bestFindings = chosen?.findings ?? []
+  const best = tracker.best()
   for (const issue of bestMotivation.issues.filter(i => i.severity === 'low')) {
     pushLog(`动机审计低风险：${issue.who}：${issue.problem}`)
   }
@@ -3104,7 +3108,7 @@ async function enforceChapterQuality(
   if (remaining.length) {
     throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(i => `${i.who}-${i.problem}`).join('；')}`)
   }
-  return { ...best, emotion: bestEmotion, consistency: bestConsistency }
+  return { ...best, emotion: bestEmotion, consistency: bestConsistency, reworkRounds: tracker.reworkRounds(), blockingFirstRound }
 }
 
 
@@ -3788,9 +3792,11 @@ async function runPipeline() {
                 { artifact: retry, violations: gap(after) }
               )
               candidate = choice.artifact
+              // 综合分是**罚分**（离语料基准的距离），越低越好——v53 日志里"综合分 65→32"
+              // 读起来像倒退，其实是改好了。写清楚，别让公子对着读数猜。
               pushLog(choice.improved
-                ? `第${i + 1}章句长返工：长句 ${(before.longRatio * 100).toFixed(1)}%→${(after.longRatio * 100).toFixed(1)}%，中位 ${before.median}→${after.median}，综合分 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}，采纳返工稿`
-                : `第${i + 1}章句长返工未改善（综合分 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}，中位 ${before.median}→${after.median}），沿用原稿`)
+                ? `第${i + 1}章句长返工：长句 ${(before.longRatio * 100).toFixed(1)}%→${(after.longRatio * 100).toFixed(1)}%，中位 ${before.median}→${after.median}，偏离度 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}（越低越贴语料），采纳返工稿`
+                : `第${i + 1}章句长返工未改善（偏离度 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}，越低越好；中位 ${before.median}→${after.median}），沿用原稿`)
             } catch (e: any) {
               pushLog(`第${i + 1}章句长返工失败（沿用原稿）：${e?.message || e}`)
             }
@@ -3805,10 +3811,16 @@ async function runPipeline() {
 
           // 留档：校雠逐章记录（v46 教训——只进技能报告聚合数字就无法事后判误报）
           if (quality.consistency) {
-            const blockingBefore = blockingConsistencyIssues(quality.consistency).length
+            // v53 教训：reworked 曾写死 false、blockingBefore 取的却是返工**之后**的残留——
+            // 字段名与取值对不上，事后根本判不了返工有没有生效（v46 立这份留档就是为了能判）。
             state.value.consistencyAudits = [
               ...state.value.consistencyAudits.filter(item => item.chapterIndex !== i),
-              buildConsistencyAuditRecord({ chapterIndex: i, audit: quality.consistency, reworked: false, blockingBefore })
+              buildConsistencyAuditRecord({
+                chapterIndex: i,
+                audit: quality.consistency,
+                reworked: quality.reworkRounds > 0,
+                blockingBefore: quality.blockingFirstRound
+              })
             ]
           }
           // 留档：情绪核销

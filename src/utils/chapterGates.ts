@@ -3,6 +3,8 @@
 // 原则：程序能判死的才程序判。判不了的（"这一段是不是设定说明"）用可验证的代理指标，
 // 且宁可漏报也不误伤——误伤会让作者不再信任红标，那比没有红标更糟。
 
+import { SEPARATOR_LINE_RE } from './paragraphStyle'
+
 interface BeatLike {
   estWords?: number
 }
@@ -50,6 +52,10 @@ const SUSPENSE_WORDS = /本该|竟是|却是|居然|忽然|再也|从未|第一�
 /** 章末是否留钩。平铺直叙的收尾（安稳睡下、一切如常）红标。 */
 export function checkChapterHook(body: string): string[] {
   const paragraphs = String(body || '').split(/\n+/).map(p => p.trim()).filter(Boolean)
+    // v53 实测：15/15 章全报"无钩"，证据却是「---」——史官偶尔用分隔符行收尾
+    // （项目允许每章 1 处用于视角切换），闸就拿这行当章末段落。
+    // 一个每章必响的闸是噪音不是信号：判钩子要看最后一段**正文**。
+    .filter(p => !SEPARATOR_LINE_RE.test(p.replace(/\s+/g, '')))
   const last = paragraphs[paragraphs.length - 1]
   if (!last) return []
   if (HOOK_ENDINGS.test(last)) return []
