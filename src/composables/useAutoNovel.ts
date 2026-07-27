@@ -45,6 +45,7 @@ import { planApprovalModeSwitch, resolveAutoReleaseAction, type ApprovalGates } 
 import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpansionBatch'
 import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
+import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
@@ -2099,13 +2100,29 @@ async function repairMissedIntersections(
   const repaired: string[] = []
   const canon = state.value.canon
   if (!canon || !missed.length) return repaired
-  for (const miss of missed.slice(0, 3)) {
+  for (const miss of missed.slice(0, MAX_PLANTS_PER_VOLUME)) {
     const target = targets.find(t => t.key === miss.key)
     if (!target) continue
-    // 按弧段找本章：segments 在卷内按章序比例切分（与切片同款映射）
-    const segIdx = (state.value.volumes[finishedVolumeIndex]?.segments || []).indexOf(target.segmentId)
-    const pos = segIdx >= 0 ? Math.min(chapters.length - 1, Math.floor(segIdx * chapters.length / Math.max(1, (state.value.volumes[finishedVolumeIndex]?.segments || []).length))) : chapters.length - 1
-    const chapter = chapters[Math.max(0, pos)]
+    // 按弧段找本章：segments 在卷内按章序比例切分（与切片同款映射）。
+    // ★ 波及面保护（新）：原实现直接按段序比例取章，可能选到卷首——
+    // 改一章会牵动其后所有已成稿章（它们是照着旧文写的）。
+    // pickPlantChapter 取该弧段覆盖章里最靠后的一章，且下游超上限就不补，留人工。
+    const volSegs = state.value.volumes[finishedVolumeIndex]?.segments || []
+    const segIdx = volSegs.indexOf(target.segmentId)
+    const segmentChapters = segIdx >= 0
+      ? chapters
+        .filter((_, pos) => Math.min(volSegs.length - 1, Math.floor(pos * volSegs.length / Math.max(1, chapters.length))) === segIdx)
+        .map(c => c.index + 1)
+      : chapters.slice(-1).map(c => c.index + 1)
+    const pick = pickPlantChapter({
+      segmentChapters,
+      volumeChapters: chapters.map(c => c.index + 1)
+    })
+    if ('skip' in pick) {
+      pushLog(`暗线补写跳过 ${miss.key}：${pick.skip}`)
+      continue
+    }
+    const chapter = chapters.find(c => c.index + 1 === pick.chapter)
     if (!chapter) continue
     try {
       streamClient.reset()
@@ -2121,7 +2138,12 @@ ${chapter.content}` }],
       const rawBody = filterThinkingContent(r.content)
       const firstNl = rawBody.indexOf(String.fromCharCode(10))
       const body = (rawBody.startsWith('#') && firstNl > 0 ? rawBody.slice(firstNl + 1) : rawBody).trim()
+      // 上下限都要卡：只有下限时，把整章翻倍重写照样能通过（补写是外科手术不是重写）
       if (body.length < chapter.content.length * 0.8) continue  // 补写变缩写，不收
+      if (body.length > chapter.content.length * 1.25) {
+        pushLog(`暗线补写弃用 ${miss.key}：改动过大（${chapter.content.length} → ${body.length} 字），已按外科手术标准打回`)
+        continue
+      }
       const at = state.value.chapters.findIndex(c => c.index === chapter.index)
       if (at >= 0) {
         state.value.chapters = state.value.chapters.map((c, i) => i === at ? { ...c, content: body, wordCount: body.length, previousContent: c.content } : c)
