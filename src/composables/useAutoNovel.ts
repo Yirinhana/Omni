@@ -64,6 +64,7 @@ import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import { checkBeatWordDeviation, checkInfoDensity, checkChapterHook } from '@/utils/chapterGates'
+import { normalizeBeatBudget } from '@/utils/beatBudget'
 import { checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, analyzeSentenceRhythm, rhythmScore } from '@/utils/sentenceRhythm'
 import {
   parseGrillAssessment,
@@ -1419,11 +1420,17 @@ async function callVolumeExpansion(
         ? { a: String(c.conflictSides.a || ''), b: String(c.conflictSides.b || '') }
         : undefined,
       pace: c.pace === 'fast' || c.pace === 'slow' || c.pace === 'breath' ? c.pace as ChapterPace : undefined,
-      beats: Array.isArray(c.beats) ? c.beats.slice(0, 5).map((b: any) => ({
-        emotion: String(b?.emotion || ''), function: String(b?.function || ''),
-        estWords: Math.max(0, Number(b?.estWords) || 0),
-        satisfactionType: b?.satisfactionType ? String(b.satisfactionType) : undefined
-      })).filter((b: any) => b.emotion && b.function) : undefined,
+      // v53 教训：各拍 estWords 之和按卷是个常数、跟目标字数无关（卷二 5000 对 2200 = 2.27x），
+      // 史官 prompt 逐拍印着"约 1250 字"，等于每章被推着写长——章字数 8/15 越界的根因。
+      // 章纲 prompt 里那句"之和≈本章目标字数"模型不听；prompt 没牙齿就程序化（同 canonGuard）。
+      beats: Array.isArray(c.beats) ? normalizeBeatBudget(
+        c.beats.slice(0, 5).map((b: any) => ({
+          emotion: String(b?.emotion || ''), function: String(b?.function || ''),
+          estWords: Math.max(0, Number(b?.estWords) || 0),
+          satisfactionType: b?.satisfactionType ? String(b.satisfactionType) : undefined
+        })).filter((b: any) => b.emotion && b.function),
+        state.value.seed?.targetWordsPerChapter || 0
+      ) : undefined,
       // 明暗线期 2：本章暗线切片由程序从暗线书切出（不走模型，truth/readerBlind 不进）
       darkSlice: buildDarkSlice(effectiveCanon(volumeIndex), volumes, volumeIndex, chapterOffset + j, target.chapters_target) || undefined
     }

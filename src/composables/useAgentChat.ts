@@ -34,6 +34,7 @@ import {
 import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
 import { isSameSeed } from '@/utils/seedIdentity'
+import { describeNoopModeSwitch } from '@/utils/noopTool'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
@@ -1447,6 +1448,12 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       return { observation: `档案已切至：${a.profile}` }
     }
     case 'set_approval_mode': {
+      // v54 实测：模式本来就是 auto，她还连调三次，自旋熔断在她落种之前就把她停了。
+      // 根因是**无操作返回了成功**——"已切换"读起来像有进展，她以为没生效就再来一次。
+      // 与"重复落种"同源：状态没变就如实说，并把她推回正事。
+      if (ctl.state.value.approvalMode === a.mode) {
+        return { observation: describeNoopModeSwitch(String(a.mode)) }
+      }
       await ctl.setApprovalMode(a.mode)
       return { observation: a.mode === 'auto' ? '已切换为完全访问：圣经、大纲、章节与卷间检阅均不再停靠，若刚好停在审核点会立即续跑' : a.mode === 'discuss' ? '已切换为只读讨论：小女子只陪公子聊、不动手——要办事切回逐步审批或完全访问即可' : '已切换为逐步审批：圣经、大纲等大方向会停下等公子过目；章节由你连续写，公子随时插话返工（想每章都停就再开逐章停靠）' }
     }

@@ -170,4 +170,23 @@ describe('looksLikeHasMoreWork', () => {
   it('已收口的话不算', () => {
     expect(looksLikeHasMoreWork('已然搁笔，共成三章。')).toBe(false)
   })
+
+  /**
+   * v54 双书并发实测：公子说"开一本书…直接完全访问模式跑"，她回
+   *   「落种前先把审批模式切到 auto，免得每步都来扰你。」
+   * 切完模式就收口了——种子没落，公子得再推一句才发车。
+   *
+   * "X 前先 Y" 是"我在做前置步骤、正事还没办"的常见说法，
+   * 规则却只认"先 X 然后 Y"。同一个意思换个语序就漏。
+   */
+  it('「X 前先 Y」= 正事还没办（v54 实测：切完模式就收口的根因）', () => {
+    expect(looksLikeHasMoreWork('落种前先把审批模式切到 auto，免得每步都来扰你。')).toBe(true)
+    expect(looksLikeHasMoreWork('在发车之前先把文风范本导进来。')).toBe(true)
+    expect(looksLikeHasMoreWork('动笔前，先把卷纲那处矛盾平了。')).toBe(true)
+  })
+
+  it('已经是完成体的"之前"不误判（说的是过去，不是待办）', () => {
+    expect(looksLikeHasMoreWork('这一稿比之前干净多了。')).toBe(false)
+    expect(looksLikeHasMoreWork('之前那版已经作废。')).toBe(false)
+  })
 })
