@@ -38,6 +38,7 @@ import { filterThinkingContent } from '@/utils/productionParsers'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { isTruncatedJson, assertCanonGrounded } from '@/utils/canonFromProse'
 import { repairUnmatchedBracketsInJson } from '@/utils/jsonBracketRepair'
+import { repairStrayCloserInJson } from '@/utils/jsonStrayCloser'
 import { buildStructorSystemPrompt, buildStructorUserPrompt, type StructorSegment } from '@/prompts/agents/structor'
 import { buildPackagerSystemPrompt, buildPackagerUserPrompt } from '@/prompts/agents/packager'
 import { resolveNovelMode, assertOutlineCoverage, clampActsToTarget, shouldGateAfterChapter } from '@/utils/autoNovelGuards'
@@ -1415,12 +1416,15 @@ async function callArchivist(
 
 // ─── 故事 Canon：前置定稿 + 监制审表 ───────────────────────
 
+/** canon 重试轮次：它是长篇的硬依赖（失败即杀书），v52 两次都不够 */
+const CANON_ATTEMPTS = 3
+
 async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<StoryCanon> {
   // 全卡司 canon 是大 JSON、思考型模型慢——实测 300s 会把已产出 1.7 万字符的
   // 正常生成掐断。放宽到 600s（与史官一致），并加重试
   let lastErr = ''
   let parseFeedback = ''
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= CANON_ATTEMPTS; attempt++) {
     try {
       // 第二次带错误反馈：真机实测模型会产"重复键+多余括号"类语法错，空重试只是再赌一次
       return await buildStoryCanonOnce(seed, bibleText, parseFeedback || undefined)
@@ -1431,7 +1435,7 @@ async function buildStoryCanon(seed: AutoNovelSeed, bibleText: string): Promise<
       parseFeedback = `【上次输出有语法错误，本次必须输出严格合法 JSON】错误信息：${lastErr.slice(0, 200)}。常见错因：同一对象里重复键（如两个 mask）、数组/对象括号错配、字符串内未转义的引号。全部字段重写一遍，不要沿用上次的错误结构。`
     }
   }
-  throw new Error(`故事 canon 两次尝试均失败：${lastErr}`)
+  throw new Error(`故事 canon ${CANON_ATTEMPTS} 次尝试均失败：${lastErr}`)
 }
 
 async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repairNote?: string): Promise<StoryCanon> {
@@ -1441,6 +1445,11 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     let parsed = extractJsonFromText(cleaned) as any
     if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
       parsed = extractJsonFromText(escapeControlCharsInJsonStrings(cleaned)) as any
+    }
+    // v52 实测：模型多吐一个 `}` 把对象提前关掉、后续字段落进数组——删掉它，
+    // 那份 16891 字的 canon 直接变合法（10 张卡 / 18 段明线本来一个都不该丢）
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
+      parsed = extractJsonFromText(repairStrayCloserInJson(cleaned)) as any
     }
     if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as any)[requiredKey])) {
       parsed = extractJsonFromText(repairUnescapedQuotesInJson(cleaned)) as any
