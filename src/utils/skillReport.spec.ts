@@ -66,11 +66,44 @@ describe('buildSkillReport', () => {
 
     expect(report.programGates.chapterPace).toMatchObject({ checks: 2, triggeredChecks: 1, findings: 2, triggerRate: 0.5 })
     expect(report.grill).toMatchObject({ assessments: 3, repairs: 2, initialFindings: 3, findingObservations: 6, unresolved: 1 })
-    expect(report.grill.closureRate).toBeCloseTo(2 / 3)
+    // 这条断言原来固化的是**错公式** (首轮数−末轮数)/首轮数 = 2/3。
+    // 末轮那些多半是拷问官对修订稿提的新问题，不是首轮没改掉的（v54 实测）。
+    // 没有问题原文就配不了对——报 null，不给错数字。
+    expect(report.grill.closureRate).toBeNull()
+    expect(report.grill.residualFindings).toBe(1)
     expect(report.readerReview.status).toBe('not-collected')
     expect(report.readerReview.rejectionRate).toBeNull()
     expect(report.limitations.some(item => item.includes('不能把缺失数据记作 0%'))).toBe(true)
     expect(formatSkillReportSummary(report)).toContain('未采集（不冒充 0%）')
+  })
+
+  it('闭环率按问题身份配对：末轮全是新问题时算全闭环，而不是按数量相减', () => {
+    const report = buildSkillReport({
+      bookId: 'b', title: 't', appVersion: '0', generatedAt: '2026-07-28T00:00:00.000Z',
+      chapters: [chapter(['“有人说话。”', '他继续做事。'])], telemetry: createSkillTelemetry(),
+      grillReports: [{
+        scope: 'canon', rounds: 3, repairs: 2, converged: false, unresolvedTotal: 2,
+        findingsByRound: [2, 3, 2],
+        firstRoundIssues: ['老周的行为逻辑断档，性格不支持这个举动', '林织的交流全是功能性的，读者记不住她'],
+        latestIssues: ['深渊之主的镜像关系没有被场景化利用', '残党在终局的处境读者完全不知道']
+      }]
+    })
+    // 首轮两条都不在末轮里 = 都改掉了；末轮那两条是新提的，算"还欠着"，不算没闭环
+    expect(report.grill.closureRate).toBe(1)
+    expect(report.grill.residualFindings).toBe(2)
+  })
+
+  it('首轮问题原封不动留到末轮 → 闭环率 0', () => {
+    const stuck = ['老周的行为逻辑断档，性格不支持这个举动']
+    const report = buildSkillReport({
+      bookId: 'b', title: 't', appVersion: '0', generatedAt: '2026-07-28T00:00:00.000Z',
+      chapters: [chapter(['“有人说话。”', '他继续做事。'])], telemetry: createSkillTelemetry(),
+      grillReports: [{
+        scope: 'canon', rounds: 2, repairs: 1, converged: false, unresolvedTotal: 1,
+        findingsByRound: [1, 1], firstRoundIssues: stuck, latestIssues: [...stuck]
+      }]
+    })
+    expect(report.grill.closureRate).toBe(0)
   })
 
   it('检查失败不冒充洁净命中率，并显式降低覆盖率', () => {

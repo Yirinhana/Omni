@@ -1,3 +1,4 @@
+import { computeClosure } from './findingClosure'
 import type { GrillScope } from './grillLoop'
 
 export const SKILL_REPORT_SCHEMA_VERSION = 1
@@ -28,6 +29,10 @@ export interface GrillMetricInput {
   converged: boolean
   unresolvedTotal: number
   findingsByRound?: number[]
+  /** 首轮问题原文；缺失（旧存档）时闭环率报 null，不给错数 */
+  firstRoundIssues?: string[]
+  /** 末轮仍在的问题原文 */
+  latestIssues?: string[]
 }
 
 interface MetricReference {
@@ -72,6 +77,8 @@ export interface GrillEffectReport {
   findingRoundRate: number | null
   unresolved: number
   closureRate: number | null
+  /** 末轮仍挂着的问题数（含新提的）——"还欠着多少"，与闭环率是两件事 */
+  residualFindings: number
   convergedScopes: number
   scopeCount: number
 }
@@ -300,6 +307,23 @@ function gateReport(input: SkillGateTelemetry): ProgramGateReport {
   }
 }
 
+/**
+ * 按问题身份算闭环率：把各 scope 的首轮问题与末轮问题配对，看有几条被改掉。
+ * 任一 scope 缺少问题原文（旧存档）就整体报 null——不拿半份数据凑一个数。
+ */
+function closureFromTexts(inputs: readonly GrillMetricInput[]): number | null {
+  const usable = inputs.filter(i => Array.isArray(i.firstRoundIssues))
+  if (!usable.length) return null
+  let initial = 0
+  let closed = 0
+  for (const input of usable) {
+    const r = computeClosure(input.firstRoundIssues || [], input.latestIssues || [])
+    initial += r.initial
+    closed += r.closed
+  }
+  return initial === 0 ? 1 : round(closed / initial)
+}
+
 function buildGrillReport(inputs: readonly GrillMetricInput[]): GrillEffectReport {
   const assessments = inputs.reduce((sum, input) => sum + nonNegative(input.rounds), 0)
   const repairs = inputs.reduce((sum, input) => sum + nonNegative(input.repairs), 0)
@@ -320,11 +344,17 @@ function buildGrillReport(inputs: readonly GrillMetricInput[]): GrillEffectRepor
     findingObservations,
     findingRoundRate: observedAssessments > 0 ? round(findingRounds / observedAssessments) : null,
     unresolved,
-    closureRate: observedAssessments === 0
-      ? null
-      : initialFindings > 0
-        ? round(Math.max(0, Math.min(1, (initialFindings - unresolved) / initialFindings)))
-        : (unresolved === 0 ? 1 : 0),
+    // 闭环率按**问题身份**配对：首轮的每一条，末轮还在不在。
+    //
+    // 原来是 (首轮数 − 末轮数) / 首轮数——而末轮那些多半是拷问官对**修订稿**提的
+    // **新**问题，分子在拿橘子减苹果。v54 实测 canon 首轮 8/末轮 7，报出 9.1%，
+    // 而末轮 7 条全是新批评；v53 的 [14,11,0] 末轮恰好为 0 就报 100%。
+    // 这指标只在批评者碰巧最后无话可说时才好看——对开放式文学批评者，那是运气。
+    //
+    // 没有问题原文的旧存档一律报 null：宁可没有数字，也不要一个错数字。
+    closureRate: closureFromTexts(inputs),
+    /** 末轮仍挂着的问题数（含新提的）——"还欠着多少"，与闭环率是两件事 */
+    residualFindings: unresolved,
     convergedScopes: inputs.filter(input => input.converged).length,
     scopeCount: inputs.length
   }

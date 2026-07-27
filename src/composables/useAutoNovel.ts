@@ -338,6 +338,8 @@ export interface GrillGateReport {
   unresolvedHigh: number
   unresolvedTotal: number
   latestIssues: GrillIssue[]
+  /** 首轮问题原文（截断保存）：闭环率靠它与末轮配对，光有计数算不出闭环 */
+  firstRoundIssues?: string[]
   findingsByRound: number[]
   revisionSummaries: string[]
   /** 只含四类作者不可替代的根本取舍；平台调性已在解析层过滤。 */
@@ -1930,7 +1932,10 @@ async function generateSkillReport(): Promise<SkillReport> {
   if (indexState.warning) pushLog(indexState.warning)
   let appVersion = 'unknown'
   try { appVersion = await getVersion() } catch { /* 非 Tauri 测试壳无版本 API */ }
-  const grillReports = Object.values(state.value.grillReports || {}).filter((report): report is GrillGateReport => Boolean(report))
+  const grillReports = Object.values(state.value.grillReports || {})
+    .filter((report): report is GrillGateReport => Boolean(report))
+    // 闭环率要配对问题原文：末轮问题从对象取 problem 串出来
+    .map(report => ({ ...report, latestIssues: (report.latestIssues || []).map(i => String(i.problem || '')) }))
   let report = buildSkillReport({
     bookId,
     title,
@@ -2017,6 +2022,9 @@ function saveGrillReport<T>(scope: GrillScope, maxRounds: number, result: GrillL
     unresolvedHigh: result.unresolvedHighCount,
     unresolvedTotal: result.unresolvedIssues.length,
     latestIssues: result.unresolvedIssues.map(issue => ({ ...issue })),
+    // 闭环率要按"问题身份"配对，光有每轮计数算不出来（拿末轮的新问题当首轮没改掉，
+    // 是 v54 报出 9.1% 的原因）。首轮问题原文留档，供 computeClosure 配对。
+    firstRoundIssues: (result.rounds[0]?.assessment.issues || []).map(i => String(i.problem || '').slice(0, 300)),
     findingsByRound: result.rounds.map(round => round.assessment.issues.length),
     revisionSummaries: result.rounds.map(round => round.repairSummary).filter((summary): summary is string => Boolean(summary)),
     authorDecisions: decisions,
