@@ -82,7 +82,10 @@
           <div class="load-more-hint" v-if="hasMoreMessages">上拉查看更早的对话</div>
           <template v-for="m in visibleMessages" :key="m.id">
             <!-- 工作单状态机卡：仅渲染已终结的（活跃工单钉在输入框上方固定面板，不随聊天滚走） -->
-            <PlanStateCard v-if="m.role === 'note' && m.plan && m.plan.state !== 'active'" :plan="m.plan" />
+            <PlanStateCard
+              v-if="m.role === 'note' && m.plan && m.plan.state !== 'active' && m.id !== chat.pinnedPlan.value?.messageId"
+              :plan="m.plan"
+            />
             <!-- 工具日志卡：note + tool 字段，现代 agent 日志（进行中/耗时/文件变更） -->
             <ToolLogCard v-else-if="m.role === 'note' && m.tool" :tool="m.tool" @delete="chat.removeMessage(m.id)" />
 
@@ -181,9 +184,15 @@
           </div>
         </div>
 
-        <!-- 活跃工作单：钉在对话框上方固定位置（像常驻 todo，随勾单实时更新，不随聊天滚走） -->
-        <div class="pinned-plan" v-if="chat.activePlanCard.value">
-          <PlanStateCard :plan="chat.activePlanCard.value" />
+        <!-- 常驻工作单：钉在对话框上方（像 todo list，随勾单实时更新、不随聊天滚走）。
+             钉的是最近一张单——办妥/搁下也留着，直到她立新单顶替；已终结的默认折起。 -->
+        <div class="pinned-plan" v-if="chat.pinnedPlan.value">
+          <button class="pinned-plan-toggle" @click="planCollapsed = !planCollapsed">
+            <span class="pinned-plan-caret">{{ planCollapsed ? '▸' : '▾' }}</span>
+            <span class="pinned-plan-goal">{{ chat.pinnedPlan.value.plan.goal }}</span>
+            <span class="pinned-plan-count">{{ planDoneCount }}/{{ chat.pinnedPlan.value.plan.steps.length }}</span>
+          </button>
+          <PlanStateCard v-if="!planCollapsed" :plan="chat.pinnedPlan.value.plan" />
         </div>
 
         <div class="input-area">
@@ -735,6 +744,16 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { key: '帮助', desc: '介绍砚秋都能做什么', mode: 'send', text: '介绍一下你都能做什么' }
 ]
 const slashMenuOpen = ref(false)
+// 常驻工作单的折叠态：办妥/搁下的单默认折起——它该一直在，但不该一直占半屏
+const planCollapsedManual = ref<boolean | null>(null)
+const planCollapsed = computed({
+  get: () => planCollapsedManual.value ?? (chat.pinnedPlan.value?.plan.state !== 'active'),
+  set: (v: boolean) => { planCollapsedManual.value = v }
+})
+const planDoneCount = computed(() =>
+  (chat.pinnedPlan.value?.plan.steps || []).filter(s => s.status === 'done').length)
+// 换了一张单就回到默认折叠策略（新单展开、旧单折起）
+watch(() => chat.pinnedPlan.value?.messageId, () => { planCollapsedManual.value = null })
 const slashActiveIndex = ref(0)
 const filteredSlashCommands = computed(() => {
   const q = draft.value.slice(1).trim()
@@ -1628,6 +1647,17 @@ onUnmounted(() => {
 .pinned-plan::-webkit-scrollbar { width: 5px; }
 .pinned-plan::-webkit-scrollbar-track { background: transparent; }
 .pinned-plan::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-full); }
+/* 折叠条：常驻单办妥后折起，只留目标与进度 */
+.pinned-plan-toggle {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 4px 2px; margin: 0 0 4px;
+  background: transparent; border: none; cursor: pointer;
+  color: var(--ink-soft); font-family: var(--font-sans); font-size: 12px; text-align: left;
+}
+.pinned-plan-toggle:hover { color: var(--ink); }
+.pinned-plan-caret { flex-shrink: 0; opacity: 0.7; }
+.pinned-plan-goal { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pinned-plan-count { flex-shrink: 0; font-family: var(--font-mono); opacity: 0.75; }
 /* 固定面板里的工作单卡：去气泡左边距、占满宽、不做 hover 位移 */
 .pinned-plan :deep(.plan-card) { margin: 0; max-width: 100%; }
 .pinned-plan :deep(.plan-card):hover { transform: none; box-shadow: var(--shadow-sm); }

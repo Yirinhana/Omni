@@ -35,6 +35,7 @@ import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
 import { isSameSeed } from '@/utils/seedIdentity'
 import { describeNoopModeSwitch } from '@/utils/noopTool'
+import { pickPinnedPlan } from '@/utils/pinnedPlan'
 import { createWatcherRegistry } from '@/utils/watcherRegistry'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
@@ -3175,11 +3176,14 @@ export function useAgentChat() {
     streamingText: readonly(streamingText),
     reasoningText: readonly(reasoningText),
     activeToolLabel: readonly(activeToolLabel),
-    /** 当前活跃工作单快照（固定面板绑定）：活跃时返回实时快照（勾单原位更新），收单/搁下即 null */
-    activePlanCard: computed(() => {
-      if (!activePlan.value || !activePlanNoteId.value) return null
-      return messages.value.find(m => m.id === activePlanNoteId.value)?.plan ?? null
-    }),
+    /**
+     * 常驻工作单（固定面板绑定）：钉住**最近一张**单，不管办没办完。
+     *
+     * 原来只在活跃时钉着，她一收单就消失——而她办完就收单，公子几乎看不到它。
+     * 公子明确要的是"像 todo list 一样固定在对话框上面"，那就得留着。
+     * 从消息流里取而不另存状态：切会话、重载存档自动跟着走，不会有第二份真相。
+     */
+    pinnedPlan: computed(() => pickPinnedPlan(messages.value)),
     libraryCache: readonly(libraryCache),
     refreshLibraryCache,
     activeChatId: readonly(activeChatId),
