@@ -98,3 +98,23 @@ export function buildRhythmDirective(r: SentenceRhythmReport): string {
     '对白照旧简短，只改叙述句。剧情事件、信息边界、章尾钩子一律不动。'
   ].join(nl)
 }
+
+/** 语料基准：中位 22-23 取中值，长句 22%，短句 38% */
+const TARGET_MEDIAN = 22.5
+const TARGET_LONG = 0.22
+const TARGET_SHORT = 0.38
+
+/**
+ * 句长节奏综合分（越小越好），用于"返工稿到底有没有更好"的采纳判定。
+ *
+ * v51 实测的真 bug：返工把长句比 7.1%→11.6%，**中位却 14→11**，而采纳只看长句比，
+ * 于是照收——稿子被改得更两极（更多超长 + 更多碎句），不是整体右移。
+ * 中位是真正的目标指标，必须进打分，而且权重最高。
+ */
+export function rhythmScore(r: Pick<SentenceRhythmReport, 'median' | 'longRatio' | 'shortRatio'>): number {
+  const medianGap = Math.abs(r.median - TARGET_MEDIAN)            // 每差 1 字记 1 分
+  const longGap = Math.max(0, TARGET_LONG - r.longRatio) * 100    // 每差 1 个百分点记 1 分
+  const shortGap = Math.max(0, r.shortRatio - TARGET_SHORT) * 100
+  // 中位权重最高：它是目标本身，长短占比只是达成它的手段
+  return medianGap * 2 + longGap + shortGap * 0.5
+}

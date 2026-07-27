@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { analyzeSentenceRhythm, checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, CORPUS_LONG_RATIO_MIN, CORPUS_SHORT_RATIO_MAX } from './sentenceRhythm'
+import { analyzeSentenceRhythm, checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, rhythmScore, CORPUS_LONG_RATIO_MIN, CORPUS_SHORT_RATIO_MAX } from './sentenceRhythm'
 
 /**
  * A1-5 文风模式层。v46 文风指纹：句长中位 15 vs 语料目标 22-23。
@@ -109,5 +109,43 @@ describe('buildRhythmDirective', () => {
   it('指令要讲怎么改，不是只说不合格', () => {
     const d = buildRhythmDirective(analyzeSentenceRhythm('他点头。'.repeat(40)))
     expect(d).toMatch(/逗号|复句|合/)
+  })
+})
+
+/**
+ * v51 实测的真 bug：返工把长句比从 7.1% 拉到 11.6%，**中位却从 14 跌到 11**，
+ * 而采纳打分只看长句比，于是照收不误——稿子被改得更两极（更多超长句 + 更多碎句），
+ * 而不是整体右移。中位是目标指标，不能不进打分。
+ */
+describe('rhythmScore', () => {
+  const mk = (median: number, longRatio: number, shortRatio: number) =>
+    ({ sentenceCount: 100, median, longRatio, shortRatio })
+
+  it('越接近语料越低分（分越低越好）', () => {
+    const good = rhythmScore(mk(22, 0.22, 0.38))
+    const bad = rhythmScore(mk(11, 0.05, 0.70))
+    expect(good).toBeLessThan(bad)
+  })
+
+  it('中位倒退时总分变差——即使长句比涨了（v51 回归线）', () => {
+    const before = rhythmScore(mk(14, 0.071, 0.55))
+    const after = rhythmScore(mk(11, 0.116, 0.60))
+    expect(after).toBeGreaterThan(before)
+  })
+
+  it('中位与长句比同时改善才算真的更好', () => {
+    const before = rhythmScore(mk(14, 0.071, 0.55))
+    const after = rhythmScore(mk(18, 0.15, 0.45))
+    expect(after).toBeLessThan(before)
+  })
+
+  it('完全达标时分数接近 0', () => {
+    expect(rhythmScore(mk(22, 0.22, 0.38))).toBeLessThan(5)
+  })
+
+  it('短句泛滥要计入惩罚', () => {
+    const normal = rhythmScore(mk(18, 0.15, 0.40))
+    const flooded = rhythmScore(mk(18, 0.15, 0.75))
+    expect(flooded).toBeGreaterThan(normal)
   })
 })

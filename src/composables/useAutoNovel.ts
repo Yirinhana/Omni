@@ -49,7 +49,7 @@ import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedInte
 import { createPersistGuard } from '@/utils/persistGuard'
 import { resolveOutputBudget, type BudgetTier } from '@/utils/modelOutputBudget'
 import { mergeAuditFindings, buildMergedDirective, type AuditFinding } from '@/utils/mergedRework'
-import { normalizeForeshadowPlanOrder } from '@/utils/foreshadowPlanOrder'
+import { normalizeForeshadowPlanOrder, normalizeSegmentRef } from '@/utils/foreshadowPlanOrder'
 import { WRITING_METHODS_FILE, parseWritingMethods, formatMethodsForPrompt, DEFAULT_WRITING_METHODS, type WritingMethod } from '@/utils/writingMethods'
 import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
@@ -60,7 +60,7 @@ import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import { checkBeatWordDeviation, checkInfoDensity, checkChapterHook } from '@/utils/chapterGates'
-import { checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, analyzeSentenceRhythm } from '@/utils/sentenceRhythm'
+import { checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, analyzeSentenceRhythm, rhythmScore } from '@/utils/sentenceRhythm'
 import {
   parseGrillAssessment,
   runGrillLoop,
@@ -1673,9 +1673,19 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
       payoffAt: String(item?.payoffAt || '').trim(),
       servesMystery: item?.servesMystery ? String(item.servesMystery).trim() : undefined
     }))
-    // 时序确定性收口（v50 实测 F8 plantAt=payoffAt=B5）：埋设与兑现同段=退化伏笔。
-    // 这条规则 prompt 里写过两遍模型照样犯——跨字段记账该由程序判死，不该丢给模型。
-    const ordered = normalizeForeshadowPlanOrder(rawPlan, (canon.brightLine || []).map(b => b.id))
+    // ① 记法收口（v51 实测：模型把 plantAt 写成 "V1（第1卷第1章）" 而非弧段 id，24 项校验全灭）。
+    //    卷号→弧段是查表不是猜：卷纲 segments 写着本卷覆盖哪几段，埋设取首段、兑现取末段。
+    const volSegs = (parsed.volumes || state.value.volumes || []).map((v: any) => (v?.segments || []) as string[])
+    const refFixed = volSegs.length
+      ? rawPlan.map((item: any) => ({
+          ...item,
+          plantAt: normalizeSegmentRef(item.plantAt, volSegs, 'plant'),
+          payoffAt: normalizeSegmentRef(item.payoffAt, volSegs, 'payoff')
+        }))
+      : rawPlan
+    // ② 时序确定性收口（v50 实测 F8 plantAt=payoffAt=B5）：埋设与兑现同段=退化伏笔。
+    //    这条规则 prompt 里写过两遍模型照样犯——跨字段记账该由程序判死，不该丢给模型。
+    const ordered = normalizeForeshadowPlanOrder(refFixed, (canon.brightLine || []).map(b => b.id))
     if (ordered.fixed > 0) pushLog(`伏笔计划时序收口：${ordered.fixed} 条埋设/兑现同段或倒置，已顺延兑现弧段`)
     canon.foreshadowPlan = ordered.plan
   }
@@ -3678,15 +3688,17 @@ async function runPipeline() {
               if (state.value.canon) retry.body = correctChapterAgainstCanon(retry.body, state.value.canon).corrected
               retry.body = fixParagraphStyle(retry.body).fixed
               const after = analyzeSentenceRhythm(retry.body)
-              const gap = (r: { longRatio: number }) => Array.from({ length: Math.max(0, Math.round((0.22 - r.longRatio) * 100)) }, (_, k) => String(k))
+              // v51 真 bug 修复：原来只按长句比打分，结果返工把长句比拉高、中位却从 14 跌到 11
+              // 也照收——稿子被改得更两极而不是整体右移。改用综合分（中位权重最高）。
+              const gap = (r: typeof before) => Array.from({ length: Math.max(0, Math.round(rhythmScore(r))) }, (_, k) => String(k))
               const choice = pickCleanerDraft(
                 { artifact: candidate, violations: gap(before) },
                 { artifact: retry, violations: gap(after) }
               )
               candidate = choice.artifact
               pushLog(choice.improved
-                ? `第${i + 1}章句长返工：长句 ${(before.longRatio * 100).toFixed(1)}% → ${(after.longRatio * 100).toFixed(1)}%，中位 ${before.median} → ${after.median}，采纳返工稿`
-                : `第${i + 1}章句长返工未改善（长句 ${(after.longRatio * 100).toFixed(1)}%），沿用原稿`)
+                ? `第${i + 1}章句长返工：长句 ${(before.longRatio * 100).toFixed(1)}%→${(after.longRatio * 100).toFixed(1)}%，中位 ${before.median}→${after.median}，综合分 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}，采纳返工稿`
+                : `第${i + 1}章句长返工未改善（综合分 ${Math.round(rhythmScore(before))}→${Math.round(rhythmScore(after))}，中位 ${before.median}→${after.median}），沿用原稿`)
             } catch (e: any) {
               pushLog(`第${i + 1}章句长返工失败（沿用原稿）：${e?.message || e}`)
             }

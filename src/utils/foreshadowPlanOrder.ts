@@ -41,3 +41,37 @@ export function normalizeForeshadowPlanOrder<T extends ForeshadowPlanLike>(
   })
   return { plan: next, fixed }
 }
+
+const CN_VOLUME_DIGIT: Record<string, number> = {
+  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10
+}
+
+/**
+ * 把"卷记法"的弧段引用映射回真正的弧段 id。
+ *
+ * v51 实测：模型把 plantAt 写成 "V1（第1卷第1章）" 而不是 "B1"，
+ * 12 条伏笔 × 2 字段 = 24 项校验全灭。prompt 里写着"如 B1"，模型照样换记法。
+ *
+ * 这不是猜——卷纲的 segments 数组就写着本卷覆盖哪几个弧段，是查表：
+ * 埋设取该卷首段（尽量早），兑现取该卷末段（尽量晚）。
+ * 认不出的原样返回，留给 checkPlotLines 去报，不用"修好了"掩盖问题。
+ */
+export function normalizeSegmentRef(
+  ref: string,
+  volumeSegments: readonly (readonly string[])[],
+  kind: 'plant' | 'payoff'
+): string {
+  const text = (ref || '').trim()
+  if (!text || text === FINAL_VOLUME) return text
+  // 已经是合法段 id
+  if (volumeSegments.some(segs => segs.includes(text))) return text
+
+  const arabic = text.match(/V\s*(\d+)/i)?.[1] || text.match(/第\s*(\d+)\s*卷/)?.[1]
+  const cn = text.match(/第\s*([一二三四五六七八九十])\s*卷/)?.[1]
+  const volumeNo = arabic ? Number(arabic) : (cn ? CN_VOLUME_DIGIT[cn] : NaN)
+  if (!Number.isFinite(volumeNo)) return text
+
+  const segs = volumeSegments[volumeNo - 1]
+  if (!segs?.length) return text
+  return kind === 'plant' ? segs[0] : segs[segs.length - 1]
+}
