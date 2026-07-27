@@ -122,7 +122,15 @@
                   </div>
                   <div class="embed-card-footer" v-if="chat.pendingSeed.value">
                     <button class="btn" @click="chat.sendUserMessage('种子还要改一下')">还要改</button>
-                    <button class="btn btn-primary" @click="chat.confirmSeed()">确认发车</button>
+                    <!-- 她还在说话时禁用：confirmSeed 开头就 `busy 即 return`，
+                         按钮却照样可点——点下去静默什么都不发生（v55 实测踩到，
+                         日志里连一条"发车"都没有）。这正是本项目打过多次的"死按钮"。 -->
+                    <button
+                      class="btn btn-primary"
+                      :disabled="chat.busy.value"
+                      :title="chat.busy.value ? '砚秋正在应答，稍候即可发车' : ''"
+                      @click="chat.confirmSeed()"
+                    >{{ chat.busy.value ? '稍候…' : '确认发车' }}</button>
                   </div>
                 </div>
 

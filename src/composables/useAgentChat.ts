@@ -3020,7 +3020,14 @@ async function clickOption(opt: AgentQuickOption) {
 }
 
 async function confirmSeed() {
-  if (!pendingSeed.value || busy.value) return
+  if (!pendingSeed.value) return
+  // v55 实测：她还在流式回复时点「确认发车」，这里静默 return——按钮却是可点的，
+  // 公子点下去什么都不发生、日志里连一条"发车"都没有（本项目打过多次的"死按钮"）。
+  // 界面已把按钮在 busy 时禁用；万一仍被点到（竞态/脚本），也要留痕，不许静默吞。
+  if (busy.value) {
+    push({ role: 'note', text: '砚秋正在应答，稍候再点「确认发车」——这一下没有生效。', fromSystem: true })
+    return
+  }
   busy.value = true
   busyOwner.value = 'seed'
   const operationId = ++activeTurnId
