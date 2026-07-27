@@ -250,7 +250,8 @@ JSON schema：
 - world 摘要【硬上限】800 中文字，快超就压缩：已了结事件只留一句结论
 - 保留旧摘要里未失效的伏笔条目
 - 严禁编造章中没提到的事
-- 严禁输出 markdown 包装，直接以 { 开头输出 JSON`
+- 严禁输出 markdown 包装，直接以 { 开头输出 JSON
+★ 输出纪律：**先出 JSON，推演从简**。你的分析过程不要写出来，直接给结果——真机实测推演写到一万多字会把输出预算吃光，JSON 根本吐不出来，整次调用作废。`
 }
 
 export function buildArchivistUserPrompt(opts: {

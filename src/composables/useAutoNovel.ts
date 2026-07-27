@@ -2061,9 +2061,9 @@ async function auditEndingConditions(finishedVolumeIndex: number): Promise<void>
   try {
     streamClient.reset()
     const r = await streamClient.invokeStream('Auditor_Prime', {
-      system: '你是终局条件核销员。据本卷各章摘要，判断给定的终局条件清单里哪些在本卷新集齐（剧情上已兑现，不是「快要兑现」）。只许从给定清单逐字选，不许发明或改写。输出严格 JSON：{ "newlyMet": ["条件原文..."] }，没有就给空数组。',
+      system: '你是终局条件核销员。据本卷各章摘要，判断给定的终局条件清单里哪些在本卷新集齐（剧情上已兑现，不是「快要兑现」）。只许从给定清单逐字选，不许发明或改写。输出严格 JSON：{ "newlyMet": ["条件原文..."] }，没有就给空数组。★ 先出 JSON，不要写推演过程——推演会吃光输出预算导致 JSON 吐不出来。',
       messages: [{ role: 'user', content: `【终局条件清单（尚未集齐）】\n${pending.map(c => `- ${c.text}`).join('\n')}\n\n【本卷（第 ${finishedVolumeIndex + 1} 卷）各章摘要】\n${summaries}` }],
-      temperature: 0.1, maxTokens: 2048
+      temperature: 0.1, maxTokens: AUDIT_MAX_TOKENS
     }, 120_000, 'auto-ending-audit')
     if (!r.success) return
     const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
