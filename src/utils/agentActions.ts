@@ -257,6 +257,11 @@ export function validateAction(name: string, args: Record<string, unknown>): str
       if (typeof args.content !== 'string' || !args.content.trim()) return 'propose_skill_revision 缺少 content（泛用规律正文）'
       return null
     }
+    case 'pause_pipeline':
+    case 'resume_pipeline':
+      // bookId 可选（并发下指名道姓停/续某本；缺省 = 聚焦书）
+      return args.bookId === undefined || (typeof args.bookId === 'string' && args.bookId.trim())
+        ? null : 'pause/resume_pipeline 的 bookId 必须是 books/ 下的书 id'
     case 'list_tasks':
       return null
     case 'switch_book':

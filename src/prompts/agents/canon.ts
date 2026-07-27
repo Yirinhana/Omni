@@ -384,11 +384,12 @@ JSON schema（所有字段都可选，只给你要改的）：
   "mysteries": [{ "question": "谜题原文（主键，必须逐字一致）", "answer": "新答案" }],
   "brightLine": [{ "id": "B2", "…只写要改的字段…": "" }],
   "darkLine": [{ "id": "D3", "…只写要改的字段…": "" }],
+  "foreshadowPlan": [{ "content": "伏笔表层线索原文（主键，必须逐字一致）", "plantAt": "B2", "payoffAt": "B7" }],
   "endingDirection": "只在结局走向本身要改时给"
 }
 
 铁律：
-- **主键必须与现有条目逐字一致**（cards 用 name、mysteries 用 question、明暗线用 id）——对不上会被当成新增
+- **主键必须与现有条目逐字一致**（cards 用 name、mysteries 用 question、明暗线用 id、伏笔用 content）——对不上会被当成新增；v53 实测漏给主键的 3 条伏笔修订被整条丢弃
 - **只写要改的字段**：没写的字段系统会原样保留，不必复述
 - **一个问题至少落到一个条目上**：不许只回一句"已修正"而不给具体字段
 - 不许删除条目；不许把问题甩回给作者；不许输出解释性文字或 markdown 包装

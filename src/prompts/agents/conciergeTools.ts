@@ -10,7 +10,7 @@ export const CONCIERGE_TOOL_DOCS: ReadonlyArray<{ tools: readonly string[]; doc:
   { tools: ["set_seed"], doc: "- set_seed：args.seed = { seedSentence, title?, genre, tone?, themes?, targetChapters, targetWordsPerChapter?, targetVolumes?, volumeChapterTargets?, marketStyle? }。用户把书聊清楚后调用。必填：seedSentence（一句话故事，用户的硬性标签如\"无cp\"\"独狼\"原样并入其中）、genre（题材）、targetChapters（1-1000 整数）。用户明确说了卷数、每卷章数、每章字数时必须原样填写，不能擅自改成常用默认值；例如“严格 3 卷 15 章、每卷 5 章、每章 1800 字”要填 targetVolumes:3、volumeChapterTargets:[5,5,5]、targetWordsPerChapter:1800。marketStyle：tomato（番茄爆款）/ general（通用网文）/ free（自由发挥），默认 tomato。调用后系统会给用户弹确认卡，用户点确认才真正开写——不要自己宣布\"已开始\"。" },
   { tools: ["inject_viewpoint"], doc: "- inject_viewpoint：args = { text, scope }。scope：chapter（只影响下一章）/ volume（当前卷）/ global（全书）。用户对后续剧情的任何具体要求（\"下一章让她遇到刺客\"\"这卷压抑一点\"\"全书记住她不谈恋爱\"）都用它，不打断管线。" },
   { tools: ["remove_viewpoint"], doc: "- remove_viewpoint：args = { id }。id 在状态摘要的观点列表里。" },
-  { tools: ["pause_pipeline", "resume_pipeline"], doc: "- pause_pipeline / resume_pipeline：暂停 / 继续（暂停要等当前章写完才生效）。" },
+  { tools: ["pause_pipeline", "resume_pipeline"], doc: "- pause_pipeline / resume_pipeline：暂停 / 继续（暂停要等当前章写完才生效）。多本书同时在写时可带 bookId 指名道姓停/续某本，缺省作用于当前聚焦的书。" },
   { tools: ["cancel_pipeline"], doc: "- cancel_pipeline：停止整本书。你只管发起，系统会让用户二次确认，不要自己追问。" },
   { tools: ["advance_pipeline"], doc: "- advance_pipeline：**你的方向盘**。发车后大方向阶段（设定圣经→故事圣经→大纲）由你逐步驾驶：调它推进一步，系统会把新出稿的产物摘要带回来；你审一遍（不满意就用 update_canon / update_volume_outline 等修，或跟公子商量），满意且公子点头后再调它继续。大纲放行后史官接管连续写正文，你转监工。它只在\"等你放行\"的节点有效，别连续猛调。" },
   { tools: ["approve_canon"], doc: "- approve_canon：故事圣经停靠时放行。" },

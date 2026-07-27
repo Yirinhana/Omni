@@ -10,7 +10,7 @@ import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { loadSchedules, saveSchedules, makeSchedule, type ScheduleEntry } from '@/utils/scheduler'
 import { startScheduler } from './useScheduler'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
-import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, openNewBook, livePipelines, focusBook, type LongVolume } from './useAutoNovel'
+import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, openNewBook, livePipelines, focusBook, getPipeline, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, shouldAutoPackageBook, shouldAutoResolveAgentOptions, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentActionName, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
 import { buildToolsParam } from '@/utils/agentToolSchemas'
@@ -33,6 +33,7 @@ import {
 } from '@/utils/agentLoopPolicy'
 import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
+import { isSameSeed } from '@/utils/seedIdentity'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
@@ -1264,12 +1265,21 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
       const draft = mergeExplicitSeedConstraints((a.seed || {}) as SeedDraft, latestUserText)
       const missing = seedMissingFields(draft)
       if (missing.length) return { observation: `种子还缺：${missing.join('、')}。继续向用户确认这些项`, followUp: true }
-      // 幂等：已落未确认的同种子不再出新卡（真机 v24：她连调三次 set_seed，三张确认卡刷屏）
+      // ── 幂等一：书已经开跑了，别再落同一颗种 ──
+      // 她会把旧指令重放（历史里那条"开书"在她看来永远没办完），书跑起来之后
+      // pendingSeed 是空的，老幂等连拦都不拦。G8 期3 之后这会真开出第二本重复的书。
+      const liveSeed = ctl.state.value.seed
+      const livePhase = ctl.state.value.phase
+      if (isSameSeed(liveSeed, draft) && livePhase !== 'idle' && livePhase !== 'completed') {
+        return { observation: `这本书已经在写了（《${ctl.state.value.outline?.title || liveSeed?.title || '未定名'}》，第 ${ctl.state.value.chapters.length}/${ctl.state.value.totalChapters} 章，${livePhase}）——不用再落一次种。公子若要改设定就直说改哪项；真要另起一本，得是**另一个故事**。` }
+      }
+      // ── 幂等二：卡还挂着，同一颗种不再出新卡 ──
+      // 逐字比对治不了她换措辞/换标点（真机 v24 连调三次刷三张卡），改按归一化后的句子判同。
       const pending = pendingSeed.value
-      if (pending && pending.seedSentence === draft.seedSentence) {
+      if (isSameSeed(pending, draft)) {
         return { observation: '种子已经落在确认卡上了，正等着公子点「确认发车」——不用重复落。若公子想改种子，让他直接说要改哪项。' }
       }
-      if (pending && pending.seedSentence !== draft.seedSentence) {
+      if (pending && !isSameSeed(pending, draft)) {
         push({ role: 'note', text: '（种子卡已换新版：旧卡作废，以最新这张为准）' })
       }
       pendingSeed.value = draft
@@ -1281,12 +1291,19 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     case 'remove_viewpoint':
       await ctl.removeViewpoint(String(a.id))
       return { observation: '观点已撤销' }
-    case 'pause_pipeline':
-      ctl.pause()
-      return { observation: '已请求暂停：当前章写完后停下' }
-    case 'resume_pipeline':
-      await ctl.resume()
-      return { observation: '已继续' }
+    case 'pause_pipeline': {
+      // 并发下"暂停"必须说清停谁：带 bookId 就作用于那本，缺省是聚焦书
+      const target = a.bookId ? getPipeline(String(a.bookId)) : ctl
+      const who = a.bookId ? `《${target.state.value.outline?.title || target.state.value.seed?.title || a.bookId}》` : ''
+      target.pause()
+      return { observation: `已请求暂停${who}：当前章写完后停下` }
+    }
+    case 'resume_pipeline': {
+      const target = a.bookId ? getPipeline(String(a.bookId)) : ctl
+      const who = a.bookId ? `《${target.state.value.outline?.title || target.state.value.seed?.title || a.bookId}》` : ''
+      await target.resume()
+      return { observation: `已继续${who}` }
+    }
     case 'cancel_pipeline':
       return {
         observation: '等待用户二次确认停止',
