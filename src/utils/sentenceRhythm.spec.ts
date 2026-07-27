@@ -83,9 +83,10 @@ describe('needsRhythmRework', () => {
     expect(needsRhythmRework(short(40))).toBe(true)
   })
 
-  it('只是略低于红标线不返工——红标是提示，返工要花钱', () => {
-    // 长句 12%（低于红标线 15%）但短句没泛滥
-    expect(needsRhythmRework(short(9) + mid(13) + long(3))).toBe(false)
+  it('返工线与红标线对齐——红标报什么就返工什么（v50 教训）', () => {
+    // v50 实测：稿子改到长句 10.9%/短句 52.3% 就不再触发返工，而红标仍在报，
+    // 形成"测得出、不再改"的死区。现在两条线合一，不留死区。
+    expect(needsRhythmRework(short(9) + mid(13) + long(3))).toBe(true)
   })
 
   it('配比健康时不返工', () => {

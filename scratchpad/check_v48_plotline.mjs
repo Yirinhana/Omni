@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const dir = 'D:/Omni-Factory/novgen-g5-test-workspace-v48/books'
+const dir = 'D:/Omni-Factory/novgen-g5-test-workspace-v50/books'
 const book = fs.readdirSync(dir)[0]
 const canon = JSON.parse(fs.readFileSync(path.join(dir, book, 'story_canon.json'), 'utf8'))
 

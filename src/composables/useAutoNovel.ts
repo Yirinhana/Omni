@@ -47,6 +47,7 @@ import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
 import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { createPersistGuard } from '@/utils/persistGuard'
+import { normalizeForeshadowPlanOrder } from '@/utils/foreshadowPlanOrder'
 import { WRITING_METHODS_FILE, parseWritingMethods, formatMethodsForPrompt, DEFAULT_WRITING_METHODS, type WritingMethod } from '@/utils/writingMethods'
 import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
@@ -1651,12 +1652,17 @@ function coerceCanon(parsed: any, seed: AutoNovelSeed): StoryCanon {
     }))
   }
   if (Array.isArray(parsed.foreshadowPlan)) {
-    canon.foreshadowPlan = parsed.foreshadowPlan.map((item: any) => ({
+    const rawPlan = parsed.foreshadowPlan.map((item: any) => ({
       content: String(item?.content || '').trim(),
       plantAt: String(item?.plantAt || '').trim(),
       payoffAt: String(item?.payoffAt || '').trim(),
       servesMystery: item?.servesMystery ? String(item.servesMystery).trim() : undefined
     }))
+    // 时序确定性收口（v50 实测 F8 plantAt=payoffAt=B5）：埋设与兑现同段=退化伏笔。
+    // 这条规则 prompt 里写过两遍模型照样犯——跨字段记账该由程序判死，不该丢给模型。
+    const ordered = normalizeForeshadowPlanOrder(rawPlan, (canon.brightLine || []).map(b => b.id))
+    if (ordered.fixed > 0) pushLog(`伏笔计划时序收口：${ordered.fixed} 条埋设/兑现同段或倒置，已顺延兑现弧段`)
+    canon.foreshadowPlan = ordered.plan
   }
   // 交汇点密度与揭示卷号确定性收口（G7.7 拆层回归兜底，覆盖全部 canon 生成路径）
   const density = normalizeCanonPlotDensity(canon, { maxVolume: resolveVolumeCount(seed), maxPerSegment: 2 })

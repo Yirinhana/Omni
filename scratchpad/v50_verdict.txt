@@ -1,0 +1,42 @@
+=== v49 基本面 ===
+phase = completed | 章数 = 15/15
+lastError = None
+
+=== 九件新功能的第一次实弹 ===
+[PASS] stateDelta 填充                5/5 段有四维变化（v49 是 15/15——范例全空被照抄）
+[PASS] brightLine actions 填充        5/5 段有 actions（v49 是 15/15）
+[PASS] 滚动快照                         3 格（15 章应有 3 格）['1-5', '6-10', '11-15']
+[PASS] 校雠官降级率                       degraded 0/15（v49 是 1/15=6.7%，v46 是 33%）分布={'clean': 13, 'reworked': 2}
+
+[PASS] 拷问最优稿·canon                  findingsByRound=[9, 7, 8] unresolved=7 repairs=2 stop=max-rounds
+[PASS] 拷问最优稿·outline                findingsByRound=[0, 0] unresolved=0 repairs=0 stop=clean
+[PASS] 情绪核销                         15 章有记录 | declared=12 delivered=12 | 有漏拍的章=[8]
+
+[FAIL] 文风·长句比                       10.9%（v49 是 5.3%，语料 22%，闸门线 15%）
+[FAIL] 文风·句长中位                      14 字（v49 是 14，语料 22-23）
+[PASS] 文风·短句比                       52.3%（v49 是 61.2%，语料 38%）
+[PASS] 逗号结尾段                        0 处（应为 0）
+
+=== 技能报告 ===
+appVersion = 0.45.1 | 章数 = 15 | 字数 = 39693
+scores = {"styleFingerprint": 78.3, "maskLeakClean": 100, "chapterPaceClean": 93.3, "motivationAuditClean": 94.1, "plotLineClean": 0, "emotionAuditClean": 93.3, "emotionFlatlineClean": 100, "consistencyAuditClean": 70.6, "grillClosure": 22.2, "readerAcceptance": null}
+[FAIL] plotLineClean                0（v48/v46 都是 0——stateDelta 空是根因）
+[FAIL] grill 闭环率                    22.2（v49 是 25，v46 是 15.4）
+[PASS] 校雠洁净分                        70.6（v49 是 28.6，v46 是 21.4）
+[PASS] 文风指纹分                        78.3（v49 是 61.4，v46 是 76.5）
+
+  maskLeak           checks=15 triggered=0 findings=0 failures=0
+  chapterPace        checks=15 triggered=1 findings=1 failures=0
+  motivationAudit    checks=17 triggered=1 findings=4 failures=0
+  plotLine           checks=1 triggered=1 findings=3 failures=0
+  emotionAudit       checks=15 triggered=1 findings=1 failures=0
+  emotionFlatline    checks=16 triggered=0 findings=0 failures=0
+  consistencyAudit   checks=17 triggered=5 findings=7 failures=0
+  chapterStructure   checks=15 triggered=15 findings=44 failures=0
+
+=== 汇总 ===
+PASS 11 | FAIL 4 | N/A 0
+  未过：文风·长句比 —— 10.9%（v49 是 5.3%，语料 22%，闸门线 15%）
+  未过：文风·句长中位 —— 14 字（v49 是 14，语料 22-23）
+  未过：plotLineClean —— 0（v48/v46 都是 0——stateDelta 空是根因）
+  未过：grill 闭环率 —— 22.2（v49 是 25，v46 是 15.4）

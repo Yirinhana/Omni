@@ -63,20 +63,25 @@ export function checkSentenceRhythm(text: string): string[] {
   return warnings
 }
 
-/** 返工判定线：比红标线更严——红标是提示，返工要花钱。 */
-const REWORK_LONG_RATIO_MAX = 0.10
-const REWORK_SHORT_RATIO_MIN = 0.58
-
 /**
  * 是否值得为句长节奏返工一次。
+ *
  * v49 实测：prompt 层改动（清毒行 + 加语料范本）完全无效，句长中位反而 14→10——
- * 印证项目早有的教训「prompt 层约束对字数无效」。闸测得准但只红标不返工，所以改不动。
- * 只在**长句塌陷且短句泛滥**（v49 的 5.3% / 61.2% 就是这形态）时才触发。
+ * 印证项目早有的教训「prompt 层约束对字数无效」。所以改成程序闸触发定向返工。
+ *
+ * v50 实测：返工**确实有效**——长句比 5.3%→10.9%（翻倍）、短句比 61.2%→52.3%（首次进容差）、
+ * 文风指纹分 61.4→78.3（历史最高）。但它**卡在了阈值死区**：
+ * 返工线原本设成 long<10% 且 short>58%（比红标线 15%/55% 更严），
+ * 结果稿子改到 10.9%/52.3% 就不再触发，而红标仍在报——测得出、不再改。
+ *
+ * 现在把返工线与红标线**对齐**：红标报什么，就返工什么。理由是 v50 已经证明
+ * 返工的边际收益是正的（且有 pickCleanerDraft 兜底，改不好就沿用原稿），
+ * 没有理由留一条"知道不合格但不动手"的死区。
  */
 export function needsRhythmRework(text: string): boolean {
   const r = analyzeSentenceRhythm(text)
   if (r.sentenceCount < MIN_SENTENCES) return false
-  return r.longRatio < REWORK_LONG_RATIO_MAX && r.shortRatio > REWORK_SHORT_RATIO_MIN
+  return r.longRatio < CORPUS_LONG_RATIO_MIN || r.shortRatio > CORPUS_SHORT_RATIO_MAX
 }
 
 /** 返工指令：把本章实测数字交给模型，并讲清怎么改——不是只说"不合格"。 */
