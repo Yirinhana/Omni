@@ -682,6 +682,22 @@ CLAUDE.md 别处提到的 `npm run check` 一律用下面的等价命令替代�
 - 前端构建：`& "node_modules/.bin/vite.cmd" build`
 - Rust：`cargo test --lib --manifest-path src-tauri/Cargo.toml` / `cargo build --release --manifest-path src-tauri/Cargo.toml`
 
+**跑批期间也能出下一版二进制（2026-07-27 建立）**：运行中的 `novgen.exe` 会锁住
+`src-tauri/target/release/novgen.exe`，`cargo build --release` 到默认目录必然失败
+（`error: failed to remove file ... 拒绝访问`）。改用独立 target 目录即可并行编译：
+
+```powershell
+cargo build --release --manifest-path src-tauri/Cargo.toml --target-dir E:
+ovgen-build-next
+# 产物：E:
+ovgen-build-nextelease
+ovgen.exe（实测 1.8 分钟，14.5MB）
+# 跑批完本后直接 Copy-Item 覆盖线上 exe 或直接 Start-Process 这个路径
+```
+
+所以**源码改动、vue-tsc、vitest、vite build、cargo 并行构建全都不影响正在跑的书**——
+唯一被跑批串行化的是"真机验证"（同一时刻只有一条管线，这正是 G8 期3 要解决的）。
+
 **黑盒验证 exe**（无源码断言不算数，见 memory `feedback-blackbox-consumer-testing`）：
 给 WebView2 开远程调试口再用 CDP 驱动——
 `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9223'` 后启动 exe，
