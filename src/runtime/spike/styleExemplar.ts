@@ -90,12 +90,16 @@ export const STYLE_METHOD_BLOCK = `【网文手法库（写章纲与正文都按
 · 情绪弧线：压抑→蓄力→爆发→余韵四拍循环，单章内至少完成一个微循环；爽点必须"先给憋屈再给兑现"，白给的爽没人记得住
 · 对白写法：拌嘴推进信息，汇报推进事务，沉默推进关系——三种对白分工，不许用对白复述读者已知的事`
 
-export function buildStyleExemplarBlock(): string {
+/**
+ * @param methodBlock 写法资产池渲染出的手法块（C-5）。不给则用出厂常量，
+ *   保证 spike 实验台与旧调用方行为不变。
+ */
+export function buildStyleExemplarBlock(methodBlock?: string): string {
   return [
     '【文风范本：作者本人作品节选，只学写法不学内容】',
     STYLE_FINGERPRINT,
     STYLE_PATTERN_BLOCK,
-    STYLE_METHOD_BLOCK,
+    methodBlock && methodBlock.trim() ? methodBlock : STYLE_METHOD_BLOCK,
     STYLE_EXEMPLAR,
     '学习要点：对白一人一段、拌嘴带语气词；叙述随手带一笔吐槽（如范本一末句）；内心写利益与风险的账，直白具体；汇报对白推进事务不绕弯；动作戏写"试一招、不成、换一招"的试错链，不写招式流水账。',
     '铁律：范本中的人名、船名、地名、组织、设定与原句一个都不得出现在正文里；只允许学句法节奏与腔调。'

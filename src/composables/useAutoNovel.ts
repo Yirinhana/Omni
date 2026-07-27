@@ -47,6 +47,7 @@ import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
 import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { createPersistGuard } from '@/utils/persistGuard'
+import { WRITING_METHODS_FILE, parseWritingMethods, formatMethodsForPrompt, DEFAULT_WRITING_METHODS, type WritingMethod } from '@/utils/writingMethods'
 import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
 import { findContrastFrames, stripContrastFrames } from '@/utils/aiTell'
 import { analyzeProseRhythm } from '@/utils/proseRhythm'
@@ -568,6 +569,17 @@ async function loadPersistedState() {
 }
 
 const persistGuard = createPersistGuard()
+
+/** 写法资产池（C-5）：进程内缓存，开书与每卷首章刷新一次即可，不必每章读盘。 */
+let writingMethodsCache: WritingMethod[] = [...DEFAULT_WRITING_METHODS]
+
+async function refreshWritingMethods(): Promise<void> {
+  try {
+    writingMethodsCache = parseWritingMethods(await readSharedFile(WRITING_METHODS_FILE))
+  } catch {
+    writingMethodsCache = [...DEFAULT_WRITING_METHODS]  // 没这文件就是出厂池
+  }
+}
 
 /**
  * 状态落盘。两处瘦身（A2-1，实测 15 章书：缩进占 23.2%）：
@@ -2483,7 +2495,7 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
   const motivationBlock = buildMotivationBlock(state.value.canon, currentVol?.key_characters || [])
   if (motivationBlock) threeLayerParts.push(motivationBlock)
   const tlBlock = threeLayerParts.length ? `\n\n${threeLayerParts.join('\n\n')}` : ''
-  const userMsg = canonPromptBlock(relevantText, true) + vpBlock + fsBlock + hlBlock + tlBlock + buildStyleExemplarBlock() + String.fromCharCode(10, 10) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
+  const userMsg = canonPromptBlock(relevantText, true) + vpBlock + fsBlock + hlBlock + tlBlock + buildStyleExemplarBlock(formatMethodsForPrompt(writingMethodsCache, getCurrentBookId())) + String.fromCharCode(10, 10) + buildChronicerUserPrompt(chapter, act, actIndex, outline, previousChapters, extras, seed)
     + (directive ? `\n\n${directive}` : '')
 
   const client = opts?.client ?? streamClient
@@ -3084,6 +3096,8 @@ async function runPipeline() {
   cancelRequested = false
   const seed = state.value.seed
   if (!seed) { running.value = false; return }
+  // 写法资产池：每次开跑/续跑刷新一次（公子可能在两轮之间改了启停或加了新手法）
+  await refreshWritingMethods()
 
   try {
     let { profileText, bibleText, hasBible } = await loadStudioContext()
