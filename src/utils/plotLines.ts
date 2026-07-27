@@ -6,6 +6,8 @@
 import type { CanonCard, CanonForeshadowPlan, StoryCanon } from './storyCanon'
 
 /** 去空白归一（模型偶尔只改空格/换行，那也算没区别） */
+import { normalizeCanonKey } from './canonKeyMatch'
+
 const norm = (s: string) => (s || '').replace(/\s+/g, '')
 
 /** 卷的最小结构（期 2 新增 segments：本卷覆盖的明线弧段 id），避免反向引用 composable 的 LongVolume */
@@ -129,9 +131,11 @@ export function checkPlotLines(canon: StoryCanon): string[] {
     // 闭环：每条终局条件至少一个暗线事件服务它（按原文匹配，含空白归一）
     const conditions = canon.endingPlan?.conditionList || []
     if (conditions.length) {
-      const served = new Set(dark.map(d => norm(d.servesCondition || '')).filter(Boolean))
+      // v54 实测：模型会在条件原文上自行增删括号注释（两个方向都出现过），
+      // 逐字相等把 14 项好引用判成违规、闸恒为 0 —— 用 canon 键归一比对。
+      const served = new Set(dark.map(d => normalizeCanonKey(d.servesCondition || '')).filter(Boolean))
       for (const c of conditions) {
-        if (!served.has(norm(c))) violations.push(`终局条件「${c.slice(0, 30)}」没有暗线事件服务：servesCondition 闭环断裂`)
+        if (!served.has(normalizeCanonKey(c))) violations.push(`终局条件「${c.slice(0, 30)}」没有暗线事件服务：servesCondition 闭环断裂`)
       }
     }
   }
@@ -139,7 +143,7 @@ export function checkPlotLines(canon: StoryCanon): string[] {
   // ── 伏笔计划（字段缺失=旧 canon，整段跳过；显式空数组则按新 schema 校验） ──
   if (canon.foreshadowPlan) {
     const segmentOrder = new Map((bright || []).map((segment, index) => [segment.id, index]))
-    const mysteryByNorm = new Map((canon.mysteries || []).map(mystery => [norm(mystery.question), mystery.question]))
+    const mysteryByNorm = new Map((canon.mysteries || []).map(mystery => [normalizeCanonKey(mystery.question), mystery.question]))
     const servedMysteries = new Set<string>()
     for (let index = 0; index < canon.foreshadowPlan.length; index++) {
       const item = canon.foreshadowPlan[index]
@@ -159,7 +163,7 @@ export function checkPlotLines(canon: StoryCanon): string[] {
       if (plantIndex !== undefined && payoffIndex !== undefined && plantIndex >= payoffIndex) {
         violations.push(`${label}时序倒置：plantAt=${plantAt} 必须严格早于 payoffAt=${payoffAt}`)
       }
-      const mysteryKey = norm(item.servesMystery || '')
+      const mysteryKey = normalizeCanonKey(item.servesMystery || '')
       if (mysteryKey) {
         if (mysteryByNorm.has(mysteryKey)) servedMysteries.add(mysteryKey)
         else violations.push(`${label} servesMystery="${item.servesMystery}" 匹配不到 mysteries 中的 question 原文`)
