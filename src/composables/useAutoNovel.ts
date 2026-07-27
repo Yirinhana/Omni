@@ -461,6 +461,11 @@ let authoredPending = false
 // running 永不释放。世代号让 reset 能强制作废旧管线：僵尸醒来后所有写入点
 // 都会发现自己过期，静默退出，不会污染新一轮的状态。
 let runSeq = 0
+/** 供应商过载（529/429）的整线退避预算。v50 实测：定调层一次 529 直接杀书——
+ *  卷展开早有 45s 退避续命，其余相位却没有，一次网络抖动就报废整本。 */
+const MAX_OVERLOAD_RETRIES = 4
+const OVERLOAD_BACKOFF_MS = 60_000
+let overloadRetries = 0
 
 // 单例 stream 客户端（收 SSE 事件），架构上等同 ChapterRenderer 里的用法
 const streamClient = useAgentStream()
@@ -3728,6 +3733,7 @@ async function runPipeline() {
         }
         state.value.chapters = [...state.value.chapters, finished]
         state.value.progress = (i + 1) / state.value.totalChapters
+        overloadRetries = 0  // 写成一章即视为恢复正常，把退避预算还回去
         // 滚动快照：每满 5 章确定性存一格（不调模型，少一个失败模式）。
         // 史官注入只带最近 2 格——长程记忆覆盖面从 3 章扩到 13 章而体积几乎不变。
         if (isSnapshotDue(state.value.chapters.length)) {
@@ -3977,6 +3983,18 @@ async function runPipeline() {
     if (stale()) return
     const msg = e?.message || String(e)
     const kind = classifyErrorKind(msg)
+    // 供应商临时过载：整线退避续跑，别让一次 529 报废整本书（v50 实测死在定调层）。
+    // runSeq 世代隔离保证重入安全：新一代接管后，本代 finally 会认出自己已过期不误清 running。
+    if (kind === 'overloaded' && overloadRetries < MAX_OVERLOAD_RETRIES) {
+      overloadRetries++
+      state.value.lastError = msg
+      pushLog(`供应商过载，${OVERLOAD_BACKOFF_MS / 1000}s 后自动续跑（第 ${overloadRetries}/${MAX_OVERLOAD_RETRIES} 次）：${msg.slice(0, 80)}`)
+      await persistState()
+      await new Promise(r => setTimeout(r, OVERLOAD_BACKOFF_MS))
+      if (stale()) return
+      void runPipeline()
+      return
+    }
     if (kind === 'insufficient-balance') {
       state.value.phase = 'insufficient-balance'
       state.value.lastError = msg
