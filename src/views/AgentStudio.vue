@@ -1658,8 +1658,10 @@ onUnmounted(() => {
 .pinned-plan-caret { flex-shrink: 0; opacity: 0.7; }
 .pinned-plan-goal { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pinned-plan-count { flex-shrink: 0; font-family: var(--font-mono); opacity: 0.75; }
-/* 固定面板里的工作单卡：去气泡左边距、占满宽、不做 hover 位移 */
+/* 固定面板里的工作单卡：去气泡左边距、占满宽、不做 hover 位移。
+   卡头（工作单/目标/进度）由上面的折叠条承担，展开时不重复印一遍。 */
 .pinned-plan :deep(.plan-card) { margin: 0; max-width: 100%; }
+.pinned-plan :deep(.plan-head) { display: none; }
 .pinned-plan :deep(.plan-card):hover { transform: none; box-shadow: var(--shadow-sm); }
 
 .input-area {
