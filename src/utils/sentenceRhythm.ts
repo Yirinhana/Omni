@@ -62,3 +62,34 @@ export function checkSentenceRhythm(text: string): string[] {
   }
   return warnings
 }
+
+/** 返工判定线：比红标线更严——红标是提示，返工要花钱。 */
+const REWORK_LONG_RATIO_MAX = 0.10
+const REWORK_SHORT_RATIO_MIN = 0.58
+
+/**
+ * 是否值得为句长节奏返工一次。
+ * v49 实测：prompt 层改动（清毒行 + 加语料范本）完全无效，句长中位反而 14→10——
+ * 印证项目早有的教训「prompt 层约束对字数无效」。闸测得准但只红标不返工，所以改不动。
+ * 只在**长句塌陷且短句泛滥**（v49 的 5.3% / 61.2% 就是这形态）时才触发。
+ */
+export function needsRhythmRework(text: string): boolean {
+  const r = analyzeSentenceRhythm(text)
+  if (r.sentenceCount < MIN_SENTENCES) return false
+  return r.longRatio < REWORK_LONG_RATIO_MAX && r.shortRatio > REWORK_SHORT_RATIO_MIN
+}
+
+/** 返工指令：把本章实测数字交给模型，并讲清怎么改——不是只说"不合格"。 */
+export function buildRhythmDirective(r: SentenceRhythmReport): string {
+  const nl = String.fromCharCode(10)
+  return [
+    '【句长节奏返工·必须改】上一稿的句长分布塌了：',
+    `- 长句（>${LONG_MIN}字逗号链复句）仅占 ${(r.longRatio * 100).toFixed(1)}%，主人语料是 22%`,
+    `- 短句（≤${SHORT_MAX}字）占 ${(r.shortRatio * 100).toFixed(1)}%，主人语料是 38%`,
+    `- 句长中位 ${r.median} 字，主人语料是 22-23 字`,
+    '怎么改：把相邻的两三个短句合成一个逗号链复句——一个动作带出环境、环境带出判断，',
+    '用「也/而/就/还/便/但」这类白话虚词串起来，不要用「然而/因此/由于」这类书面语关联词。',
+    '目标：约两成句子超 40 字，约四成仍是短句（长短兼备，不是全长也不是全短）。',
+    '对白照旧简短，只改叙述句。剧情事件、信息边界、章尾钩子一律不动。'
+  ].join(nl)
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { analyzeSentenceRhythm, checkSentenceRhythm, CORPUS_LONG_RATIO_MIN, CORPUS_SHORT_RATIO_MAX } from './sentenceRhythm'
+import { analyzeSentenceRhythm, checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, CORPUS_LONG_RATIO_MIN, CORPUS_SHORT_RATIO_MAX } from './sentenceRhythm'
 
 /**
  * A1-5 文风模式层。v46 文风指纹：句长中位 15 vs 语料目标 22-23。
@@ -64,5 +64,49 @@ describe('checkSentenceRhythm', () => {
     // 语料：长句 22-25%、短句 38%；红线放宽到 15% / 55% 只抓明显失衡
     expect(CORPUS_LONG_RATIO_MIN).toBeLessThan(0.22)
     expect(CORPUS_SHORT_RATIO_MAX).toBeGreaterThan(0.38)
+  })
+})
+
+/**
+ * v49 实测：prompt 层改动（清毒行 + 加语料范本）完全无效——句长中位反而 14→10、
+ * 长句比 9.6%→5.3%。这印证了项目早有的教训「prompt 层约束对字数无效」。
+ * 闸测得准（每章都准确报出 3-6%），但只红标不返工，所以改不动。
+ * 返工判定必须比红标线更严：红标是提示，返工是花钱，只在真的塌了才触发。
+ */
+describe('needsRhythmRework', () => {
+  const short = (n: number) => Array.from({ length: n }, () => '他点头。').join('')
+  const mid = (n: number) => Array.from({ length: n }, () => '他把刀横在身前，缓缓退到墙角站定，眼睛一刻没离开门口。').join('')
+  const long = (n: number) => Array.from({ length: n }, () =>
+    '他推开那扇锈死的铁门，里面堆着半人高的杂物，空气里浮着一层陈年的灰，像是几十年没人来过。').join('')
+
+  it('长句严重塌陷且短句泛滥时才返工（v49 的 5.3%/61.2% 就是这形态）', () => {
+    expect(needsRhythmRework(short(40))).toBe(true)
+  })
+
+  it('只是略低于红标线不返工——红标是提示，返工要花钱', () => {
+    // 长句 12%（低于红标线 15%）但短句没泛滥
+    expect(needsRhythmRework(short(9) + mid(13) + long(3))).toBe(false)
+  })
+
+  it('配比健康时不返工', () => {
+    expect(needsRhythmRework(short(10) + mid(9) + long(6))).toBe(false)
+  })
+
+  it('样本不足不返工', () => {
+    expect(needsRhythmRework('他点头。他离开。')).toBe(false)
+  })
+})
+
+describe('buildRhythmDirective', () => {
+  it('把本章实测数字写进返工指令——模型要看见自己差多少', () => {
+    const d = buildRhythmDirective(analyzeSentenceRhythm('他点头。'.repeat(40)))
+    expect(d).toContain('%')
+    expect(d).toContain('22')
+    expect(d.length).toBeGreaterThan(60)
+  })
+
+  it('指令要讲怎么改，不是只说不合格', () => {
+    const d = buildRhythmDirective(analyzeSentenceRhythm('他点头。'.repeat(40)))
+    expect(d).toMatch(/逗号|复句|合/)
   })
 })

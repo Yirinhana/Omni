@@ -54,7 +54,7 @@ import { buildMotivationBlock } from '@/utils/motivationCard'
 import { checkExactVolumeConstraints, checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { checkChapterPace } from '@/utils/chapterPaceCheck'
 import { checkBeatWordDeviation, checkInfoDensity, checkChapterHook } from '@/utils/chapterGates'
-import { checkSentenceRhythm } from '@/utils/sentenceRhythm'
+import { checkSentenceRhythm, needsRhythmRework, buildRhythmDirective, analyzeSentenceRhythm } from '@/utils/sentenceRhythm'
 import {
   parseGrillAssessment,
   runGrillLoop,
@@ -3637,6 +3637,31 @@ async function runPipeline() {
                 missedBeats: missed.map(b => `第${b.index}拍 ${b.emotion}`),
                 flatlines: flatlines.length
               })
+            }
+          }
+          // 句长节奏返工（A1-5 补牙齿）：v49 实测 prompt 层改动无效（中位 14→10、长句比 5.3%），
+          // 印证「prompt 层约束对字数无效」的老教训。闸测得准但只红标不返工，所以改不动。
+          // 只在长句塌陷且短句泛滥时触发一次；采纳走 pickCleanerDraft——最坏白花 token，不会更差。
+          if (needsRhythmRework(candidate.body)) {
+            const before = analyzeSentenceRhythm(candidate.body)
+            pushLog(`第${i + 1}章句长塌陷（长句 ${(before.longRatio * 100).toFixed(1)}%／中位 ${before.median} 字），定向返工一次`)
+            try {
+              const retry = await callChronicler(chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras, seed, buildRhythmDirective(before))
+              if (state.value.canon) retry.body = correctChapterAgainstCanon(retry.body, state.value.canon).corrected
+              retry.body = fixParagraphStyle(retry.body).fixed
+              const after = analyzeSentenceRhythm(retry.body)
+              // 违规数用"离长句基准的差距"折成可比数量，越少越好
+              const gap = (r: { longRatio: number }) => Array.from({ length: Math.max(0, Math.round((0.22 - r.longRatio) * 100)) }, (_, k) => String(k))
+              const choice = pickCleanerDraft(
+                { artifact: candidate, violations: gap(before) },
+                { artifact: retry, violations: gap(after) }
+              )
+              candidate = choice.artifact
+              pushLog(choice.improved
+                ? `第${i + 1}章句长返工：长句 ${(before.longRatio * 100).toFixed(1)}% → ${(after.longRatio * 100).toFixed(1)}%，中位 ${before.median} → ${after.median}，采纳返工稿`
+                : `第${i + 1}章句长返工未改善（长句 ${(after.longRatio * 100).toFixed(1)}%），沿用原稿`)
+            } catch (e: any) {
+              pushLog(`第${i + 1}章句长返工失败（沿用原稿）：${e?.message || e}`)
             }
           }
           // 章级一致性审计（真机 v44：兽核先入体又在口袋/发热vs冰凉/37天vs三天——动机审计不管事实冲突）
