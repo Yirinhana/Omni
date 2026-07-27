@@ -35,6 +35,7 @@ import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
 import { isSameSeed } from '@/utils/seedIdentity'
 import { describeNoopModeSwitch } from '@/utils/noopTool'
+import { createWatcherRegistry } from '@/utils/watcherRegistry'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
 import { checkVolumeGuardrails } from '@/utils/volumeGuards'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
@@ -153,8 +154,8 @@ const activeChatId = ref<string>('')
 const chatIndex = ref<ChatIndexEntry[]>([])
 let loaded = false
 let watcherStarted = false
-/** 已装播报器的书（并发下一本一套；重复装会让每条播报说两遍） */
-const watchedBooks = new Set<string>()
+/** 已装播报器的实例（并发下一本一套；重复装会让每条播报说两遍——v54 实测踩过） */
+const watcherRegistry = createWatcherRegistry()
 let activeTurnId = 0
 const persistenceQueue = new SerialTaskQueue()
 const chatStream = useAgentStream()
@@ -2371,14 +2372,12 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
 function startPhaseWatcher(target?: ReturnType<typeof auto>) {
   // G8 期3：播报器按**实例**安装。以前它只在启动时抓一次聚焦实例，
   // 于是并发开的第二本书全程静默——公子看不到它的圣经/章节/完本。
+  //
+  // v54 实测：去重必须按**实例身份**，不能只按 bookId——开机那次装的时候
+  // 实例还没有名字，发车后它就变成了这本书（openNewBook 复用空实例），
+  // 再按 id 装一次就成了两套 watcher，每条播报说两遍。
   const ctlIn = target || auto()
-  const watchKey = ctlIn.bookId()
-  if (watchKey) {
-    if (watchedBooks.has(watchKey)) return     // 同一本书装两套 = 每条播报说两遍
-    watchedBooks.add(watchKey)
-  } else if (watcherStarted) {
-    return                                     // 还没开书：只装一次匿名实例的
-  }
+  if (!watcherRegistry.claim(ctlIn, ctlIn.bookId())) return
   const schedulerAlreadyUp = watcherStarted
   watcherStarted = true
   if (schedulerAlreadyUp) return installPipelineWatchers(ctlIn)
