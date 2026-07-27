@@ -1,0 +1,115 @@
+/**
+ * 章级质量闸统一编排（公子 07-27 拍板）：**三审并发 → 发现合并 → 史官只改一次 → 复核**。
+ *
+ * 取代原来 校雠审→改 / 动机审→改 / 情绪审→改 的三条串行链。旧链两个毛病：
+ * ① 史官被叫起来最多三次（chronicler 是最贵的调用）；
+ * ② 每改一次前面的审计结论就作废（正文变了）——改 A 破 B 是必然的。
+ * 合并之后史官同时看见全部问题，改出来是通盘协调的，不是三次局部手术叠加。
+ *
+ * 并发要点：共享的 streamClient 是模块级单例，一次只能跑一个调用（currentStreamId 会被覆盖），
+ * 所以每一路自带 useAgentStream 实例——与 dispatchSubagent 同款做法。
+ *
+ * 保留的既有语义：**动机是硬闸**，返工后仍有中高风险要 throw（触发整章重写），
+ * 校雠与情绪只红标放行。这条差别是三轮真机验收攒出来的，不能在合并时弄丢。
+ */
+async function enforceChapterQuality(
+  chapterIndex: number,
+  initial: { body: string; summary: string },
+  chapter: AutoOutlineChapter,
+  act: AutoOutlineAct,
+  actIndex: number,
+  outline: AutoOutline,
+  previousChapters: AutoNovelChapter[],
+  targetWords: number,
+  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
+  seed: AutoNovelSeed,
+  volumeIndex: number
+): Promise<{ body: string; summary: string; emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null }> {
+  let best = initial
+  let bestScore = Number.POSITIVE_INFINITY
+  let bestMotivation: MotivationAuditResult = { ok: true, issues: [] }
+  let bestEmotion: EmotionAuditResult | null = null
+  let bestConsistency: ConsistencyAuditResult | null = null
+  let bestFindings: AuditFinding[] = []
+
+  for (let round = 1; round <= MAX_QUALITY_ROUNDS; round++) {
+    const target = round === 1 ? initial : best
+    const clients = [useAgentStream(), useAgentStream(), useAgentStream()]
+    const started = Date.now()
+    const [motivation, emotion, consistency] = await Promise.all([
+      auditChapterMotivation(target.body, chapter, volumeIndex, clients[0]),
+      chapter.beats?.length
+        ? auditChapterEmotion(target.body, chapter, clients[1])
+        : Promise.resolve(null as EmotionAuditResult | null),
+      auditChapterConsistency(target.body, clients[2])
+    ])
+    pushLog(`第${chapterIndex + 1}章三审并发完成（${Math.round((Date.now() - started) / 1000)}s）`)
+
+    const findings: AuditFinding[] = []
+    for (const issue of blockingMotivationIssues(motivation)) {
+      findings.push({
+        dimension: 'motivation',
+        severity: issue.severity === 'low' ? 'low' : issue.severity,
+        problem: `${issue.who}：${issue.problem}`,
+        evidence: issue.quote
+      })
+    }
+    if (consistency && !consistency.degraded) {
+      for (const issue of consistency.issues) {
+        findings.push({ dimension: 'consistency', severity: issue.severity, problem: issue.problem, evidence: issue.quoteA })
+      }
+    }
+    if (emotion && !emotion.degraded) {
+      for (const beat of undeliveredBeats(emotion)) {
+        findings.push({
+          dimension: 'emotion',
+          severity: 'medium',
+          problem: `第${beat.index}拍应让读者感到「${beat.emotion}」${beat.satisfactionType ? `（爽点类型：${beat.satisfactionType}）` : ''}未兑现${beat.note ? `；审计意见：${beat.note}` : ''}`,
+          evidence: ''
+        })
+      }
+    }
+
+    // 打分：高危权重最大，用来决定要不要换稿（各闸共用"更干净才采纳"的一把尺）
+    const score = findings.reduce((sum, f) => sum + (f.severity === 'high' ? 5 : f.severity === 'medium' ? 2 : 1), 0)
+    if (score < bestScore) {
+      bestScore = score
+      best = target
+      bestMotivation = motivation
+      bestEmotion = emotion
+      bestConsistency = consistency
+      bestFindings = findings
+    }
+
+    if (!findings.length) break
+    if (round === MAX_QUALITY_ROUNDS) break   // 末轮只复核不再返工
+
+    const merged = mergeAuditFindings(findings)
+    pushLog(`第${chapterIndex + 1}章质量闸发现 ${findings.length} 项（动机/事实/情绪合并），一次返工`)
+    try {
+      const candidate = await callChronicler(
+        chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, buildMergedDirective(merged)
+      )
+      if (state.value.canon) candidate.body = correctChapterAgainstCanon(candidate.body, state.value.canon).corrected
+      candidate.body = fixParagraphStyle(candidate.body).fixed
+      best = candidate   // 下一轮复核它；若更差，上面的 score 比较会把 best 换回来
+    } catch (error: any) {
+      pushLog(`第${chapterIndex + 1}章合并返工失败（沿用原稿）：${error?.message || error}`)
+      break
+    }
+  }
+
+  for (const issue of bestMotivation.issues.filter(i => i.severity === 'low')) {
+    pushLog(`动机审计低风险：${issue.who}：${issue.problem}`)
+  }
+  for (const f of bestFindings.filter(f => f.dimension === 'consistency')) {
+    pushLog(`一致性${f.severity === 'high' ? '高危' : '低风险'}：${f.problem}`)
+  }
+
+  // 动机硬闸：返工后仍有中高风险 → 抛出，触发整章重写（既有语义，不在合并时弄丢）
+  const remaining = blockingMotivationIssues(bestMotivation)
+  if (remaining.length) {
+    throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(i => `${i.who}-${i.problem}`).join('；')}`)
+  }
+  return { ...best, emotion: bestEmotion, consistency: bestConsistency }
+}

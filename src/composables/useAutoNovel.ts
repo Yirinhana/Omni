@@ -47,6 +47,8 @@ import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
 import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { createPersistGuard } from '@/utils/persistGuard'
+import { resolveOutputBudget, type BudgetTier } from '@/utils/modelOutputBudget'
+import { mergeAuditFindings, buildMergedDirective, type AuditFinding } from '@/utils/mergedRework'
 import { normalizeForeshadowPlanOrder } from '@/utils/foreshadowPlanOrder'
 import { WRITING_METHODS_FILE, parseWritingMethods, formatMethodsForPrompt, DEFAULT_WRITING_METHODS, type WritingMethod } from '@/utils/writingMethods'
 import { isSnapshotDue, buildSnapshot, appendSnapshot, pickRecentSnapshots, formatSnapshotsForPrompt, type StateSnapshot } from '@/utils/stateSnapshot'
@@ -262,7 +264,7 @@ const EMOTION_REWORK_THRESHOLD = 2
 
 /** 章级审计的输出预算。v48 落盘诊断：2048 被推演吃光、JSON 未吐即截断，
  *  校雠官降级 3/22（v46 是 7/21）全是这一种死法。留足推演 + 紧凑 JSON 的余量。 */
-const AUDIT_MAX_TOKENS = 8192
+const AUDIT_MAX_TOKENS = 8192  // 保留作兜底；实际调用改走 budgetFor('audit', role)
 
 export const LONG_FORM_THRESHOLD = (() => {
   // dev 冒烟专用：8 章 mini 长篇也能走卷纲/档案师全链路
@@ -569,6 +571,19 @@ async function loadPersistedState() {
   }
 }
 
+/**
+ * 按「角色当前配的模型」解析输出预算（modelOutputBudget.ts 查表）。
+ * 取代此前散落全仓的手写魔数——v49/v50 连着两轮死在"推演吃光预算"，就是抠门抠出来的。
+ */
+function budgetFor(tier: BudgetTier, role: string): number {
+  try {
+    const model = useFactoryConfigStore().config?.roles?.[role as never] as { model?: string } | undefined
+    return resolveOutputBudget(tier, model?.model)
+  } catch {
+    return resolveOutputBudget(tier)
+  }
+}
+
 const persistGuard = createPersistGuard()
 
 /** 写法资产池（C-5）：进程内缓存，开书与每卷首章刷新一次即可，不必每章读盘。 */
@@ -809,7 +824,7 @@ async function buildVolumeCanon(volumeIndex: number, volume: LongVolume): Promis
         volumeOutline: JSON.stringify({ opening: volume.opening, midpoint: volume.midpoint, climax: volume.climax, arcState: volume.arcState, hiddenBeat: volume.hiddenBeat, segments: volume.segments }),
         coreCanonJson: JSON.stringify({ protagonist: canon.protagonist, mysteries: canon.mysteries, endingPlan: canon.endingPlan, brightLine: canon.brightLine, darkLine: (canon.darkLine || []).map(d => ({ id: d.id, truth: d.truth, revealBy: d.revealBy })) }, null, 2)
       }) }],
-      temperature: 0.6, maxTokens: 16384
+      temperature: 0.6, maxTokens: budgetFor('chapter', 'chronicler')
     }, 300_000, 'auto-volume-canon')
     if (!r.success) throw new Error(r.error || '卷级补充调用失败')
     const cleaned = filterThinkingContent(r.content)
@@ -836,7 +851,7 @@ async function buildArena(seed: AutoNovelSeed): Promise<ArenaResult> {
         messages: [{ role: 'user', content: buildArenaUserPrompt({
           seedSentence: seed.seedSentence, genre: seed.genre, tone: seed.tone, marketStyle: seed.marketStyle
         }) }],
-        temperature: 0.8, maxTokens: 8192
+        temperature: 0.8, maxTokens: budgetFor('audit', 'auditor')
       }, 300_000, 'auto-arena')
       if (!r.success) throw new Error(r.error || '竞技场调用失败')
       const cleaned = filterThinkingContent(r.content)
@@ -900,7 +915,7 @@ async function buildTuningDoc(seed: AutoNovelSeed): Promise<TuningDoc> {
           themes: seed.themes.join('、') || '无', targetChapters: seed.targetChapters, elements, marketStyle: seed.marketStyle,
           arenaDirection
         }) + (feedback ? String.fromCharCode(10, 10) + feedback : '') }],
-        temperature: 0.6, maxTokens: 16384
+        temperature: 0.6, maxTokens: budgetFor('chapter', 'chronicler')
       }, 300_000, 'auto-tuning')
       if (!r.success) throw new Error(r.error || '定调调用失败')
       const cleaned = filterThinkingContent(r.content)
@@ -953,7 +968,7 @@ async function buildBibleOnce(seed: AutoNovelSeed): Promise<string> {
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
     temperature: 0.85,
-    maxTokens: 16384
+    maxTokens: budgetFor('chapter', 'chronicler')
   }, 300_000, 'auto-worldbuilder')
   if (!result.success) {
     throw new Error(`世界构建师调用失败：${result.error || '未知错误'}`)
@@ -1080,7 +1095,7 @@ async function callArchitectOnce(seed: AutoNovelSeed, profileText: string, bible
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
     temperature: 0.75,
-    maxTokens: 32768
+    maxTokens: budgetFor('chapter', 'chronicler')
   }, 600_000, 'auto-architect')
   if (!result.success) {
     throw new Error(`编剧调用失败：${result.error || '未知错误'}`)
@@ -1215,7 +1230,7 @@ async function callVolumeArchitectOnce(
       }) + (repairNote ? `\n\n${repairNote}` : '')
     }],
     temperature: 0.75,
-    maxTokens: 16384
+    maxTokens: budgetFor('chapter', 'chronicler')
   }, 600_000, 'auto-volume-architect')
   if (!result.success) throw new Error(`卷纲编剧失败：${result.error || '未知错误'}`)
   const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
@@ -1298,7 +1313,7 @@ async function callVolumeExpansion(
       })
     }],
     temperature: 0.7,
-    maxTokens: 32768
+    maxTokens: budgetFor('longform', 'chronicler')
   }, 600_000, 'auto-volume-expansion')
   if (!result.success) throw new Error(`卷 ${volumeIndex + 1} 展开失败：${result.error || '未知错误'}`)
   const raw = filterThinkingContent(result.content)
@@ -1364,7 +1379,7 @@ async function callArchivist(
     }],
     temperature: 0.3,
     // 世界状态会随章数膨胀，思考型模型的思考 token 也算在这里——4096 会被截断
-    maxTokens: 8192
+    maxTokens: budgetFor('audit', 'auditor')
     // 700+ 章时世界状态大、思考型模型慢，120s 会零星超时（实测 728/730/734 章）。
     // 放宽到 240s；档案师本就有重试 + 非连续失败不熔断，放宽后基本不会漏更新
   }, 240_000, 'auto-archivist')
@@ -1443,7 +1458,7 @@ async function buildStoryCanonOnce(seed: AutoNovelSeed, bibleText: string, repai
     }) + formatTuningForPrompt(state.value.tuning) + (repairNote ? `
 
 ${repairNote}` : '') }],
-    temperature: 0.7, maxTokens: 65536  // 核心层也会超 32K（v32 实测 14k 字截断连挂两次，thinking 计入额度）
+    temperature: 0.7, maxTokens: budgetFor('longform', 'analyst')  // 核心层曾多次截断杀书，现按模型上限给足
   }, 600_000, 'auto-canon-core')
   if (!coreResult.success) throw new Error(`canon 核心层生成失败：${coreResult.error || '未知错误'}`)
   const coreCleaned = filterThinkingContent(coreResult.content)
@@ -1460,7 +1475,7 @@ ${repairNote}` : '') }],
       targetVolumes: resolveVolumeCount(seed), segmentCount: (coreParsed.brightLine || []).length,
       coreCanonJson: JSON.stringify({ cards: coreParsed.cards, mysteries: coreParsed.mysteries, villainPlan: coreParsed.villainPlan, endingPlan: coreParsed.endingPlan, brightLine: coreParsed.brightLine }, null, 2)
     }) }],
-    temperature: 0.7, maxTokens: 32768
+    temperature: 0.7, maxTokens: budgetFor('chapter', 'chronicler')
   }, 600_000, 'auto-canon-dark')
   if (!darkResult.success) throw new Error(`canon 暗线层生成失败：${darkResult.error || '未知错误'}`)
   const darkCleaned = filterThinkingContent(darkResult.content)
@@ -1478,7 +1493,7 @@ async function structorSegment(prose: string, segment: StructorSegment): Promise
     const result = await streamClient.invokeStream('Architect', {
       system: buildStructorSystemPrompt(),
       messages: [{ role: 'user', content: buildStructorUserPrompt({ prose, segment }) }],
-      temperature: 0.4, maxTokens: 32768
+      temperature: 0.4, maxTokens: budgetFor('chapter', 'chronicler')
     }, 600_000, 'auto-structor')
     if (!result.success) {
       if (cancelRequested || classifyErrorKind(result.error || '') !== 'other') {
@@ -1551,7 +1566,7 @@ async function packageBook(): Promise<BookMeta> {
   const result = await streamClient.invokeStream('analyst', {
     system: buildPackagerSystemPrompt(),
     messages: [{ role: 'user', content: buildPackagerUserPrompt({ seedSentence: st.seed.seedSentence, genre: st.seed.genre, canonDigest, bibleExcerpt: bibleText }) }],
-    temperature: 0.7, maxTokens: 4096
+    temperature: 0.7, maxTokens: budgetFor('audit', 'auditor')
   }, 120_000, 'auto-packager')
   if (!result.success) throw new Error(`成品包装生成失败：${result.error || '未知错误'}`)
   const parsed = extractJsonFromText(filterThinkingContent(result.content)) as any
@@ -1681,7 +1696,7 @@ async function reviewStoryCanon(canon: StoryCanon): Promise<{ ok: boolean; issue
     const r = await streamClient.invokeStream('Auditor_Prime', {
       system: buildCanonReviewSystemPrompt(),
       messages: [{ role: 'user', content: buildCanonReviewUserPrompt(JSON.stringify({ protagonist: canon.protagonist, cards: canon.cards, villainPlan: canon.villainPlan, mysteries: canon.mysteries }, null, 2)) }],
-      temperature: 0.2, maxTokens: 4096
+      temperature: 0.2, maxTokens: budgetFor('audit', 'auditor')
     }, 120_000, 'auto-canon-review')
     if (!r.success) return { ok: true, issues: [] }
     const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
@@ -1697,7 +1712,7 @@ async function grillStoryCanon(canon: StoryCanon, targetChapters: number): Promi
     const r = await streamClient.invokeStream('Auditor_Prime', {
       system: state.value.approvalMode === 'auto' ? buildGrillCanonLiteSystemPrompt() : buildGrillCanonSystemPrompt(),
       messages: [{ role: 'user', content: buildGrillCanonUserPrompt(JSON.stringify(canon, null, 2), targetChapters) }],
-      temperature: 0.3, maxTokens: 6144
+      temperature: 0.3, maxTokens: budgetFor('audit', 'auditor')
     }, 180_000, 'auto-canon-grill')
     if (!r.success) return { ok: false, valid: false, issues: [], error: r.error || '拷问官调用失败' }
     return parseGrillAssessment(extractJsonFromText(filterThinkingContent(r.content)))
@@ -1847,7 +1862,7 @@ async function grillVolumes(volumes: LongVolume[], canon: StoryCanon | null): Pr
     const r = await streamClient.invokeStream('Auditor_Prime', {
       system: buildGrillOutlineSystemPrompt(),
       messages: [{ role: 'user', content: buildGrillOutlineUserPrompt(JSON.stringify(volumes, null, 2), JSON.stringify(canon ? { endingPlan: canon.endingPlan, mysteries: canon.mysteries, villainPlan: canon.villainPlan } : {}, null, 2)) }],
-      temperature: 0.3, maxTokens: 6144
+      temperature: 0.3, maxTokens: budgetFor('audit', 'auditor')
     }, 180_000, 'auto-outline-grill')
     if (!r.success) return { ok: false, valid: false, issues: [], error: r.error || '拷问官调用失败' }
     return parseGrillAssessment(extractJsonFromText(filterThinkingContent(r.content)))
@@ -1960,7 +1975,7 @@ async function repairCanonByPatch(artifact: StoryCanon, issuesSummary: string, s
     system: buildCanonPatchSystemPrompt(),
     messages: [{ role: 'user', content: buildCanonPatchUserPrompt({ issuesSummary, canonSlice: slice }) }],
     temperature: 0.4,
-    maxTokens: 16384
+    maxTokens: budgetFor('chapter', 'chronicler')
   }, 300_000, 'auto-canon-patch')
   if (!result.success) {
     pushLog(`canon 定点修订调用失败，回退整份重生成：${result.error || '未知错误'}`)
@@ -2069,7 +2084,7 @@ async function auditEndingConditions(finishedVolumeIndex: number): Promise<void>
     const r = await streamClient.invokeStream('Auditor_Prime', {
       system: '你是终局条件核销员。据本卷各章摘要，判断给定的终局条件清单里哪些在本卷新集齐（剧情上已兑现，不是「快要兑现」）。只许从给定清单逐字选，不许发明或改写。输出严格 JSON：{ "newlyMet": ["条件原文..."] }，没有就给空数组。★ 先出 JSON，不要写推演过程——推演会吃光输出预算导致 JSON 吐不出来。',
       messages: [{ role: 'user', content: `【终局条件清单（尚未集齐）】\n${pending.map(c => `- ${c.text}`).join('\n')}\n\n【本卷（第 ${finishedVolumeIndex + 1} 卷）各章摘要】\n${summaries}` }],
-      temperature: 0.1, maxTokens: AUDIT_MAX_TOKENS
+      temperature: 0.1, maxTokens: budgetFor('audit', 'auditor')
     }, 120_000, 'auto-ending-audit')
     if (!r.success) return
     const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
@@ -2163,7 +2178,7 @@ async function repairMissedIntersections(
 把这一处暗示织进下面的正文，其余内容原样保留：
 
 ${chapter.content}` }],
-        temperature: 0.5, maxTokens: 16384
+        temperature: 0.5, maxTokens: budgetFor('chapter', 'chronicler')
       }, 300_000, 'auto-intersection-repair')
       if (!r.success) continue
       const rawBody = filterThinkingContent(r.content)
@@ -2386,7 +2401,7 @@ async function promoteRosterCharacter(name: string, brief: string): Promise<void
   const r = await streamClient.invokeStream('Architect', {
     system: buildPromoteCardSystemPrompt(),
     messages: [{ role: 'user', content: buildPromoteCardUserPrompt({ name, brief, contexts, existingCardsDigest: digest }) }],
-    temperature: 0.5, maxTokens: 4096
+    temperature: 0.5, maxTokens: budgetFor('audit', 'auditor')
   }, 120_000, 'auto-promote-card')
   if (!r.success) throw new Error(`提级建卡失败：${r.error || '未知错误'}`)
   const parsed = extractJsonFromText(filterThinkingContent(r.content)) as any
@@ -2525,7 +2540,7 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
       system: systemMsg,
       messages: [{ role: 'user', content: rework ? `${userMsg}\n\n${rework}` : userMsg }],
       temperature: opts?.temperature ?? 0.85,
-      maxTokens: 16384
+      maxTokens: budgetFor('chapter', 'chronicler')
     }, 600_000, 'auto-chronicler')
     if (!result.success) {
       throw new Error(`史官调用失败：${result.error || '未知错误'}`)
@@ -2751,7 +2766,8 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
 async function auditChapterMotivation(
   chapterText: string,
   chapter: AutoOutlineChapter,
-  volumeIndex: number
+  volumeIndex: number,
+  client = streamClient
 ): Promise<MotivationAuditResult> {
   const canon = state.value.canon
   if (!canon) return { ok: true, issues: [] }
@@ -2766,8 +2782,8 @@ async function auditChapterMotivation(
   let lastError = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      streamClient.reset()
-      const response = await streamClient.invokeStream('Auditor_Prime', {
+      client.reset()
+      const response = await client.invokeStream('Auditor_Prime', {
         system: buildMotivationAuditSystemPrompt(),
         messages: [{ role: 'user', content: buildMotivationAuditUserPrompt({
           chapterText,
@@ -2775,7 +2791,7 @@ async function auditChapterMotivation(
           conflictSides: chapter.conflictSides
         }) }],
         temperature: 0.1,
-        maxTokens: AUDIT_MAX_TOKENS
+        maxTokens: budgetFor('audit', 'auditor')
       }, 120_000, 'auto-motivation-audit')
       if (!response.success) throw new Error(response.error || '动机审计调用失败')
       const parsed = parseMotivationAudit(
@@ -2803,19 +2819,19 @@ async function auditChapterMotivation(
  * 逐拍核对 beatSheet 声明的情绪目标是否在正文兑现（证据必须是正文原句），
  * 爽点拍单独记；审计员自身失败降级跳过（红标，不杀书——与动机审计同款容忍）。
  */
-async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChapter): Promise<EmotionAuditResult> {
+async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChapter, client = streamClient): Promise<EmotionAuditResult> {
   const beats = chapter.beats || []
   if (!beats.length) return { beats: [] }
   let lastError = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      streamClient.reset()
-      const response = await streamClient.invokeStream('Auditor_Prime', {
+      client.reset()
+      const response = await client.invokeStream('Auditor_Prime', {
         system: buildEmotionAuditSystemPrompt(),
         messages: [{ role: 'user', content: buildEmotionAuditUserPrompt({ chapterText, beats }) }],
         temperature: 0.1,
         // v48 落盘诊断：2048 全被 <think> 推演吃光，JSON 还没吐就截断——审计降级的真正原因
-        maxTokens: AUDIT_MAX_TOKENS
+        maxTokens: budgetFor('audit', 'auditor')
       }, 120_000, 'auto-emotion-audit')
       if (!response.success) throw new Error(response.error || '情绪核销调用失败')
       const rawJson = extractJsonFromText(filterThinkingContent(response.content))
@@ -2845,16 +2861,16 @@ async function auditChapterEmotion(chapterText: string, chapter: AutoOutlineChap
  * 同一章内物件状态/性质/时间线/已知信息前后矛盾（兽核先入体又在口袋还冒出第二颗、
  * 前文发热后文冰凉、开篇三十七天后文活不过三天）。证据匹配走骨架三级，不杀书。
  */
-async function auditChapterConsistency(chapterText: string): Promise<ConsistencyAuditResult> {
+async function auditChapterConsistency(chapterText: string, client = streamClient): Promise<ConsistencyAuditResult> {
   let lastError = ''
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      streamClient.reset()
-      const response = await streamClient.invokeStream('Auditor_Prime', {
+      client.reset()
+      const response = await client.invokeStream('Auditor_Prime', {
         system: buildConsistencyAuditSystemPrompt(),
         messages: [{ role: 'user', content: buildConsistencyAuditUserPrompt(chapterText) }],
         temperature: 0.1,
-        maxTokens: AUDIT_MAX_TOKENS
+        maxTokens: budgetFor('audit', 'auditor')
       }, 120_000, 'auto-consistency-audit')
       if (!response.success) throw new Error(response.error || '一致性审计调用失败')
       const rawJson = extractJsonFromText(filterThinkingContent(response.content))
@@ -2878,56 +2894,25 @@ async function auditChapterConsistency(chapterText: string): Promise<Consistency
 }
 
 /** 高危矛盾给一次带证返工；仍高危红标放行（不杀书，留给精修工厂）。 */
-async function enforceChapterConsistency(
-  chapterIndex: number,
-  initial: { body: string; summary: string },
-  chapter: AutoOutlineChapter,
-  act: AutoOutlineAct,
-  actIndex: number,
-  outline: AutoOutline,
-  previousChapters: AutoNovelChapter[],
-  targetWords: number,
-  extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
-  seed: AutoNovelSeed
-): Promise<{ body: string; summary: string }> {
-  let best = initial
-  let audit = await auditChapterConsistency(best.body)
-  const blocking = blockingConsistencyIssues(audit)
-  const record = (reworked: boolean, blockingBefore: number) => {
-    state.value.consistencyAudits = [
-      ...state.value.consistencyAudits.filter(item => item.chapterIndex !== chapterIndex),
-      buildConsistencyAuditRecord({ chapterIndex, audit, reworked, blockingBefore })
-    ]
-  }
-  if (!blocking.length) {
-    for (const issue of audit.issues) pushLog(`一致性低风险：${issue.problem}`)
-    record(false, 0)
-    return best
-  }
-  pushLog(`一致性审计发现 ${blocking.length} 项高危矛盾，带证返工一次`)
-  const directive = `【一致性返工·必须修正】上一稿有以下经正文原句作证的事实矛盾：${String.fromCharCode(10)}${blocking.map(issue =>
-    `- ${issue.problem}（证据甲「${issue.quoteA}」/ 证据乙「${issue.quoteB}」）`
-  ).join(String.fromCharCode(10))}${String.fromCharCode(10)}重写完整章节：让物件状态、性质、时间线、人物已知信息全章自洽。保留已定剧情事件、信息边界和章尾钩子。`
-  const candidate = await callChronicler(chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, directive)
-  if (state.value.canon) {
-    const correction = correctChapterAgainstCanon(candidate.body, state.value.canon)
-    candidate.body = correction.corrected
-  }
-  candidate.body = fixParagraphStyle(candidate.body).fixed
-  const nextAudit = await auditChapterConsistency(candidate.body)
-  if (blockingConsistencyIssues(nextAudit).length < blocking.length) {
-    best = candidate
-    audit = nextAudit
-  }
-  const remaining = blockingConsistencyIssues(audit)
-  if (remaining.length) {
-    pushLog(`一致性返工后仍存 ${remaining.length} 项高危矛盾（红标放行，待精修）：${remaining[0].problem.slice(0, 60)}`)
-  }
-  record(true, blocking.length)
-  return best
-}
+/** 质量闸最多几轮（末轮只复核不返工） */
+const MAX_QUALITY_ROUNDS = 2
 
-async function enforceChapterMotivation(
+/**
+ * 章级质量闸统一编排（公子 07-27 拍板）：**三审并发 → 发现合并 → 史官只改一次 → 复核**。
+ *
+ * 取代原来 校雠审→改 / 动机审→改 / 情绪审→改 的三条串行链。旧链两个毛病：
+ * ① 史官被叫起来最多三次（chronicler 是最贵的调用）；
+ * ② 每改一次前面的审计结论就作废（正文变了）——改 A 破 B 是必然的。
+ * 合并之后史官同时看见全部问题，改出来是通盘协调的，不是三次局部手术叠加。
+ *
+ * 并发要点：共享的 streamClient 是模块级单例，一次只能跑一个调用（currentStreamId 会被覆盖），
+ * 所以每一路自带 useAgentStream 实例——与 dispatchSubagent 同款做法。
+ *
+ * 保留的既有语义：**动机是硬闸**，返工后仍有中高风险要 throw（触发整章重写），
+ * 校雠与情绪只红标放行。这条差别是三轮真机验收攒出来的，不能在合并时弄丢。
+ */
+async function enforceChapterQuality(
+  chapterIndex: number,
   initial: { body: string; summary: string },
   chapter: AutoOutlineChapter,
   act: AutoOutlineAct,
@@ -2938,43 +2923,97 @@ async function enforceChapterMotivation(
   extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
   seed: AutoNovelSeed,
   volumeIndex: number
-): Promise<{ body: string; summary: string }> {
+): Promise<{ body: string; summary: string; emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null }> {
   let best = initial
-  let audit = await auditChapterMotivation(best.body, chapter, volumeIndex)
+  let bestScore = Number.POSITIVE_INFINITY
+  let bestMotivation: MotivationAuditResult = { ok: true, issues: [] }
+  let bestEmotion: EmotionAuditResult | null = null
+  let bestConsistency: ConsistencyAuditResult | null = null
+  let bestFindings: AuditFinding[] = []
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const blocking = blockingMotivationIssues(audit)
-    if (!blocking.length) {
-      for (const issue of audit.issues) {
-        pushLog(`动机审计低风险：${issue.who}：${issue.problem}`)
+  for (let round = 1; round <= MAX_QUALITY_ROUNDS; round++) {
+    const target = round === 1 ? initial : best
+    const clients = [useAgentStream(), useAgentStream(), useAgentStream()]
+    const started = Date.now()
+    const [motivation, emotion, consistency] = await Promise.all([
+      auditChapterMotivation(target.body, chapter, volumeIndex, clients[0]),
+      chapter.beats?.length
+        ? auditChapterEmotion(target.body, chapter, clients[1])
+        : Promise.resolve(null as EmotionAuditResult | null),
+      auditChapterConsistency(target.body, clients[2])
+    ])
+    pushLog(`第${chapterIndex + 1}章三审并发完成（${Math.round((Date.now() - started) / 1000)}s）`)
+
+    const findings: AuditFinding[] = []
+    for (const issue of blockingMotivationIssues(motivation)) {
+      findings.push({
+        dimension: 'motivation',
+        severity: issue.severity === 'low' ? 'low' : issue.severity,
+        problem: `${issue.who}：${issue.problem}`,
+        evidence: issue.quote
+      })
+    }
+    if (consistency && !consistency.degraded) {
+      for (const issue of consistency.issues) {
+        findings.push({ dimension: 'consistency', severity: issue.severity, problem: issue.problem, evidence: issue.quoteA })
       }
-      return best
+    }
+    if (emotion && !emotion.degraded) {
+      for (const beat of undeliveredBeats(emotion)) {
+        findings.push({
+          dimension: 'emotion',
+          severity: 'medium',
+          problem: `第${beat.index}拍应让读者感到「${beat.emotion}」${beat.satisfactionType ? `（爽点类型：${beat.satisfactionType}）` : ''}未兑现${beat.note ? `；审计意见：${beat.note}` : ''}`,
+          evidence: ''
+        })
+      }
     }
 
-    pushLog(`动机质量闸发现 ${blocking.length} 项中高风险，返工第 ${attempt}/2 次`)
-    const directive = `【动机返工·必须修正】上一稿有以下经正文原句作证的中高风险：\n${blocking.map(issue =>
-      `- [${issue.severity}] ${issue.who}：正文证据「${issue.quote}」；请修正该行为的动机因果`
-    ).join('\n')}\n重写完整章节：让行为服务人物已定动机与底线，需要越线时必须先给出足以说服读者的铺垫。保留已定剧情事件、信息边界和章尾钩子。`
-    const candidate = await callChronicler(
-      chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, directive
-    )
-    if (state.value.canon) {
-      const correction = correctChapterAgainstCanon(candidate.body, state.value.canon)
-      candidate.body = correction.corrected
+    // 打分：高危权重最大，用来决定要不要换稿（各闸共用"更干净才采纳"的一把尺）
+    const score = findings.reduce((sum, f) => sum + (f.severity === 'high' ? 5 : f.severity === 'medium' ? 2 : 1), 0)
+    if (score < bestScore) {
+      bestScore = score
+      best = target
+      bestMotivation = motivation
+      bestEmotion = emotion
+      bestConsistency = consistency
+      bestFindings = findings
     }
-    const nextAudit = await auditChapterMotivation(candidate.body, chapter, volumeIndex)
-    if (motivationIssueScore(nextAudit.issues) < motivationIssueScore(audit.issues)) {
-      best = candidate
-      audit = nextAudit
+
+    if (!findings.length) break
+    if (round === MAX_QUALITY_ROUNDS) break   // 末轮只复核不再返工
+
+    const merged = mergeAuditFindings(findings)
+    pushLog(`第${chapterIndex + 1}章质量闸发现 ${findings.length} 项（动机/事实/情绪合并），一次返工`)
+    try {
+      const candidate = await callChronicler(
+        chapter, act, actIndex, outline, previousChapters, targetWords, extras, seed, buildMergedDirective(merged)
+      )
+      if (state.value.canon) candidate.body = correctChapterAgainstCanon(candidate.body, state.value.canon).corrected
+      candidate.body = fixParagraphStyle(candidate.body).fixed
+      best = candidate   // 下一轮复核它；若更差，上面的 score 比较会把 best 换回来
+    } catch (error: any) {
+      pushLog(`第${chapterIndex + 1}章合并返工失败（沿用原稿）：${error?.message || error}`)
+      break
     }
   }
 
-  const remaining = blockingMotivationIssues(audit)
+  for (const issue of bestMotivation.issues.filter(i => i.severity === 'low')) {
+    pushLog(`动机审计低风险：${issue.who}：${issue.problem}`)
+  }
+  for (const f of bestFindings.filter(f => f.dimension === 'consistency')) {
+    pushLog(`一致性${f.severity === 'high' ? '高危' : '低风险'}：${f.problem}`)
+  }
+
+  // 动机硬闸：返工后仍有中高风险 → 抛出，触发整章重写（既有语义，不在合并时弄丢）
+  const remaining = blockingMotivationIssues(bestMotivation)
   if (remaining.length) {
-    throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(issue => `${issue.who}-${issue.problem}`).join('；')}`)
+    throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(i => `${i.who}-${i.problem}`).join('；')}`)
   }
-  return best
+  return { ...best, emotion: bestEmotion, consistency: bestConsistency }
 }
+
+
 
 /**
  * 把长篇的 volumes 结构 flatten 成一个 AutoOutline（把每个 volume 当作一个 act）。
@@ -3625,83 +3664,12 @@ async function runPipeline() {
             candidate.body = styleFix.fixed
             pushLog(`段落文风校正第 ${i + 1} 章：拆多句号叙述段 ${styleFix.splitParagraphs} 处（+${styleFix.extraParagraphs} 段）、破折号限量替换 ${styleFix.dashesRemoved} 处、删超额分隔符行 ${styleFix.separatorLinesRemoved} 行`)
           }
-          candidate = await enforceChapterMotivation(
-            candidate,
-            chapter,
-            act,
-            actIndex,
-            outline,
-            state.value.chapters,
-            seed.targetWordsPerChapter,
-            chronicerExtras,
-            seed,
-            state.value.currentVolumeIndex
-          )
-          // 动机返工稿要再过一遍段落文风校正（真机 v42：返工重写的正文绕过 fixParagraphStyle，
-          // 分隔符密度不降反升 0.0215→0.0328——返工稿才是破折号大户）
-          const styleReFix = fixParagraphStyle(candidate.body)
-          if (styleReFix.splitParagraphs || styleReFix.dashesRemoved || styleReFix.separatorLinesRemoved) {
-            candidate.body = styleReFix.fixed
-            pushLog(`段落文风校正（返工稿）第 ${i + 1} 章：拆多句号叙述段 ${styleReFix.splitParagraphs} 处、破折号限量替换 ${styleReFix.dashesRemoved} 处、删超额分隔符行 ${styleReFix.separatorLinesRemoved} 行`)
-          }
-          // G7.6 期2：情绪节奏红线（连续 800 字无情绪转折，程序弱信号，只红标不杀书）
+          // 情绪节奏红线（确定性，只红标）
           const flatlines = checkEmotionFlatlines(candidate.body)
           trackProgramGate('emotionFlatline', flatlines.length)
           for (const f of flatlines) pushLog(`情绪节奏红线⚠ ${f}`)
-          // G7.6 期3：情绪落点核销 —— 未兑现拍现在会触发一次定向返工（此前只核销不返工，
-          // 与 plotLine/明暗线同属"程序闸有发现却没有修复回路"那一族）
-          if (chapter.beats?.length) {
-            let emoAudit = await auditChapterEmotion(candidate.body, chapter)
-            if (!emoAudit.degraded && emoAudit.beats.length) {
-              let missed = undeliveredBeats(emoAudit)
-              // 只有真的漏了拍才返工；漏 1 拍不折腾，漏 2 拍以上说明这章的情绪设计没落地
-              if (missed.length >= EMOTION_REWORK_THRESHOLD) {
-                pushLog(`情绪核销漏 ${missed.length} 拍，带证定向返工一次`)
-                const directive = '【情绪落点返工·必须补上】上一稿以下节拍没有兑现：' + String.fromCharCode(10)
-                  + missed.map(b => `- 第${b.index}拍 应让读者感到「${b.emotion}」${b.satisfactionType ? `（爽点类型：${b.satisfactionType}）` : ''}${b.note ? `；审计意见：${b.note}` : ''}`).join(String.fromCharCode(10))
-                  + String.fromCharCode(10) + '重写完整章节：把这些情绪落点写实到具体动作、对白与反应上，不要只用形容词点名情绪。保留已定剧情事件、信息边界和章尾钩子。'
-                try {
-                  const retry = await callChronicler(chapter, act, actIndex, outline, state.value.chapters, seed.targetWordsPerChapter, chronicerExtras, seed, directive)
-                  if (state.value.canon) retry.body = correctChapterAgainstCanon(retry.body, state.value.canon).corrected
-                  retry.body = fixParagraphStyle(retry.body).fixed
-                  const retryAudit = await auditChapterEmotion(retry.body, chapter)
-                  if (!retryAudit.degraded && retryAudit.beats.length) {
-                    const retryMissed = undeliveredBeats(retryAudit)
-                    const before = missed.length
-                    // 各程序闸共用一把尺：只在真的更少时才采纳返工稿
-                    const choice = pickCleanerDraft(
-                      { artifact: { draft: candidate, audit: emoAudit }, violations: missed.map(b => String(b.index)) },
-                      { artifact: { draft: retry, audit: retryAudit }, violations: retryMissed.map(b => String(b.index)) }
-                    )
-                    candidate = choice.artifact.draft
-                    emoAudit = choice.artifact.audit
-                    missed = undeliveredBeats(emoAudit)
-                    pushLog(choice.improved
-                      ? `情绪返工：未兑现 ${before} → ${retryMissed.length} 拍，采纳返工稿`
-                      : `情绪返工未改善（${before} → ${retryMissed.length} 拍），沿用原稿`)
-                  }
-                } catch (e: any) {
-                  pushLog(`情绪返工失败（沿用原稿）：${e?.message || e}`)
-                }
-              }
-              for (const b of missed) {
-                pushLog(`情绪核销未兑现：第${b.index}拍 情绪=${b.emotion}${b.note ? `（${b.note}）` : ''}`)
-                if (b.satisfactionType) pushLog(`爽点未落地：第${b.index}拍 类型=${b.satisfactionType}`)
-              }
-              const tally = satisfactionTally(emoAudit)
-              state.value.emotionAudits.push({
-                chapterIndex: i + 1,
-                volumeNumber: state.value.currentVolumeIndex + 1,
-                declared: tally.declared,
-                delivered: tally.delivered,
-                missedBeats: missed.map(b => `第${b.index}拍 ${b.emotion}`),
-                flatlines: flatlines.length
-              })
-            }
-          }
-          // 句长节奏返工（A1-5 补牙齿）：v49 实测 prompt 层改动无效（中位 14→10、长句比 5.3%），
-          // 印证「prompt 层约束对字数无效」的老教训。闸测得准但只红标不返工，所以改不动。
-          // 只在长句塌陷且短句泛滥时触发一次；采纳走 pickCleanerDraft——最坏白花 token，不会更差。
+
+          // 句长节奏返工（独立于三审：确定性触发，改的是文风不是内容）
           if (needsRhythmRework(candidate.body)) {
             const before = analyzeSentenceRhythm(candidate.body)
             pushLog(`第${i + 1}章句长塌陷（长句 ${(before.longRatio * 100).toFixed(1)}%／中位 ${before.median} 字），定向返工一次`)
@@ -3710,7 +3678,6 @@ async function runPipeline() {
               if (state.value.canon) retry.body = correctChapterAgainstCanon(retry.body, state.value.canon).corrected
               retry.body = fixParagraphStyle(retry.body).fixed
               const after = analyzeSentenceRhythm(retry.body)
-              // 违规数用"离长句基准的差距"折成可比数量，越少越好
               const gap = (r: { longRatio: number }) => Array.from({ length: Math.max(0, Math.round((0.22 - r.longRatio) * 100)) }, (_, k) => String(k))
               const choice = pickCleanerDraft(
                 { artifact: candidate, violations: gap(before) },
@@ -3724,11 +3691,35 @@ async function runPipeline() {
               pushLog(`第${i + 1}章句长返工失败（沿用原稿）：${e?.message || e}`)
             }
           }
-          // 章级一致性审计（真机 v44：兽核先入体又在口袋/发热vs冰凉/37天vs三天——动机审计不管事实冲突）
-          candidate = await enforceChapterConsistency(
+
+          // ★ 三审并发 + 合并成一次返工（取代原来动机/情绪/校雠各审各改的三条串行链）
+          const quality = await enforceChapterQuality(
             i, candidate, chapter, act, actIndex, outline, state.value.chapters,
-            seed.targetWordsPerChapter, chronicerExtras, seed
+            seed.targetWordsPerChapter, chronicerExtras, seed, state.value.currentVolumeIndex
           )
+          candidate = { body: quality.body, summary: quality.summary }
+
+          // 留档：校雠逐章记录（v46 教训——只进技能报告聚合数字就无法事后判误报）
+          if (quality.consistency) {
+            const blockingBefore = blockingConsistencyIssues(quality.consistency).length
+            state.value.consistencyAudits = [
+              ...state.value.consistencyAudits.filter(item => item.chapterIndex !== i),
+              buildConsistencyAuditRecord({ chapterIndex: i, audit: quality.consistency, reworked: false, blockingBefore })
+            ]
+          }
+          // 留档：情绪核销
+          if (quality.emotion && !quality.emotion.degraded && quality.emotion.beats.length) {
+            const missed = undeliveredBeats(quality.emotion)
+            const tally = satisfactionTally(quality.emotion)
+            state.value.emotionAudits.push({
+              chapterIndex: i + 1,
+              volumeNumber: state.value.currentVolumeIndex + 1,
+              declared: tally.declared,
+              delivered: tally.delivered,
+              missedBeats: missed.map(b => `第${b.index}拍 ${b.emotion}`),
+              flatlines: flatlines.length
+            })
+          }
           written = candidate
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
           break
