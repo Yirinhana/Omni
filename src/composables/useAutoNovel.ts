@@ -7,7 +7,9 @@
 // 状态存 `auto_novel_state.json`，任意时刻关闭应用/切页都能续跑。
 
 import { ref, computed, readonly } from 'vue'
-import { installBookFileMapping, setCurrentBookId, getCurrentBookId, migrateFlatStateToBook } from '@/utils/bookPaths'
+import { installBookFileMapping, setCurrentBookId, getCurrentBookId, migrateFlatStateToBook, resolveBookFileFor } from '@/utils/bookPaths'
+import { createConcurrencyGate, MAX_CONCURRENT_WRITERS, type ConcurrencyToken } from '@/utils/pipelineConcurrency'
+import { pickResumeBook, type ResumeCandidate } from '@/utils/resumeBook'
 
 // G8 期1：按书分文件（books/<bookId>/ 承载管线私有状态；全局资产不动）
 installBookFileMapping()
@@ -20,7 +22,7 @@ import { buildElementExtractSystemPrompt, buildElementExtractUserPrompt, buildTu
 import { buildArenaSystemPrompt, buildArenaUserPrompt } from '@/prompts/agents/arena'
 import { coerceArenaResult, formatArenaForLog, type ArenaCandidate, type ArenaResult } from '@/utils/arena'
 import { coerceTuningDoc, checkTuningDoc, type TuningDoc } from '@/utils/tuning'
-import { readSharedFile, writeSharedFile, listSharedDirs } from '@/api/ipc'
+import { readSharedFile as ipcReadSharedFile, writeSharedFile as ipcWriteSharedFile, listSharedDirs } from '@/api/ipc'
 import { buildArchitectSystemPrompt, buildArchitectUserPrompt } from '@/prompts/agents/seed'
 import { buildChroniclerSystemMsg, type MarketStyle } from '@/prompts/agents/chronicler'
 import { useFactoryConfigStore } from '@/stores/factoryConfig'
@@ -456,7 +458,30 @@ function createInitialState(): AutoNovelState {
   }
 }
 
-// 单例：整个应用只有一个自动小说管线在跑
+/**
+ * G8 期3：一本书一个管线实例。
+ *
+ * 以前这里是模块级单例（state/running/runSeq/streamClient 全局一份），
+ * 所以"多书并行"在架构上根本不可能——第二本书起手就把第一本的状态覆盖了。
+ * 现在把全部可变态与闭包函数关进这个工厂：每本书拿到自己的一套，互不相干。
+ *
+ * 函数体一个字都没改——它们本来就靠闭包读 state，搬进工厂后闭包指向的是
+ * 本实例的 state。改的只是"这份 state 属于谁"。
+ */
+function createPipeline(initialBookId: string | null = null) {
+  /** 本实例绑定的书 id。落盘路径按它显式解析，**不读全局当前书**——
+   *  全局那个是模块级可变量，两条管线同时跑会互相写对方的目录。 */
+  let instanceBookId: string | null = initialBookId
+  /** 本实例持有的并发令牌（写正文期间占用，离场必还） */
+  let writerToken: ConcurrencyToken | null = null
+  /** 本实例的文件路径解析（管线私有状态文件 → books/<id>/；其余原样） */
+  const bookFile = (name: string) => resolveBookFileFor(instanceBookId, name)
+  // 本实例的读写：管线私有状态文件一律落本书目录。
+  // 用同名薄壳遮蔽模块导入，实例内 45 处调用点无需改动——**并发时各写各的**，
+  // 不再依赖 ipc 那个"谁最后 setCurrentBookId 谁赢"的全局映射。
+  const readSharedFile = (name: string) => ipcReadSharedFile(bookFile(name))
+  const writeSharedFile = (name: string, content: string) => ipcWriteSharedFile(bookFile(name), content)
+
 const state = ref<AutoNovelState>(createInitialState())
 const running = ref(false)  // 必须响应式：canStart/canResume 依赖它，普通变量不触发重算（黑盒实测按钮灰死的真凶）
 let pauseRequested = false
@@ -535,6 +560,17 @@ async function loadPersistedState() {
   // 管线活着时内存态是唯一真相：路由切回 /auto 触发的重载不能用盘上旧档
   // 盖掉它（否则 phase 被强降成 paused，UI 看起来像"一切换就暂停"）
   if (running.value) return
+  // 开机恢复：本实例还没认书时，先从 books/ 里挑出该续的那本。
+  // 期1 按书分目录后根目录那份 auto_novel_state.json 就不再刷新了——直接读它
+  // 等于"关掉应用就丢当前书"，而"中途关应用要能续跑"是本项目最硬的承诺之一。
+  if (!instanceBookId) {
+    const resumeId = await pickResumeBookFromDisk()
+    if (resumeId) {
+      instanceBookId = resumeId
+      setCurrentBookId(resumeId)
+      focusBook(resumeId)
+    }
+  }
   try {
     const raw = await readSharedFile(AUTO_STATE_FILE)
     if (!raw || !raw.trim() || raw.trim() === '{}') return
@@ -569,6 +605,29 @@ async function loadPersistedState() {
     }
   } catch {
     /* 首次使用没有文件是正常状态 */
+  }
+}
+
+/** 扫 books/ 找出该续的那本（开机恢复用；读不到就当首次使用）。 */
+async function pickResumeBookFromDisk(): Promise<string | null> {
+  try {
+    const dirs = await listSharedDirs('books')
+    const candidates: ResumeCandidate[] = []
+    for (const id of dirs) {
+      try {
+        const parsed = JSON.parse(await ipcReadSharedFile(`books/${id}/auto_novel_state.json`))
+        candidates.push({
+          bookId: id,
+          updatedAt: parsed?.updatedAt || parsed?.startedAt || '',
+          phase: parsed?.phase || 'unknown',
+          chapters: Array.isArray(parsed?.chapters) ? parsed.chapters.length : 0,
+          hasSeed: !!parsed?.seed
+        })
+      } catch { /* 没状态文件的目录跳过 */ }
+    }
+    return pickResumeBook(candidates)?.bookId ?? null
+  } catch {
+    return null   // 连 books/ 都没有 = 首次使用
   }
 }
 
@@ -631,7 +690,7 @@ function libraryIdOfCurrent(): string {
  * App.vue / AgentStudio / useAgentChat 一律用这个，不许再各自手抄公式
  * （手抄版曾在未开书时算出垃圾值 book_unknown，把会话绑死在幽灵项目上）。
  */
-export function currentBookLibraryId(): string | null {
+function currentBookLibraryId(): string | null {
   if (!state.value.startedAt) return null
   return libraryIdOfCurrent()
 }
@@ -3426,6 +3485,14 @@ async function runPipeline() {
     }
 
     // Phase 2: 逐章（长篇按卷 lazy 展开）
+    // G8 期3 并发闸：同时写正文的书 <=2。规划相位不取令牌（一次性大调用、彼此隔得远），
+    // 会打满账号配额的是逐章那条连续长流；v50 实测一次 529 就够杀掉整本书。
+    // 排队期间本书停在这里等，不占模型也不报错——公子在任务面板看得到"排队中"。
+    if (!writerToken) {
+      const waitingAhead = writerGate.active().filter(id => id !== (instanceBookId || '')).length
+      if (waitingAhead >= MAX_CONCURRENT_WRITERS) pushLog(`并发闸：已有 ${waitingAhead} 本书在写正文，本书排队等待`)
+      writerToken = await writerGate.acquire(instanceBookId || 'anonymous')
+    }
     state.value.phase = 'writing-chapters'
     const isLong = state.value.mode === 'long'
 
@@ -4091,11 +4158,16 @@ async function runPipeline() {
     await persistState()
   } finally {
     // 只有当前世代才有资格释放 running：僵尸的 finally 不能把新管线的标志打掉
-    if (myRun === runSeq) running.value = false
+    if (myRun === runSeq) {
+      running.value = false
+      // 令牌必须还：停靠/出错/完本都算离场，否则闸位被幽灵占死，别的书永远排不上
+      writerToken?.release()
+      writerToken = null
+    }
   }
 }
 
-export function useAutoNovel() {
+function buildPipelineApi() {
   const isRunning = computed(() =>
     state.value.phase === 'building-world'
     || state.value.phase === 'building-canon'
@@ -4179,13 +4251,13 @@ export function useAutoNovel() {
         }
       } catch { /* 扫描失败不拦截开书 */ }
       try {
+        // 只清**扁平的全局文件**。圣经/世界状态/canon/状态/行动/成品早已按书分目录
+        // （G8 期1），新书自带新目录，本来就没有残留可清。
+        //
+        // 期3 实测的雷：并发时新书实例还没认领 id，这些写会回落到全局映射，
+        // 于是"给新书清地基"变成**把正在跑的那本书的 canon 清成 {}**。
+        // 这不是防污染，这是删别人的书。
         await writeSharedFile(AUTHORED_SETTING_FILE, '')
-        await writeSharedFile('studio_bible.json', '{}')
-        await writeSharedFile('world_state.json', '{}')
-        await writeSharedFile(CANON_FILE, '{}')
-        await writeSharedFile(STATUS_FILE, '{}')
-        await writeSharedFile(ACTIONS_FILE, '{}')
-        await writeSharedFile(BOOK_META_FILE, '{}')
         clearedForNewSeed = true
       } catch { /* 清不掉靠 worldbuilder 覆盖 */ }
     }
@@ -4207,11 +4279,12 @@ export function useAutoNovel() {
       startedAt: new Date().toISOString()
     }
     // G8 期1：新书的私有状态落 books/<id>/（含旧档一次性迁移）
+    instanceBookId = currentBookLibraryId()
     setCurrentBookId(currentBookLibraryId())
     void migrateFlatStateToBook(currentBookLibraryId()!)
     pushLog(`启动自动模式（${state.value.mode === 'long' ? '长篇' : '短篇'}管线）：${seed.seedSentence.slice(0, 40)}`)
     if (authoredMode) pushLog('检测到已定稿设定：管线跳过世界构建与 canon 生成，直接进入卷纲/正文')
-    if (clearedForNewSeed) pushLog('新书起手：已清空旧书残留（圣经/世界状态/canon），从干净地基重建')
+    if (clearedForNewSeed) pushLog('新书起手：已清空扁平旧档残留（按书分目录后各书天然隔离）')
     await persistState()
     void runPipeline()
   }
@@ -4233,6 +4306,12 @@ export function useAutoNovel() {
         })
       } catch { /* 无状态文件的书跳过 */ }
     }
+    // 内存里活着的实例：标出谁真的在跑（磁盘状态看不出来——停电和在写的 phase 一样）
+    const live = new Map(livePipelines().map(t => [t.bookId, t]))
+    for (const task of out) {
+      const l = live.get(task.id)
+      if (l) { task.phase = l.phase; task.chapters = l.chapters }
+    }
     // 当前书可能还没落 books/（新书起手前），补进来
     const cur = state.value
     if (cur.seed && !out.some(t => t.id === getCurrentBookId())) {
@@ -4248,17 +4327,25 @@ export function useAutoNovel() {
     return out
   }
 
-  /** G8 期2：切换写作任务（跑批中拒绝——先暂停或等当前章写完；状态按书落盘互不覆盖）。 */
+  /**
+   * 切换写作任务。
+   *
+   * G8 期3 起这只是**换焦点**，不再是"把状态搬进唯一实例"——每本书有自己的管线实例，
+   * 被切走的那本继续跑（期2 时必须先暂停，因为切书=覆盖唯一 state，切走等于停摆）。
+   */
   async function switchPipelineBook(bookId: string): Promise<{ ok: boolean; message: string }> {
-    if (running.value || isRunning.value) return { ok: false, message: '当前书还在写——先暂停或等当前章写完再切任务' }
-    if (bookId === getCurrentBookId()) return { ok: true, message: '已在这本书上' }
+    if (bookId === currentBookLibraryId()) return { ok: true, message: '已在这本书上' }
     await persistState()
-    setCurrentBookId(bookId)
-    state.value = createInitialState()
-    await loadPersistedState()
-    const s = state.value
-    if (!s.seed) return { ok: false, message: `这本书没有可恢复的进度（books/${bookId}/ 下没有状态文件）` }
-    return { ok: true, message: `已切到《${s.outline?.title || s.seed?.title || bookId}》（${s.phase}，第 ${s.chapters.length}/${s.totalChapters} 章）` }
+    focusBook(bookId)
+    const target = getPipeline(bookId)
+    if (!target.state.value.seed) await target.loadPersistedState()
+    const t = target.state.value
+    if (!t.seed) {
+      focusBook(currentBookLibraryId())
+      return { ok: false, message: `这本书没有可恢复的进度（books/${bookId}/ 下没有状态文件）` }
+    }
+    const alive = target.isRunning.value ? '（正在跑，切焦点不打断它）' : ''
+    return { ok: true, message: `已切到《${t.outline?.title || t.seed?.title || bookId}》（${t.phase}，第 ${t.chapters.length}/${t.totalChapters} 章）${alive}` }
   }
 
   /** G13：竞技场选定主方向（公子/砚秋点选），选定后自动续跑到定调 */
@@ -4617,6 +4704,8 @@ export function useAutoNovel() {
 
   return {
     state: readonly(state),
+    /** 本实例所属书 id（未开书为 null）。并发下不能靠全局当前书反推。 */
+    bookId: () => currentBookLibraryId(),
     isRunning,
     isPaused,
     canStart,
@@ -4654,4 +4743,128 @@ export function useAutoNovel() {
     reset,
     clearSeed
   }
+}
+
+  return { api: buildPipelineApi(), bookId: () => instanceBookId }
+}
+
+// -- G8 期3：管线注册表 --------------------------------------------------
+//
+// bookId -> 实例。多本书各自持有独立 state / running / runSeq / stream 客户端，
+// 可以同时活着。"聚焦书"只决定视图和砚秋默认作用于谁，不再决定谁能跑。
+//
+// 未开书时先给一个匿名实例（bookId=null）——起手表单要有地方落 seed；
+// start() 里算出真 id 后实例自己认领，注册表随后补登记。
+
+type PipelineHandle = ReturnType<typeof createPipeline>
+
+const pipelines = new Map<string, PipelineHandle>()
+/** 还没有 id 的实例（正在起手的新书）。开书成功后迁进 pipelines。 */
+let anonymousPipeline: PipelineHandle | null = null
+/** 聚焦书：视图与砚秋默认作用的那本 */
+const focusedBookId = ref<string | null>(null)
+
+/** 同时写正文的书 <=2（限流与账单，见 pipelineConcurrency） */
+export const writerGate = createConcurrencyGate()
+
+function handleFor(bookId: string | null): PipelineHandle {
+  if (!bookId) {
+    if (!anonymousPipeline) anonymousPipeline = createPipeline(null)
+    return anonymousPipeline
+  }
+  let handle = pipelines.get(bookId)
+  if (!handle) {
+    // 匿名实例开的正是这本书 -> 就地认领，不新建（否则刚起手的 seed 会丢）
+    if (anonymousPipeline && anonymousPipeline.bookId() === bookId) {
+      handle = anonymousPipeline
+      anonymousPipeline = null
+    } else {
+      handle = createPipeline(bookId)
+    }
+    pipelines.set(bookId, handle)
+  }
+  return handle
+}
+
+/** 取句柄并顺手登记：匿名实例开完书后要能按 id 找回来（否则刚起手的书成孤儿）。 */
+function resolveHandle(bookId?: string | null): PipelineHandle {
+  const id = bookId === undefined ? focusedBookId.value : bookId
+  const handle = handleFor(id)
+  const realId = handle.bookId()
+  if (realId && !pipelines.has(realId)) {
+    pipelines.set(realId, handle)
+    if (anonymousPipeline === handle) anonymousPipeline = null
+    if (!focusedBookId.value) focusedBookId.value = realId
+  }
+  return handle
+}
+
+/** 取某本书的管线（缺省 = 聚焦书）。同一本书永远拿到同一个实例。 */
+export function getPipeline(bookId?: string | null) {
+  return resolveHandle(bookId).api
+}
+
+/**
+ * 开新书：拿一个**全新实例**，不碰正在跑的那些书。
+ *
+ * 这是多书并行的触发点：以前开第二本必须先停第一本（模块级单例，开第二本就是覆盖）。
+ * 现在两本各有各的 state / runSeq / stream 客户端，同时活着；
+ * 真正的资源约束由 writerGate 兜（同时写正文 <=2）。
+ */
+export function openNewBook() {
+  // 已有一个还没落种子的空实例就复用它，别造垃圾
+  if (anonymousPipeline && !anonymousPipeline.api.state.value.seed) return anonymousPipeline.api
+  const handle = createPipeline(null)
+  anonymousPipeline = handle
+  return handle.api
+}
+
+/** 聚焦书 id */
+export function focusedBook(): string | null {
+  return focusedBookId.value
+}
+
+/** 切换聚焦书。实例不受影响——被切走的书如果在跑，继续跑。 */
+export function focusBook(bookId: string | null): void {
+  // 刚发车的新书还挂在匿名位上：聚焦它时正式登记，否则它在任务面板里是孤儿
+  if (bookId && anonymousPipeline && anonymousPipeline.bookId() === bookId) {
+    pipelines.set(bookId, anonymousPipeline)
+    anonymousPipeline = null
+  }
+  focusedBookId.value = bookId
+  setCurrentBookId(bookId)
+}
+
+/** 所有活着的管线实例（任务面板数据源：谁在跑、跑到哪） */
+export function livePipelines(): Array<{ bookId: string; phase: AutoPhase; chapters: number; totalChapters: number; title: string }> {
+  const out: Array<{ bookId: string; phase: AutoPhase; chapters: number; totalChapters: number; title: string }> = []
+  for (const [id, handle] of pipelines) {
+    const s = handle.api.state.value
+    if (!s.seed) continue
+    out.push({
+      bookId: id,
+      phase: s.phase,
+      chapters: s.chapters.length,
+      totalChapters: s.totalChapters,
+      title: s.outline?.title || s.seed?.title || '(未定名)'
+    })
+  }
+  return out
+}
+
+/**
+ * 兼容入口：老代码里遍地是 useAutoNovel()，语义 = 聚焦书的管线。
+ * 保持不变；多书能力由 getPipeline(bookId) 提供。
+ */
+export function useAutoNovel() {
+  return getPipeline()
+}
+
+/**
+ * 对外唯一权威的"当前书 id"：未开书返回 null。
+ * App.vue / AgentStudio / useAgentChat 一律用这个，不许再各自手抄公式
+ * （手抄版曾在未开书时算出垃圾值 book_unknown，把会话绑死在幽灵项目上）。
+ */
+export function currentBookLibraryId(): string | null {
+  return resolveHandle().bookId()
 }

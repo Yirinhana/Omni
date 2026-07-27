@@ -8,12 +8,30 @@ const PIPELINE_STATE_FILES = new Set([
   'auto_novel_state.json',
   'story_canon.json',
   'story_actions.json',
+  'story_status.json',   // 期1 漏了它：并发时两本书会互相覆盖人物状态
   'studio_bible.json',
   'publishing_state.json',
   'world_state.json',
   'tuning.json',
   'book_meta.json'
 ])
+
+export function isPipelineStateFile(filename: string): boolean {
+  return PIPELINE_STATE_FILES.has(filename)
+}
+
+/**
+ * G8 期3：显式按书解析（纯函数，不读任何全局态）。
+ *
+ * 下面那个 `currentBookId` 是模块级可变的，而且在 IPC 那一刻才解析——
+ * 两条管线同时跑时，谁最后 setCurrentBookId 谁就把对方的章节写进自己目录。
+ * 真并发的管线实例一律走这个函数，各自带自己的 bookId；
+ * 全局映射器留给视图层（它们看的就是"聚焦书"，语义不变）。
+ */
+export function resolveBookFileFor(bookId: string | null, filename: string): string {
+  if (!bookId || !PIPELINE_STATE_FILES.has(filename)) return filename
+  return `books/${bookId}/${filename}`
+}
 
 let currentBookId: string | null = null
 

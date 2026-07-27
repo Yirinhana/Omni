@@ -10,7 +10,7 @@ import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { loadSchedules, saveSchedules, makeSchedule, type ScheduleEntry } from '@/utils/scheduler'
 import { startScheduler } from './useScheduler'
 import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
-import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, type LongVolume } from './useAutoNovel'
+import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, openNewBook, livePipelines, focusBook, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, shouldAutoPackageBook, shouldAutoResolveAgentOptions, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentActionName, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
 import { buildToolsParam } from '@/utils/agentToolSchemas'
@@ -151,6 +151,8 @@ const activeChatId = ref<string>('')
 const chatIndex = ref<ChatIndexEntry[]>([])
 let loaded = false
 let watcherStarted = false
+/** 已装播报器的书（并发下一本一套；重复装会让每条播报说两遍） */
+const watchedBooks = new Set<string>()
 let activeTurnId = 0
 const persistenceQueue = new SerialTaskQueue()
 const chatStream = useAgentStream()
@@ -2342,9 +2344,20 @@ async function rewriteVolume(volumeNumber: number, instruction: string): Promise
 /** 管线相位变化 → 主理人主动开口（确定性模板，零 LLM 成本）。
  *  全部带 fromSystem：给公子看的播报，不进砚秋上下文（防她鹦鹉学舌）。
  *  auto 模式没有闸停靠，里程碑（圣经/canon/大纲出稿、每章成稿）也要报——否则用户干等黑箱。 */
-function startPhaseWatcher() {
-  if (watcherStarted) return
+function startPhaseWatcher(target?: ReturnType<typeof auto>) {
+  // G8 期3：播报器按**实例**安装。以前它只在启动时抓一次聚焦实例，
+  // 于是并发开的第二本书全程静默——公子看不到它的圣经/章节/完本。
+  const ctlIn = target || auto()
+  const watchKey = ctlIn.bookId()
+  if (watchKey) {
+    if (watchedBooks.has(watchKey)) return     // 同一本书装两套 = 每条播报说两遍
+    watchedBooks.add(watchKey)
+  } else if (watcherStarted) {
+    return                                     // 还没开书：只装一次匿名实例的
+  }
+  const schedulerAlreadyUp = watcherStarted
   watcherStarted = true
+  if (schedulerAlreadyUp) return installPipelineWatchers(ctlIn)
   // G11·OpenWorker 定时写作：调度循环（到点续写/定时 push），应用在前台即生效
   startScheduler({
     continueWriting: async () => {
@@ -2359,11 +2372,24 @@ function startPhaseWatcher() {
     kbPush: async () => (await kbPushToGithub()).observation || '同步完成',
     log: (text) => push({ role: 'note', text, fromSystem: true })
   })
-  const ctl = auto()
+  return installPipelineWatchers(ctlIn)
+}
+
+/** 给一个管线实例装上相位/章节/卷推进播报。多书并行时每条播报带书名前缀。 */
+function installPipelineWatchers(ctl: ReturnType<typeof auto>) {
+
+  /** 多本书同时活着时，播报要说清是哪本——否则公子分不出这章属于谁 */
+  function bookTag(): string {
+    const live = livePipelines().filter(t => t.phase !== 'completed')
+    if (live.length < 2) return ''
+    const s = ctl.state.value
+    return `【《${s.outline?.title || s.seed?.title || '未定名'}》】`
+  }
 
   // 里程碑播报（auto 模式专属；step 模式有闸停靠播报，不重复）
   function milestone(name: string, detail: string, files?: string[]) {
-    push({ role: 'note', text: detail, fromSystem: true, tool: { name, status: 'ok', detail, files } })
+    const tagged = bookTag() + detail
+    push({ role: 'note', text: tagged, fromSystem: true, tool: { name, status: 'ok', detail: tagged, files } })
   }
 
   // 终局条件进度（漏洞1）：有精确账本（canon 定稿后逐卷由 Auditor 核销）用精确值，
@@ -2975,9 +3001,12 @@ async function confirmSeed() {
   busyOwner.value = 'seed'
   const operationId = ++activeTurnId
   try {
-  if (!auto().canStart.value) {
-    push({ role: 'note', text: '当前还有书在写作或暂停中，不能直接开新书：先说"停止"结束当前书，或等它完本' })
-    return
+  // G8 期3：有书在跑不再是拦路虎——开新实例即可，两本各写各的。
+  // 同时写正文的书由 writerGate 限到 2 本（限流与账单），超出的排队等位。
+  const pipeline = auto().canStart.value ? auto() : openNewBook()
+  const parallelWith = livePipelines().filter(t => t.phase !== 'completed' && t.phase !== 'idle')
+  if (pipeline !== auto()) {
+    push({ role: 'note', text: `并行开书：《${parallelWith[0]?.title || '在写的书'}》继续跑，这本另起一条管线（同时写正文最多 2 本，多的排队）` })
   }
   let seed
   try {
@@ -2997,7 +3026,10 @@ async function confirmSeed() {
   const stepMode = mode !== 'auto'
   // 驾驶模式：大方向工件（设定/故事圣经/大纲）出稿即停在"等砚秋放行"，由她逐步推进、审阅、呈现——
   // 她是引擎，不是管线的传话人（2026-07-20 用户拍板方向）。正文阶段史官接管连续写。
-  await auto().start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode, driver: 'agent' })
+  await pipeline.start(seed, { reviewCanon: stepMode, volumeReview: stepMode, approvalMode: mode, driver: 'agent' })
+  // 新书成为聚焦书：公子刚发的车，界面/砚秋默认看它（旧书在任务面板里继续跑）
+  focusBook(pipeline.bookId())
+  startPhaseWatcher(pipeline)   // 并行开的书也要有播报，否则它全程静默
   // start() 完成后 startedAt 才落定，新书 id 由它派生。
   // 当前会话若属于另一本书：开新书必须另开一页——旧书的上下文不许带进新书（用户实测跨书污染）
   const newBookId = currentBookLibraryId()
