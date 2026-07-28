@@ -65,6 +65,40 @@ ${buildSideStoryConstraints(opts.kind, { divergeSegmentId: opts.divergeSegmentId
 请产出 3 个${KIND_LABEL[opts.kind]}候选。`
 }
 
+/**
+ * 番外专用的跨文本一致性审计 system prompt。
+ *
+ * 不能直接借正文管线的 `buildConsistencyAuditSystemPrompt`（prompts/agents/consistencyAudit.ts）——
+ * 那条 prompt 明写"只抓本章内部矛盾……不抓与未来章节才可能冲突的事（只审本章内部）"，
+ * 而番外的要害恰恰是**跨全书对账**。直接复用会造成"数据通道有了，生效通道没有"的哑闸——
+ * 与本项目吃过的章末钩闸 15/15 全触发、plotLine 闸恒为 0 是同一类缺陷（闸看着在，其实不响）。
+ * 这里单开一条明说"这次审的是番外与已完本正文之间的矛盾"的 system prompt，
+ * 不改 consistencyAudit.ts（正文写作期的章内自审仍要用它原来的口径）。
+ */
+export function buildSideStoryConsistencySystemPrompt(kind: SideStoryKind): string {
+  const scopeRule = kind === 'fill'
+    ? '补白与全书任何一处冲突都算数——它和正文同属一条世界线，全书事实一字都不能碰。'
+    : 'if 线**只**审"分歧点之前"的部分：分歧点之前的人物生死/时间线/物件状态/已兑现的伏笔若被番外推翻，才算矛盾。' +
+      '分歧点**之后**番外走向与正文不一致是它的本分（那正是 if 线存在的意义），绝不能把这个算成矛盾去报。'
+  return `你是听雪庐校雠官，这次的活是**跨文本对账**：给你一段"已完本正文的章节梗概"和一篇"番外正文"，
+找番外有没有和已完本正文打架。
+
+抓这几类：人物生死、时间线（日期/年龄/事件先后）、物件状态（存在性/位置/性质）、已兑现的伏笔（结果被无声推翻）。
+
+${scopeRule}
+
+每条矛盾必须给 quoteA（引自番外正文）与 quoteB（引自提供的正文梗概）两句证据，
+**逐字取自你拿到的这两份文本**，各 8-120 字——不许编造，不许转述大意后当作引用。
+找不到铁证就不报，宁可漏报也不许疑罪从有。
+
+不抓：措辞问题、文风问题、动机合理性问题（那是别人的活）。
+
+输出：严格 JSON，禁止 markdown，直接以 { 开头。**先出 JSON，推演从简**。
+{ "issues": [ {"severity": "high|medium|low", "problem": "一句话说清什么矛盾", "quoteA": "番外正文原句", "quoteB": "正文梗概原句"} ] }
+severity 判定：high=读者当场出戏（物件存在性/时间线硬伤/伏笔结果被推翻）；medium=细读会发现；low=近似瑕疵。
+没有矛盾就返回空 issues，不许为凑数找茬。`
+}
+
 export function buildSideStoryOutlineSystemPrompt(kind: SideStoryKind): string {
   return `你是网文细纲师，把一个${KIND_LABEL[kind]}方向展开成可直接开写的章纲。
 

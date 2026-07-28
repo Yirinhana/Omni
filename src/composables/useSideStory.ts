@@ -14,7 +14,7 @@ import { countProseCharacters } from '@/utils/chapterSurfaceQuality'
 import { normalizeBeatBudget } from '@/utils/beatBudget'
 import { fixParagraphStyle } from '@/utils/paragraphStyle'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
-import { buildConsistencyAuditSystemPrompt, buildConsistencyAuditUserPrompt } from '@/prompts/agents/consistencyAudit'
+import { buildConsistencyAuditUserPrompt } from '@/prompts/agents/consistencyAudit'
 import { parseConsistencyAudit, type ConsistencyAuditResult } from '@/utils/consistencyAuditResult'
 import { type StoryCanon, createEmptyCanon } from '@/utils/storyCanon'
 import {
@@ -25,7 +25,8 @@ import {
 } from '@/utils/sideStory'
 import {
   buildSideStoryCandidateSystemPrompt, buildSideStoryCandidateUserPrompt,
-  buildSideStoryOutlineSystemPrompt, buildSideStoryOutlineUserPrompt
+  buildSideStoryOutlineSystemPrompt, buildSideStoryOutlineUserPrompt,
+  buildSideStoryConsistencySystemPrompt
 } from '@/prompts/agents/sideStory'
 
 /** 单章一次校雠记录：证据仍要求原样落在正文里，只是把"正文"的搜索范围放宽到梗概+本章（见下）。 */
@@ -364,17 +365,21 @@ export function useSideStory() {
         try {
           stream.reset()
           const contextLabel = kind === 'fill' ? '全书正文梗概' : '分歧点之前的正文梗概'
-          // 校雠官原本只审"本章内部"，这里额外把书本梗概塞进 user 提示做背景参照；
-          // 为了不让它引用书本原句时被"证据必须落在正文里"的骨架校验误杀，
-          // 校验范围放宽到"梗概+本章"合并文本（parseConsistencyAudit 的第二参数）。
-          const auditUserPrompt = `【${contextLabel}（如与其中某句冲突，quoteB 可原样引用这句梗概）】\n${ctx.chapterDigest}\n\n${buildConsistencyAuditUserPrompt(body)}`
+          // 正文管线的 buildConsistencyAuditSystemPrompt 明写"只审本章内部"，直接复用会让
+          // 跨文本对账变成哑闸（数据喂了，system prompt 却让模型对它视而不见）——
+          // 番外这里必须用专门写好"这次审的是跨文本"的 buildSideStoryConsistencySystemPrompt，
+          // user 侧仍沿用 buildConsistencyAuditUserPrompt 的"【待审正文】"格式来带番外正文。
+          const auditUserPrompt = `【${contextLabel}（quoteB 必须逐字引自这段梗概，不许转述或编造）】\n${ctx.chapterDigest}\n\n${buildConsistencyAuditUserPrompt(body)}`
           const auditResult = await stream.invokeStream('Auditor_Prime', {
-            system: buildConsistencyAuditSystemPrompt(),
+            system: buildSideStoryConsistencySystemPrompt(kind),
             messages: [{ role: 'user', content: auditUserPrompt }],
             temperature: 0.1
           }, 120_000)
           if (!auditResult.success) throw new Error(auditResult.error || '一致性审计调用失败')
           const raw = extractJsonFromText(filterThinkingContent(auditResult.content))
+          // 骨架证据校验（parseConsistencyAudit）原本只认"引证落在被审文本里"，这里被审对象
+          // 变成了两份文本（番外正文 + 提供的正文梗概）——放宽的只是"去哪两份文本里找这句话"，
+          // 不是放宽"允许编造"：quoteA/quoteB 仍必须逐字命中合并文本里的某一段，找不到照样判废。
           const parsed = parseConsistencyAudit(raw, `${ctx.chapterDigest}\n${body}`)
           consistencyAudits.push({ chapterIndex, audit: parsed || { ok: true, issues: [], degraded: true } })
         } catch {
