@@ -50,6 +50,7 @@ import { planExpansionBatches, mergeExpandedBatches } from '@/utils/volumeExpans
 import { mergeCanonPatch } from '@/utils/canonPatch'
 import { pickCleanerDraft } from '@/utils/repairAcceptance'
 import { createBestDraftTracker } from '@/utils/bestDraftTracker'
+import { summarizeVerification, qualityRank, type VerificationSummary } from '@/utils/draftQuality'
 import { pickPlantChapter, MAX_PLANTS_PER_VOLUME } from '@/utils/plantMissedIntersection'
 import { createPersistGuard } from '@/utils/persistGuard'
 import { resolveOutputBudget, type BudgetTier } from '@/utils/modelOutputBudget'
@@ -3084,14 +3085,20 @@ async function enforceChapterQuality(
   extras: { worldStateText?: string; volumeContext?: string; chapterInVolume?: string; snapshotText?: string } | undefined,
   seed: AutoNovelSeed,
   volumeIndex: number
-): Promise<{ body: string; summary: string; emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null; reworkRounds: number; blockingFirstRound: number }> {
+): Promise<{
+  body: string; summary: string
+  emotion: EmotionAuditResult | null; consistency: ConsistencyAuditResult | null
+  reworkRounds: number; blockingFirstRound: number
+  verification: VerificationSummary
+}> {
   // v53 实测真 bug：原来 best 一个变量身兼两职（最优稿 + 下一轮输入），返工稿直接赋给它，
   // 下一轮评分更差时 `score < bestScore` 不成立、best 就停在那份更差的稿上，
   // 而随稿返回的审计仍是旧稿的——留档描述的不是保存下来的那一稿。
   // 与 v48 拷问循环那次是同一类错，现在由 bestDraftTracker 把两者分开记账。
   const tracker = createBestDraftTracker<{ body: string; summary: string }, {
     motivation: MotivationAuditResult; emotion: EmotionAuditResult | null;
-    consistency: ConsistencyAuditResult | null; findings: AuditFinding[]
+    consistency: ConsistencyAuditResult | null; findings: AuditFinding[];
+    verification: VerificationSummary
   }>(initial)
   let blockingFirstRound = 0
 
@@ -3133,10 +3140,21 @@ async function enforceChapterQuality(
       }
     }
 
-    // 打分：高危权重最大，用来决定要不要换稿（各闸共用"更干净才采纳"的一把尺）
-    const score = findings.reduce((sum, f) => sum + (f.severity === 'high' ? 5 : f.severity === 'medium' ? 2 : 1), 0)
+    // ★ 审计 P1-5：审计员掉链子（degraded）原来按"零发现"处理，于是这一稿得 0 分——
+    // **满分**。三个审计全挂的稿会赢过"全核验通过、只有一处低风险"的稿。
+    // 改成字典序：先比核验全不全，再比问题多不多。未核验的稿不该当最佳稿。
+    const verification = summarizeVerification({
+      motivation: motivation.degraded ? 'degraded' : 'ok',
+      emotion: !emotion ? 'skipped' : emotion.degraded ? 'degraded' : 'ok',
+      consistency: !consistency ? 'skipped' : consistency.degraded ? 'degraded' : 'ok'
+    })
+    if (verification.unverifiedDimensions > 0) {
+      pushLog(`第${chapterIndex + 1}章质量核验不完整（${verification.note}）——此稿按"未核验"参与择优，不冒充零问题`)
+    }
+    const findingScore = findings.reduce((sum, f) => sum + (f.severity === 'high' ? 5 : f.severity === 'medium' ? 2 : 1), 0)
+    const rank = qualityRank({ unverifiedDimensions: verification.unverifiedDimensions, findingScore })
     if (round === 1) blockingFirstRound = findings.filter(f => f.severity === 'high').length
-    tracker.observe(target, score, { motivation, emotion, consistency, findings })
+    tracker.observe(target, rank, { motivation, emotion, consistency, findings, verification })
 
     if (!findings.length) break
     if (round === MAX_QUALITY_ROUNDS) break   // 末轮只复核不再返工
@@ -3174,7 +3192,20 @@ async function enforceChapterQuality(
   if (remaining.length) {
     throw new Error(`动机质量闸返工后仍未通过：${remaining.slice(0, 2).map(i => `${i.who}-${i.problem}`).join('；')}`)
   }
-  return { ...best, emotion: bestEmotion, consistency: bestConsistency, reworkRounds: tracker.reworkRounds(), blockingFirstRound }
+  // ★ 审计 P1-5：一致性高危原来只写日志、稿子照样落进正文。返工后仍在的高危
+  // 与动机同等对待——抛出触发整章重写。校雠官抓的是"老莫说纸烧了、后文说藏在
+  // 档案室"这类硬矛盾（v48 实测），放进正文就是读者能直接看出的破绽。
+  const remainingConsistency = bestConsistency && !bestConsistency.degraded
+    ? blockingConsistencyIssues(bestConsistency)
+    : []
+  if (remainingConsistency.length) {
+    throw new Error(`一致性质量闸返工后仍未通过：${remainingConsistency.slice(0, 2).map(i => i.problem).join('；')}`)
+  }
+  return {
+    ...best, emotion: bestEmotion, consistency: bestConsistency,
+    reworkRounds: tracker.reworkRounds(), blockingFirstRound,
+    verification: chosen?.verification ?? { status: 'verified' as const, unverifiedDimensions: 0, note: '' }
+  }
 }
 
 
@@ -3901,6 +3932,10 @@ async function runPipeline() {
               missedBeats: missed.map(b => `第${b.index}拍 ${b.emotion}`),
               flatlines: flatlines.length
             })
+          }
+          // ★ 审计 P1-5：核验不完整的章不许显示成"通过"——如实记一条红标
+          if (quality.verification.status === 'unverified') {
+            pushLog(`【红标】第${i + 1}章未能完成质量核验（${quality.verification.note}）：正文已采用，但这一章没有经过完整核验`)
           }
           written = candidate
           if (attempt > 1) pushLog(`第${i + 1}章第 ${attempt} 次尝试成功`)
