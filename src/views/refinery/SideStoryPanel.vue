@@ -84,12 +84,36 @@
           <div class="ss-entry-row">
             <span class="ss-entry-title">{{ entry.title }}（{{ kindLabel(entry.kind) }}）</span>
             <span class="ss-entry-meta">{{ entry.chapterCount }}章 · {{ formatWords(entry.totalWords) }}</span>
+            <!-- 校雠抓到问题却不呈现等于没抓：高危条数与"未能核验"都要在列表上看得见 -->
+            <span v-if="entry.highIssueCount" class="ss-tag danger">高危 {{ entry.highIssueCount }}</span>
+            <span v-if="entry.unverifiedChapters" class="ss-tag warn">未能核验 {{ entry.unverifiedChapters }} 章</span>
             <button class="ss-link-btn" @click="toggleView(entry)">{{ expandedId === entry.id ? '收起' : '看' }}</button>
             <button class="ss-link-btn" @click="openExportDialog(entry)">导出</button>
           </div>
           <div v-if="expandedId === entry.id" class="ss-entry-body">
             <div v-if="loadingView" class="empty-hint">读取中…</div>
             <template v-else-if="viewingStory">
+              <div class="ss-audit-block">
+                <div class="ss-audit-head">
+                  校雠：{{ auditSummary.verified }}/{{ auditSummary.chapters }} 章已核验<template
+                    v-if="auditSummary.unverified"
+                  >，{{ auditSummary.unverified }} 章未能核验</template>
+                </div>
+                <div v-for="a in viewingStory.consistencyAudits || []" :key="a.chapterIndex" class="ss-audit-row">
+                  <span class="ss-audit-idx">第{{ a.chapterIndex }}章</span>
+                  <span v-if="a.status === 'unverified'" class="ss-tag warn">未能核验</span>
+                  <span v-else-if="!a.issues.length" class="ss-tag ok">无矛盾</span>
+                  <span v-if="a.status === 'unverified' && a.note" class="ss-audit-note">{{ a.note }}</span>
+                  <ul v-if="a.issues.length" class="ss-issue-list">
+                    <li v-for="(issue, ii) in a.issues" :key="ii" :class="`sev-${issue.severity}`">
+                      <span class="ss-sev">{{ severityLabel(issue.severity) }}</span>
+                      {{ issue.problem }}
+                      <span class="ss-quote">番外：{{ issue.quoteA }}</span>
+                      <span class="ss-quote">正文：{{ issue.quoteB }}</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
               <div v-for="ch in viewingStory.chapters" :key="ch.index" class="ss-chapter">
                 <h5>{{ ch.title }}</h5>
                 <p v-for="(para, pi) in splitParagraphs(ch.content)" :key="pi">{{ para }}</p>
@@ -126,11 +150,13 @@ import { useAutoNovel, currentBookLibraryId } from '@/composables/useAutoNovel'
 import { readSharedFile, exportTextFile } from '@/api/ipc'
 import {
   buildExportBook,
+  summarizeSideStoryAudits,
   type SideStoryCandidate,
   type SideStoryExportScope,
   type SideStoryIndexEntry,
   type SideStoryKind
 } from '@/utils/sideStory'
+import type { ConsistencyIssueSeverity } from '@/utils/consistencyAuditResult'
 import { formatBookForPlatform, type ExportChapter } from '@/utils/platformExport'
 
 const { candidates, generating, progress, proposeCandidates, writeSideStory, loadSideStories, loadSideStory } = useSideStory()
@@ -165,6 +191,12 @@ function kindLabel(k: SideStoryKind): string {
   return k === 'fill' ? '补白' : 'if 线'
 }
 
+const auditSummary = computed(() => summarizeSideStoryAudits(viewingStory.value?.consistencyAudits || []))
+
+function severityLabel(s: ConsistencyIssueSeverity): string {
+  return s === 'high' ? '高危' : s === 'medium' ? '中' : '低'
+}
+
 function formatWords(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}千字` : `${n}字`
 }
@@ -186,8 +218,10 @@ async function onPropose() {
 
 async function onPickCandidate(c: SideStoryCandidate) {
   if (!canAct.value) return
+  // direction 留完整描述给 prompt 用，title 单独取候选自己的 name——
+  // 否则书架与导出前缀会变成「番外·老铁的工牌：十年前他从…（他选择了沉默）」一长串
   const direction = c.hook ? `${c.name}：${c.premise}（${c.hook}）` : `${c.name}：${c.premise}`
-  const result = await writeSideStory(kind.value, direction)
+  const result = await writeSideStory(kind.value, direction, { title: c.name })
   if (result) {
     candidates.value = null
     await refreshList()
@@ -392,6 +426,34 @@ async function doExport(scope: SideStoryExportScope) {
   line-height: 1.8;
   color: var(--text);
 }
+.ss-tag {
+  font-size: 10px;
+  border-radius: var(--radius-full);
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.ss-tag.danger { color: var(--danger); }
+.ss-tag.warn { color: var(--warning); }
+.ss-tag.ok { color: var(--text-muted); }
+
+.ss-audit-block {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ss-audit-head { color: var(--text-secondary); margin-bottom: 4px; }
+.ss-audit-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+.ss-audit-idx { color: var(--text-muted); }
+.ss-audit-note { color: var(--text-muted); font-size: 11px; }
+.ss-issue-list { flex: 1 1 100%; margin: 2px 0 0; padding-left: 16px; }
+.ss-issue-list li { margin-bottom: 4px; color: var(--text-secondary); }
+.ss-issue-list li.sev-high { color: var(--danger); }
+.ss-sev { font-weight: 600; margin-right: 4px; }
+.ss-quote { display: block; color: var(--text-muted); font-size: 11px; }
+
 .ss-chapter h5 { font-size: 13px; margin-bottom: 6px; color: var(--accent); }
 .ss-chapter p { margin: 0 0 8px; }
 
