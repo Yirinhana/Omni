@@ -73,6 +73,38 @@ describe('createConcurrencyGate', () => {
     expect(gate.active()).toEqual(['甲'])
   })
 
+  /**
+   * 审计 P3：同书重复 acquire 原来返回**独立令牌**，任一令牌 release
+   * 都会把唯一的 holder 移掉——书还在写，闸位却被放了，别的书就能挤进来，
+   * 并发上限形同虚设。原来那条测试只看了 active()，没验交错 release。
+   */
+  it('★ 重复 acquire 后交错 release：全部放手前不许让位', async () => {
+    const gate = createConcurrencyGate(1)
+    const first = await gate.acquire('甲')
+    const second = await gate.acquire('甲')
+
+    first.release()
+    // 甲还持有第二个令牌（比如正文在写、返工又取了一次），闸位不能让出去
+    expect(gate.active()).toEqual(['甲'])
+    let intruded = false
+    void gate.acquire('乙').then(() => { intruded = true })
+    await Promise.resolve(); await Promise.resolve()
+    expect(intruded).toBe(false)
+
+    second.release()
+    await Promise.resolve(); await Promise.resolve()
+    expect(gate.active()).toEqual(['乙'])
+  })
+
+  it('同一令牌重复 release 不会多减引用计数', async () => {
+    const gate = createConcurrencyGate(1)
+    const first = await gate.acquire('甲')
+    await gate.acquire('甲')
+    first.release()
+    first.release()   // 重复放手不该把第二个令牌的计数也吃掉
+    expect(gate.active()).toEqual(['甲'])
+  })
+
   it('默认上限是 2', () => {
     expect(MAX_CONCURRENT_WRITERS).toBe(2)
   })

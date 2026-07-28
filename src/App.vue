@@ -167,12 +167,37 @@ const sidebarResize = usePanelWidth({
 // 无边框窗口控制（浏览器 dev 环境下调用会失败，静默吞掉）
 function winMinimize() { try { void getCurrentWindow().minimize() } catch { /* 非 Tauri 环境 */ } }
 function winToggleMaximize() { try { void getCurrentWindow().toggleMaximize() } catch { /* 非 Tauri 环境 */ } }
-async function winClose() {
-  try {
+/** 收笔落盘的最长等待：卡住也得让窗口关掉，但要留下痕迹 */
+const CLOSE_FLUSH_TIMEOUT_MS = 5000
+
+/**
+ * 关窗前收笔并落盘。
+ *
+ * 审计 P3：原来只挂在自绘的关闭按钮上——系统关闭、Alt+F4、任务栏右键关闭
+ * 都绕过它，正在流式生成的回复不取消、会话不落盘。而且没有超时，
+ * 落盘一旦卡住窗口就永远关不掉。
+ *
+ * 现在两条路共用这一个函数并加超时：宁可少落一点盘，也不能让用户关不掉应用。
+ */
+async function flushBeforeClose(): Promise<void> {
+  const work = (async () => {
     await chat.cancelActiveResponse(true)
     await chat.flushPersistence()
-    await getCurrentWindow().close()
-  } catch { /* 非 Tauri 环境 */ }
+    return 'done' as const
+  })()
+  const timeout = new Promise<'timeout'>(resolve => setTimeout(() => resolve('timeout'), CLOSE_FLUSH_TIMEOUT_MS))
+  try {
+    if (await Promise.race([work, timeout]) === 'timeout') {
+      console.warn('[App] 关窗前落盘超时，仍继续关闭（可能丢失最后一次未落盘的改动）')
+    }
+  } catch (e) {
+    console.error('[App] 关窗前落盘失败，仍继续关闭', e)
+  }
+}
+
+async function winClose() {
+  await flushBeforeClose()
+  try { await getCurrentWindow().close() } catch { /* 非 Tauri 环境 */ }
 }
 // ★ 直连 MiniMax API 后不再需要 Gateway/Agent 管理
 
@@ -350,13 +375,30 @@ function handleAgentNavigate(e: Event) {
   router.push(`/${view}`)
 }
 
+// 系统发起的关闭（Alt+F4、任务栏右键、窗口管理器）也要收笔落盘——
+// 否则只有自绘按钮那条路是安全的（审计 P3）
+let unlistenClose: (() => void) | null = null
+
 onMounted(() => {
   window.addEventListener('novgen:navigate', handleAgentNavigate)
   void refreshLibraryBooks()
   restorePanelWidth({ cssVar: '--sidebar-width', storageKey: 'novgen.ui.sidebarWidth', min: SIDEBAR_MIN, max: SIDEBAR_MAX, defaultWidth: SIDEBAR_DEFAULT })
+  void (async () => {
+    try {
+      unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
+        event.preventDefault()
+        await flushBeforeClose()
+        unlistenClose?.()        // 摘掉监听，免得下面这次销毁又被拦一遍
+        unlistenClose = null
+        await getCurrentWindow().destroy()
+      })
+    } catch { /* 非 Tauri 环境（浏览器里跑 dev） */ }
+  })()
 })
 onUnmounted(() => {
   window.removeEventListener('novgen:navigate', handleAgentNavigate)
+  unlistenClose?.()
+  unlistenClose = null
 })
 
 const theme = ref<'light' | 'dark'>(
