@@ -14,7 +14,10 @@
           <span v-if="hasMinimax" class="key-tag stored">已存于凭据管理器</span>
           <span v-else class="key-tag missing">未存</span>
         </label>
-        <input type="password" v-model="minimaxKey" :placeholder="hasMinimax ? '••••••••（清空并保存以删除）' : '粘贴你的 MiniMax key'" />
+        <div class="key-row">
+          <input type="password" v-model="minimaxKey" :placeholder="hasMinimax ? '留空＝不改动（要换就直接粘新的）' : '粘贴你的 MiniMax key'" />
+          <button v-if="hasMinimax" class="key-delete" @click="removeKey('minimax')">删除</button>
+        </div>
         <span class="hint">保存到 Windows 凭据管理器（用户 = omni-factory / minimax_api_key），比 api_keys.json 明文安全。修改后需重启应用。</span>
       </div>
 
@@ -24,7 +27,10 @@
           <span v-if="hasDeepseek" class="key-tag stored">已存于凭据管理器</span>
           <span v-else class="key-tag missing">未存</span>
         </label>
-        <input type="password" v-model="deepseekKey" :placeholder="hasDeepseek ? '••••••••（清空并保存以删除）' : '粘贴你的 DeepSeek key'" />
+        <div class="key-row">
+          <input type="password" v-model="deepseekKey" :placeholder="hasDeepseek ? '留空＝不改动（要换就直接粘新的）' : '粘贴你的 DeepSeek key'" />
+          <button v-if="hasDeepseek" class="key-delete" @click="removeKey('deepseek')">删除</button>
+        </div>
         <span class="hint">同上，凭据用户 = omni-factory / deepseek_api_key。</span>
       </div>
       <div class="form-group">
@@ -76,9 +82,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, type Ref } from 'vue'
 import { useProjectStore } from '@/stores/project'
 import { hasStoredApiKey, storeApiKey } from '@/api/ipc'
+import { planApiKeyChange } from '@/utils/apiKeyIntent'
 
 const projectStore = useProjectStore()
 
@@ -122,6 +129,41 @@ async function refreshStoredKeyStatus() {
   }
 }
 
+async function applyKeySave(
+  provider: 'minimax' | 'deepseek',
+  field: Ref<string>,
+  stored: Ref<boolean>,
+  label: string,
+  notices: string[]
+) {
+  const plan = planApiKeyChange({ input: field.value, hasStored: stored.value, intent: 'save' })
+  if (plan.action !== 'write') return
+  try {
+    await storeApiKey(provider, plan.value!)
+    stored.value = true
+    field.value = ''
+    notices.push(label + ' key 已存入凭据管理器')
+  } catch (e) {
+    notices.push(label + ' key 保存失败：' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+/** 删除是独立动作且要明确确认——不能靠"清空输入框再保存"这种隐式手势。 */
+async function removeKey(provider: 'minimax' | 'deepseek') {
+  const label = provider === 'minimax' ? 'MiniMax' : 'DeepSeek'
+  const stored = provider === 'minimax' ? hasMinimax : hasDeepseek
+  const plan = planApiKeyChange({ input: '', hasStored: stored.value, intent: 'delete' })
+  if (plan.action !== 'delete') { alert(plan.reason || '无事可删'); return }
+  if (!window.confirm('确定从凭据管理器删除 ' + label + ' API Key？删除后需要重新粘贴才能继续调用该供应商。')) return
+  try {
+    await storeApiKey(provider, '')
+    stored.value = false
+    alert(label + ' key 已从凭据管理器删除。修改后需重启应用生效。')
+  } catch (e) {
+    alert(label + ' key 删除失败：' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
 async function saveSettings() {
   localStorage.setItem('siliconflow_key', apiKeys.value.siliconflow)
   projectStore.setAuthorName(authorName.value)
@@ -132,27 +174,11 @@ async function saveSettings() {
   projectStore.setPerChapterCostLimit(perChapterCostLimit.value)
 
   const notices: string[] = []
-  // API key 只在用户实际输入时才写入（空字符串等于删除，也走）
-  if (minimaxKey.value.length > 0 || hasMinimax.value) {
-    try {
-      await storeApiKey('minimax', minimaxKey.value)
-      if (minimaxKey.value.length > 0) notices.push('MiniMax key 已存入凭据管理器')
-      else notices.push('MiniMax key 已从凭据管理器删除')
-      minimaxKey.value = ''
-    } catch (e) {
-      notices.push('MiniMax key 保存失败：' + (e instanceof Error ? e.message : String(e)))
-    }
-  }
-  if (deepseekKey.value.length > 0 || hasDeepseek.value) {
-    try {
-      await storeApiKey('deepseek', deepseekKey.value)
-      if (deepseekKey.value.length > 0) notices.push('DeepSeek key 已存入凭据管理器')
-      else notices.push('DeepSeek key 已从凭据管理器删除')
-      deepseekKey.value = ''
-    } catch (e) {
-      notices.push('DeepSeek key 保存失败：' + (e instanceof Error ? e.message : String(e)))
-    }
-  }
+  // ★ 保存只写入、绝不删除（2026-07-28 审计 P1）：
+  // 原来是「输入框有内容 || 已存过」就调 storeApiKey(输入框内容)，而 Rust 侧把空字符串
+  // 解释为删除——只改预算点一下保存，key 就没了。留空只意味着"这次不改它"。
+  await applyKeySave('minimax', minimaxKey, hasMinimax, 'MiniMax', notices)
+  await applyKeySave('deepseek', deepseekKey, hasDeepseek, 'DeepSeek', notices)
   await refreshStoredKeyStatus()
 
   const restartHint = notices.length > 0 ? '\n\nAPI key 变更需重启应用后生效。' : ''
@@ -242,6 +268,22 @@ button {
 button:hover {
   background: var(--accent-hover);
 }
+
+/* 密钥行：输入框 + 独立删除按钮。删除必须是明确动作，不能靠"清空再保存"的隐式手势 */
+.key-row { display: flex; gap: 8px; align-items: center; }
+.key-row input { flex: 1; }
+.key-delete {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+.key-delete:hover { border-color: var(--danger); color: var(--danger); }
 
 .key-tag {
   display: inline-block;
