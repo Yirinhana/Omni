@@ -250,25 +250,48 @@ fn validate_public_web_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
-async fn validate_resolved_host(url: &reqwest::Url) -> Result<(), String> {
-    let Some(host) = url.host_str() else { return Err("网页链接缺少主机名".to_string()) };
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return Ok(());
-    }
-    let port = url.port_or_known_default().unwrap_or(80);
-    if let Ok(addresses) = tokio::net::lookup_host((host, port)).await {
-        if addresses.into_iter().any(|address| is_private_ip(address.ip())) {
-            return Err("域名解析到了本机或局域网地址，已拒绝访问".to_string());
-        }
-    }
-    Ok(())
+/// 把已校验的公网地址钉进 curl 的 --resolve，防 DNS rebinding。
+/// 形如 `example.com:443:93.184.216.34`——Host 与 SNI 仍走原域名，只是不再二次解析。
+fn resolve_pin_arg(host: &str, port: u16, ips: &[std::net::IpAddr]) -> String {
+    let list = ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(",");
+    format!("{}:{}:{}", host, port, list)
 }
 
-async fn curl_redirect_target(url: &reqwest::Url) -> Result<Option<String>, String> {
+/// 解析并校验目标地址，返回**已校验的公网 IP**。
+///
+/// 审计 P2：原实现两个洞。① `if let Ok(addresses)` 在 DNS 查询失败时直接落到
+/// `Ok(())`——**失败开放**，解析不了反而放行。② 校验完 curl 又自己重新解析一次，
+/// 中间那段是 DNS rebinding / TOCTOU 窗口。
+/// 现在：解析失败即拒、解析为空即拒、**任一**地址落在私网即拒，
+/// 并把校验过的 IP 交给调用方钉进 curl。
+async fn resolve_validated_ips(url: &reqwest::Url) -> Result<(String, u16, Vec<std::net::IpAddr>), String> {
+    let Some(host) = url.host_str() else { return Err("网页链接缺少主机名".to_string()) };
+    let port = url.port_or_known_default().unwrap_or(80);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        // 字面量 IP：validate_public_web_url 已判过私网，这里直接钉住它
+        return Ok((host.to_string(), port, vec![ip]));
+    }
+    let resolved = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("域名解析失败，已拒绝访问（不做失败放行）：{}", e))?
+        .map(|address| address.ip())
+        .collect::<Vec<_>>();
+    if resolved.is_empty() {
+        return Err("域名没有解析到任何地址，已拒绝访问".to_string());
+    }
+    // 任一落在私网就整体拒绝：解析集里混一个内网地址也可能被后续连接选中
+    if resolved.iter().any(|ip| is_private_ip(*ip)) {
+        return Err("域名解析到了本机或局域网地址，已拒绝访问".to_string());
+    }
+    Ok((host.to_string(), port, resolved))
+}
+
+async fn curl_redirect_target(url: &reqwest::Url, pin: &str) -> Result<Option<String>, String> {
     let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let output = run_curl(&[
             "-sS", "--fail", "-m", "15", "--max-redirs", "0",
             "--proto", "=http,https", "--proto-redir", "=http,https",
+            "--resolve", pin,
             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "-o", null_device, "--write-out", "%{redirect_url}", url.as_str(),
         ])
@@ -281,11 +304,13 @@ async fn curl_redirect_target(url: &reqwest::Url) -> Result<Option<String>, Stri
     Ok((!target.is_empty()).then_some(target))
 }
 
-async fn resolve_public_redirects(raw: &str) -> Result<reqwest::Url, String> {
+/// 每一跳都重新解析并校验，返回最终 URL 与它的 --resolve 钉子。
+async fn resolve_public_redirects(raw: &str) -> Result<(reqwest::Url, String), String> {
     let mut current = validate_public_web_url(raw)?;
     for hop in 0..=5 {
-        validate_resolved_host(&current).await?;
-        let Some(target) = curl_redirect_target(&current).await? else { return Ok(current) };
+        let (host, port, ips) = resolve_validated_ips(&current).await?;
+        let pin = resolve_pin_arg(&host, port, &ips);
+        let Some(target) = curl_redirect_target(&current, &pin).await? else { return Ok((current, pin)) };
         if hop == 5 {
             return Err("网页重定向次数过多".to_string());
         }
@@ -299,10 +324,12 @@ async fn resolve_public_redirects(raw: &str) -> Result<reqwest::Url, String> {
 /// HTML 剥标签 + 空白折叠；上限 12000 字符（超出截断并标注）。
 #[tauri::command]
 pub async fn fetch_web_page(url: String) -> Result<String, String> {
-    let final_url = resolve_public_redirects(&url).await?;
+    let (final_url, pin) = resolve_public_redirects(&url).await?;
     let output = run_curl(&[
             "-sS", "--fail", "-m", "20", "--max-redirs", "0",
             "--proto", "=http,https", "--proto-redir", "=http,https",
+            // 连接钉到刚校验过的公网 IP：Host/SNI 仍是原域名，杜绝校验后被重新解析（rebinding）
+            "--resolve", &pin,
             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "-H", "Accept-Language: zh-CN,zh;q=0.9",
             final_url.as_str(),
@@ -424,6 +451,33 @@ mod fetch_tests {
     #[test]
     fn empty_for_script_only_page() {
         assert!(extract_page_text("<script>app()</script>").is_empty());
+    }
+
+    #[test]
+    fn resolve_pin_keeps_host_and_lists_all_ips() {
+        use std::net::IpAddr;
+        let ips: Vec<IpAddr> = vec!["93.184.216.34".parse().unwrap(), "93.184.216.35".parse().unwrap()];
+        let pin = super::resolve_pin_arg("example.com", 443, &ips);
+        // Host 与端口保留（Host 头与 SNI 才不会被改），只把地址钉死
+        assert_eq!(pin, "example.com:443:93.184.216.34,93.184.216.35");
+    }
+
+    #[tokio::test]
+    async fn dns_failure_is_rejected_not_allowed() {
+        // 审计 P2：原实现 DNS 查不到时落到 Ok(()) —— 失败开放。必须失败即拒。
+        let url = reqwest::Url::parse("https://this-name-should-not-resolve.invalid/").unwrap();
+        let result = super::resolve_validated_ips(&url).await;
+        assert!(result.is_err(), "DNS 解析失败必须拒绝，不能放行");
+        assert!(result.unwrap_err().contains("解析失败"));
+    }
+
+    #[tokio::test]
+    async fn literal_public_ip_is_pinned_as_is() {
+        let url = reqwest::Url::parse("http://93.184.216.34/").unwrap();
+        let (host, port, ips) = super::resolve_validated_ips(&url).await.unwrap();
+        assert_eq!(host, "93.184.216.34");
+        assert_eq!(port, 80);
+        assert_eq!(ips.len(), 1);
     }
 
     #[test]
