@@ -133,7 +133,7 @@ import {
 } from '@/utils/sideStory'
 import { formatBookForPlatform, type ExportChapter } from '@/utils/platformExport'
 
-const { candidates, generating, progress, proposeCandidates, writeSideStory, loadSideStories } = useSideStory()
+const { candidates, generating, progress, proposeCandidates, writeSideStory, loadSideStories, loadSideStory } = useSideStory()
 const { state: autoState } = useAutoNovel()
 
 const kind = ref<SideStoryKind>('fill')
@@ -205,18 +205,6 @@ async function onWriteCustom() {
   }
 }
 
-async function loadFullStory(id: string): Promise<PersistedSideStory | null> {
-  const id2 = bookId.value
-  if (!id2) return null
-  try {
-    const raw = await readSharedFile(`books/${id2}/sidestories/${id}.json`)
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as PersistedSideStory) : null
-  } catch {
-    return null
-  }
-}
-
 async function toggleView(entry: SideStoryIndexEntry) {
   if (expandedId.value === entry.id) {
     expandedId.value = null
@@ -227,7 +215,7 @@ async function toggleView(entry: SideStoryIndexEntry) {
   viewingStory.value = null
   loadingView.value = true
   try {
-    viewingStory.value = await loadFullStory(entry.id)
+    viewingStory.value = await loadSideStory(entry.id)
   } finally {
     loadingView.value = false
   }
@@ -266,7 +254,7 @@ async function doExport(scope: SideStoryExportScope) {
   exporting.value = true
   exportMessage.value = '导出中…'
   try {
-    const [full, mainBook] = await Promise.all([loadFullStory(entry.id), loadMainBook(id2)])
+    const [full, mainBook] = await Promise.all([loadSideStory(entry.id), loadMainBook(id2)])
     if (!full) { exportMessage.value = '番外正文读取失败'; return }
     if (!mainBook) { exportMessage.value = '正文读取失败'; return }
     const book = buildExportBook(mainBook, [full], scope)
@@ -294,7 +282,7 @@ async function doExport(scope: SideStoryExportScope) {
 }
 .btn-console:hover:not(:disabled) { background: var(--surface); border-color: var(--border-strong); }
 .btn-console:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-console.primary { background: var(--accent); color: var(--paper, #f6f1e6); border-color: var(--accent); }
+.btn-console.primary { background: var(--accent); color: var(--paper); border-color: var(--accent); }
 .empty-hint { padding: 10px 0; color: var(--text-muted); font-size: 12px; }
 .panel-count { font-size: 11px; color: var(--text-muted); }
 

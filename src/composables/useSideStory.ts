@@ -69,6 +69,17 @@ interface OutlineChapterDraft {
 
 const SIDE_STORY_CANDIDATE_TITLE_MAX = 24
 
+/**
+ * 番外文件落盘路径的唯一权威构造——写入（writeSideStory）与读取（loadSideStory）
+ * 必须共用这两个函数，不许各自抄一份字面量。两处一旦不同步就是"读不到却不报错"的哑坑。
+ */
+function sideStoryPath(bookId: string, id: string): string {
+  return `books/${bookId}/sidestories/${id}.json`
+}
+function sideStoryIndexPath(bookId: string): string {
+  return `books/${bookId}/sidestories/index.json`
+}
+
 function chapterBrief(c: PublishingChapter): string {
   const summary = c.summary.trim() || c.content.replace(/\s+/g, '').slice(0, 60)
   return `第${c.index}章 ${c.title}：${summary}`
@@ -399,8 +410,8 @@ export function useSideStory() {
         consistencyAudits
       }
 
-      const storyPath = `books/${bookId}/sidestories/${finalStory.id}.json`
-      const indexPath = `books/${bookId}/sidestories/index.json`
+      const storyPath = sideStoryPath(bookId, finalStory.id)
+      const indexPath = sideStoryIndexPath(bookId)
       await writeSharedFile(storyPath, JSON.stringify(finalStory, null, 2))
 
       // list_shared_dirs 只列目录不列文件，没法直接扫 sidestories/ 下有哪些番外——
@@ -432,7 +443,7 @@ export function useSideStory() {
         progress.value = '未找到当前书'
         return []
       }
-      const raw = await readSharedFile(`books/${bookId}/sidestories/index.json`)
+      const raw = await readSharedFile(sideStoryIndexPath(bookId))
       const parsed = JSON.parse(raw)
       return Array.isArray(parsed) ? parsed as SideStoryIndexEntry[] : []
     } catch (error) {
@@ -441,5 +452,22 @@ export function useSideStory() {
     }
   }
 
-  return { candidates, generating, progress, story, proposeCandidates, writeSideStory, loadSideStories }
+  /** 按 id 读单条番外全文（含校雠留档）。路径与 writeSideStory 落盘时共用 sideStoryPath，不重复抄字面量。 */
+  async function loadSideStory(id: string): Promise<PersistedSideStory | null> {
+    const bookId = currentBookLibraryId()
+    if (!bookId) {
+      progress.value = '未找到当前书'
+      return null
+    }
+    try {
+      const raw = await readSharedFile(sideStoryPath(bookId, id))
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? (parsed as PersistedSideStory) : null
+    } catch (error) {
+      progress.value = `番外正文读取失败：${error instanceof Error ? error.message : String(error)}`
+      return null
+    }
+  }
+
+  return { candidates, generating, progress, story, proposeCandidates, writeSideStory, loadSideStories, loadSideStory }
 }
