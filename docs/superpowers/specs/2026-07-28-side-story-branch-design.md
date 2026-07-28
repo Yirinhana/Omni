@@ -30,7 +30,9 @@
 ③ 出番外章纲 章数由候选自身的体量决定，但**硬限制在 2-3 章**（超出截断、不足补足）；
              每章一张 beat 表，过 normalizeBeatBudget（各拍字数之和归一到目标）
 ④ 史官逐章写 callChronicler + correctChapterAgainstCanon + fixParagraphStyle + 句长返工
-⑤ 两闸       文风指纹（analyzeStyleFingerprint）+ 校雠官逐章对账
+⑤ 校雠一闸   校雠官逐章跨文本对账（parseCrossTextConsistencyAudit：quoteA 出自番外、
+             quoteB 出自正文，两侧分开校验；未能核验与核验通过分开记）
+             ★ 文风指纹闸**尚未接**——见 §9
 ⑥ 落盘       挂在母书名下
 ```
 
@@ -87,7 +89,9 @@ books/<bookId>/sidestories/<sideId>.json
 ```
 
 单个番外一个文件，内含：kind（fill | ifline）、title、direction（选定或自写的方向）、
-outline（2-3 章 beat 表）、chapters[]、createdAt、consistencyAudits[]、styleFingerprint。
+outline（2-3 章 beat 表）、chapters[]、createdAt、consistencyAudits[]。
+
+（原稿还写了 `styleFingerprint` 字段，实现里没有——见 §9，已按实际改正。）
 
 ### 4.2 藏本索引
 
@@ -150,6 +154,22 @@ outline（2-3 章 beat 表）、chapters[]、createdAt、consistencyAudits[]、s
   **每次都响或根本不适用的闸是噪音，不是信号**。
 - 第一版不加砚秋工具。她要能自己写番外，等这版在界面上跑通再接（避免工具表先行、
   实现追不上）。
+
+## 9. v1 实到范围与未接的部分
+
+**已实现**：两形态候选发散、章纲、逐章正文、章数钳制、beat 字数预算归一、段落文风程序校正、
+校雠官跨文本逐章对账（含未能核验的如实标记与面板呈现）、挂母书名下、导出三范围、
+并发生成守卫。
+
+**未接（如实记下，不留"文档说有、代码没有"）**：
+- **文风指纹闸**（`analyzeStyleFingerprint`）没接。番外正文过了 `fixParagraphStyle`，
+  但没有做书级的句长/段长/对白占比打分。补它才算 spec §2 原写的"两闸"。
+- **句长返工**与 `correctChapterAgainstCanon` 也未接（正文管线有，番外没有）。
+- 校雠官抓到的高危**只标红、不返工**。返工回路建议与"核销 missed→自动补写"一起设计，
+  别各做一套。
+- 校雠的相关章裁剪是启发式（二元组＋文档频率），最坏情况是漏报不是误报；
+  真书验收时要抽查它挑中的章号对不对。
+- 模块级状态导致切书后界面残留上一本的候选（数据按 bookId 落盘，不会写错目录）。
 
 ## 8. 验收
 
