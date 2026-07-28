@@ -53,3 +53,39 @@ export function coerceSideStoryCandidates(raw: unknown): SideStoryCandidateSet |
   const recommended = Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < CANDIDATE_COUNT ? rawIndex : 0
   return { candidates: candidates as SideStoryCandidate[], recommended }
 }
+
+/**
+ * 两种形态的硬约束块，直接进 prompt。
+ *
+ * 补白与 if 线的**唯一实质差别**就在这里：
+ * - 补白：同一条世界线，正文全部事实锁死，只能填缝
+ * - if 线：另一条世界线，分歧点之前锁死，之后必须付出代价
+ *
+ * 两者共有的一条：谜底与世界的运行规则不变。番外变的是"谁做了什么选择"，
+ * 不是"这个世界怎么运转"——后者一改，读者对正文的记忆就废了。
+ */
+export function buildSideStoryConstraints(
+  kind: SideStoryKind,
+  opts: { divergeSegmentId?: string } = {}
+): string {
+  const shared = [
+    '- 谜底与暗线真相不变，世界的运行规则不变——番外变的是人物的选择与处境，不是世界怎么运转',
+    '- 不得引入正文里没有根据的新设定来解决问题'
+  ]
+  if (kind === 'fill') {
+    return [
+      '【番外补白·硬约束】',
+      '- 不得与正文任何既成事实冲突：人物生死、时间线、物件状态、已兑现的伏笔',
+      '- 不得改写正文已发生的事，只能补正文没写的',
+      '- 不得让读者在此处才第一次得知正文里已经交代过的关键信息（那是重复交代，不是补白）',
+      ...shared
+    ].join('\n')
+  }
+  const segment = (opts.divergeSegmentId || '').trim() || '最后一段'
+  return [
+    '【if 线·硬约束】',
+    `- 分歧点在 ${segment}：该段之前的正文一字不改，番外从这里另走一条`,
+    '- 分歧之后必须付出代价：原结局的代价被免除时，必须换一个等价或更重的代价，不许"既要又要"',
+    ...shared
+  ].join('\n')
+}

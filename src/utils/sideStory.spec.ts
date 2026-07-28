@@ -53,3 +53,43 @@ describe('coerceSideStoryCandidates', () => {
     expect(r?.candidates[0].hook).toBe('')
   })
 })
+
+import { buildSideStoryConstraints } from './sideStory'
+
+describe('buildSideStoryConstraints', () => {
+  it('补白：正文全部事实锁死', () => {
+    const c = buildSideStoryConstraints('fill')
+    expect(c).toContain('不得与正文任何既成事实冲突')
+    expect(c).toContain('人物生死')
+    expect(c).toContain('只能补正文没写的')
+  })
+
+  it('if 线：分歧点之前锁死，分歧之后必须付代价', () => {
+    const c = buildSideStoryConstraints('ifline', { divergeSegmentId: 'B6' })
+    expect(c).toContain('B6')
+    expect(c).toContain('一字不改')
+    expect(c).toContain('代价')
+  })
+
+  it('if 线的约束**不得**包含"全书事实不可动"——那会把分歧本身判成违规', () => {
+    const c = buildSideStoryConstraints('ifline', { divergeSegmentId: 'B6' })
+    expect(c).not.toContain('不得与正文任何既成事实冲突')
+  })
+
+  it('补白的约束不提分歧点（它没有分歧点）', () => {
+    const c = buildSideStoryConstraints('fill')
+    expect(c).not.toContain('分歧')
+  })
+
+  it('两种形态都锁死谜底与世界规则（变的是选择与结局，不是世界怎么运转）', () => {
+    for (const kind of ['fill', 'ifline'] as const) {
+      expect(buildSideStoryConstraints(kind, { divergeSegmentId: 'B6' })).toContain('世界的运行规则')
+    }
+  })
+
+  it('if 线缺 divergeSegmentId 时用"最后一段"兜底，不产出空洞的 undefined', () => {
+    const c = buildSideStoryConstraints('ifline')
+    expect(c).not.toContain('undefined')
+    expect(c).toContain('最后一段')
+  })
+})
