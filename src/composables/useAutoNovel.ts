@@ -792,6 +792,7 @@ async function archiveToLibrary(reason: string, completed = state.value.phase ==
       }
     } catch { /* 首次没有索引文件 */ }
     const totalWords = state.value.chapters.reduce((s, c) => s + (c.wordCount || 0), 0)
+    const previous = index.find((x: any) => x?.id === id)
     const entry = {
       id,
       file,
@@ -800,6 +801,10 @@ async function archiveToLibrary(reason: string, completed = state.value.phase ==
       totalWords,
       completed,
       archivedAt: new Date().toISOString(),
+      // 番外挂在母书条目下：重复归档（如完本后又改了一章）不许把已生成的番外冲掉
+      ...(Array.isArray(previous?.sideStories) && previous.sideStories.length
+        ? { sideStories: previous.sideStories }
+        : {}),
       ...(state.value.skillReportFile ? { skillReportFile: state.value.skillReportFile } : {})
     }
     const at = index.findIndex(e => e?.id === id)
