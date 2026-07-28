@@ -182,6 +182,8 @@
       </div>
     </div>
 
+    <SideStoryPanel />
+
     <!-- ★ 详细版本对比模态框（原文 vs 精修后） -->
     <ChapterDiffModal
       :open="showDiffModal"
@@ -208,6 +210,7 @@ import {
   type StudioBible
 } from '@/utils/novelStudioArchitecture'
 import ChapterDiffModal from '@/components/ChapterDiffModal.vue'
+import SideStoryPanel from './SideStoryPanel.vue'
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
