@@ -83,6 +83,7 @@ pub fn run() {
             state::read_shared_file,
             state::write_shared_file,
             state::list_shared_dirs,
+            state::list_shared_files,
             state::open_shared_workspace,
             state::reveal_shared_file,
             state::write_binary_shared_file,

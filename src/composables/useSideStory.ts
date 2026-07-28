@@ -9,7 +9,8 @@ import { ref, type Ref } from 'vue'
 import { useAgentStream, filterThinkingContent } from './useAgentStream'
 import { currentBookLibraryId, LIBRARY_INDEX_FILE, type AutoOutlineAct } from './useAutoNovel'
 import { withSharedFileLock } from '@/utils/sharedFileLock'
-import { readSharedFile, writeSharedFile } from '@/api/ipc'
+import { inWordRange, pickCloserToTarget, buildWordCountDirective } from '@/utils/wordCountGate'
+import { readSharedFile, writeSharedFile, listSharedFiles } from '@/api/ipc'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { countProseCharacters } from '@/utils/chapterSurfaceQuality'
 import { normalizeBeatBudget } from '@/utils/beatBudget'
@@ -400,20 +401,41 @@ export function useSideStory() {
 
         let body: string
         let summary: string
-        try {
+        const writeOnce = async (extraDirective?: string) => {
           stream.reset()
           const result = await stream.invokeStream('Chronicler', {
             system: chroniclerSystemMsg,
-            messages: [{ role: 'user', content: userMsg }],
+            messages: [{ role: 'user', content: extraDirective ? `${userMsg}\n\n${extraDirective}` : userMsg }],
             temperature: 0.85
           }, 600_000)
           if (!result.success) throw new Error(result.error || '史官调用失败')
-          const cleaned = filterThinkingContent(result.content)
-          const tail = extractChapterTail(cleaned)
-          const fixed = fixParagraphStyle(tail.body)
-          body = fixed.fixed
-          summary = tail.summary || `结尾定格：${body.slice(-100).replace(/\s+/g, ' ')}`
-          if (!body || countProseCharacters(body) < 200) throw new Error(`史官输出过短（${countProseCharacters(body)} 字），疑似失败`)
+          const tail = extractChapterTail(filterThinkingContent(result.content))
+          const fixedBody = fixParagraphStyle(tail.body).fixed
+          if (!fixedBody || countProseCharacters(fixedBody) < 200) {
+            throw new Error(`史官输出过短（${countProseCharacters(fixedBody)} 字），疑似失败`)
+          }
+          return {
+            body: fixedBody,
+            summary: tail.summary || `结尾定格：${fixedBody.slice(-100).replace(/\s+/g, ' ')}`
+          }
+        }
+        try {
+          let draft = await writeOnce()
+          // ★ 审计 P2：字数区间原来只写进 prompt、程序端只拦 <200 字。
+          // 本项目反复验证过 prompt 层约束字数无效，主管线早有硬闸；
+          // 番外只有 2-3 章，单章写飞的代价更大。区间外返工一次，取更接近区间的稿。
+          if (!inWordRange(countProseCharacters(draft.body), min, max)) {
+            const before = countProseCharacters(draft.body)
+            progress.value = `第 ${chapterIndex}/${total} 章字数 ${before}（区间 ${min}-${max}），返工一次`
+            try {
+              const retry = await writeOnce(buildWordCountDirective(before, { min, max }))
+              if (pickCloserToTarget(before, countProseCharacters(retry.body), { min, max }) === 'candidate') {
+                draft = retry
+              }
+            } catch { /* 返工失败就沿用原稿，不因为字数把整篇番外毙掉 */ }
+          }
+          body = draft.body
+          summary = draft.summary
         } catch (error) {
           progress.value = `写第 ${chapterIndex}/${total} 章失败，已放弃：${error instanceof Error ? error.message : String(error)}`
           return null
@@ -509,6 +531,43 @@ export function useSideStory() {
     }
   }
 
+  /**
+   * 扫目录补回索引里缺的番外（审计 P2）。
+   *
+   * 番外靠 sidestories/index.json 当门牌。索引写失败、或被并发覆盖，
+   * 正文文件就成了**永久不可见的孤儿**——界面上再也找不回来。
+   * 现在启动列表时扫一遍目录：文件在、索引里没有，就读回来补上门牌。
+   * 只补不删：索引里有而文件没了的条目保留原样，那是另一类问题，不在这儿悄悄处理。
+   */
+  async function recoverOrphanSideStories(
+    bookId: string,
+    indexed: SideStoryIndexEntry[]
+  ): Promise<SideStoryIndexEntry[]> {
+    let files: string[] = []
+    try { files = await listSharedFiles(`books/${bookId}/sidestories`) } catch { return indexed }
+    const known = new Set(indexed.map(e => e.id))
+    const orphanIds = files
+      .filter(name => name.endsWith('.json') && name !== 'index.json')
+      .map(name => name.slice(0, -'.json'.length))
+      .filter(id => !known.has(id))
+    if (!orphanIds.length) return indexed
+
+    let recovered = indexed
+    for (const id of orphanIds) {
+      try {
+        const story = JSON.parse(await readSharedFile(sideStoryPath(bookId, id))) as PersistedSideStory
+        if (!story?.id || !Array.isArray(story.chapters)) continue
+        recovered = upsertSideStoryEntry(recovered, toSideStoryIndexEntry(story))
+      } catch { /* 单个文件坏了跳过，不拖垮整次恢复 */ }
+    }
+    if (recovered !== indexed) {
+      progress.value = `发现 ${orphanIds.length} 篇索引里缺失的番外，已补回门牌`
+      await withSharedFileLock(sideStoryIndexPath(bookId), () =>
+        writeSharedFile(sideStoryIndexPath(bookId), JSON.stringify(recovered, null, 2)))
+    }
+    return recovered
+  }
+
   async function loadSideStories(): Promise<SideStoryIndexEntry[]> {
     try {
       const bookId = currentBookLibraryId()
@@ -516,9 +575,12 @@ export function useSideStory() {
         progress.value = '未找到当前书'
         return []
       }
-      const raw = await readSharedFile(sideStoryIndexPath(bookId))
-      const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed as SideStoryIndexEntry[] : []
+      let indexed: SideStoryIndexEntry[] = []
+      try {
+        const parsed = JSON.parse(await readSharedFile(sideStoryIndexPath(bookId)))
+        if (Array.isArray(parsed)) indexed = parsed as SideStoryIndexEntry[]
+      } catch { /* 索引不存在或损坏：下面靠扫目录兜底 */ }
+      return await recoverOrphanSideStories(bookId, indexed)
     } catch (error) {
       progress.value = `番外列表读取失败：${error instanceof Error ? error.message : String(error)}`
       return []

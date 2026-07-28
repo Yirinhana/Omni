@@ -109,6 +109,11 @@ export async function listSharedDirs(dirname: string): Promise<string[]> {
   try { return await invoke<string[]>('list_shared_dirs', { dirname }) } catch { return [] }
 }
 
+/** 列目录下的文件名（不递归）。孤儿恢复要用它——list_shared_dirs 只列目录。 */
+export async function listSharedFiles(dirname: string): Promise<string[]> {
+  try { return await invoke<string[]>('list_shared_files', { dirname }) } catch { return [] }
+}
+
 export async function writeBinarySharedFile(filename: string, data: number[]): Promise<void> {
   await invoke('write_binary_shared_file', { filename, data })
 }

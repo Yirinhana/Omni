@@ -147,6 +147,34 @@ pub async fn list_shared_dirs(dirname: String) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// 列目录下的**文件**名（不递归）。
+///
+/// 审计 P2：番外靠 sidestories/index.json 当门牌，而 list_shared_dirs 只列目录、
+/// 列不出文件——索引一旦写失败或被并发覆盖，正文文件就成了永久不可见的孤儿，
+/// 界面上再也找不回来。有了这个命令才能在启动时扫出孤儿并补回索引。
+#[tauri::command]
+pub async fn list_shared_files(dirname: String) -> Result<Vec<String>, String> {
+    let path = shared_workspace_path(Some(&dirname))?;
+    let mut out = Vec::new();
+    let mut entries = match tokio::fs::read_dir(&path).await {
+        Ok(e) => e,
+        Err(_) => return Ok(out),
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let ft = match entry.file_type().await {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        if ft.is_file() {
+            if let Some(name) = entry.file_name().to_str() {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn write_binary_shared_file(filename: String, data: Vec<u8>) -> Result<(), String> {
     let path = shared_workspace_path(Some(&filename))?;

@@ -10,6 +10,7 @@ import { ref, computed, readonly } from 'vue'
 import { installBookFileMapping, setCurrentBookId, getCurrentBookId, migrateFlatStateToBook, resolveBookFileFor } from '@/utils/bookPaths'
 import { createConcurrencyGate, MAX_CONCURRENT_WRITERS, type ConcurrencyToken } from '@/utils/pipelineConcurrency'
 import { withSharedFileLock } from '@/utils/sharedFileLock'
+import { inWordRange, pickCloserToTarget } from '@/utils/wordCountGate'
 import { pickResumeBook, type ResumeCandidate } from '@/utils/resumeBook'
 
 // G8 期1：按书分文件（books/<bookId>/ 承载管线私有状态；全局资产不动）
@@ -2741,8 +2742,8 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
 
   // 字数硬闸门：prompt 层约束已被黑盒实测证明无效（目标 1000 字写出 2720 字）。
   // min/max 本身已经是目标字数的 ±20% 容差，不能再二次放宽。
-  const inRange = (n: number) => n >= min && n <= max
-  const distance = (n: number) => (n < min ? min - n : n > max ? n - max : 0)
+  // 判定与择稿走 wordCountGate（与番外共用同一把尺，免得两套判定各自漂移）
+  const inRange = (n: number) => inWordRange(n, min, max)
   let out = await invokeOnce()
   // 模型天生写长、一轮压不到位（尤其目标字数偏小时）——最多带反馈重写 2 次，每次取更接近区间的稿
   for (let wc = 1; !inRange(countProseCharacters(out.body)) && wc <= 2; wc++) {
@@ -2756,7 +2757,7 @@ ${chapter.beats.map((b, i) => `第${i + 1}拍（约${b.estWords}字·${b.functio
           : `重写全章并扩写到区间内：增加事件密度与对话，不要注水描写。`) +
         `只输出正文和最后一行【摘要】。`
       )
-      if (distance(countProseCharacters(retry.body)) < distance(currentWords)) out = retry
+      if (pickCloserToTarget(currentWords, countProseCharacters(retry.body), { min, max }) === 'candidate') out = retry
     } catch { break /* 返工失败就用当前稿 */ }
   }
   if (!inRange(countProseCharacters(out.body))) {
