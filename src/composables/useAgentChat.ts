@@ -35,6 +35,7 @@ import { resolveDecision } from '@/utils/permissionRules'
 import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type SeedDraft } from '@/utils/agentSeed'
 import { isSameSeed } from '@/utils/seedIdentity'
 import { describeNoopModeSwitch } from '@/utils/noopTool'
+import { resolvePermissionGate, isConfirmStale, type PendingConfirm } from '@/utils/toolConfirm'
 import { pickPinnedPlan } from '@/utils/pinnedPlan'
 import { createWatcherRegistry } from '@/utils/watcherRegistry'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
@@ -123,7 +124,7 @@ const activePlan = ref<AgentPlan | null>(null)
 // 工作单状态机卡的消息 id：立单时挂进对话流，勾单/收单原位更新（对话气泡内正确显示状态机）
 const activePlanNoteId = ref<string | null>(null)
 // 权限规则 ask 挂起：等公子点「确认执行」的工具调用（哨兵模式，不走 LLM 二次确认）
-const pendingToolConfirm = ref<AgentAction | null>(null)
+const pendingToolConfirm = ref<PendingConfirm | null>(null)
 
 /** 立/更新工作单卡：state=active 推进中、done 全部办妥、closed 收单、abandoned 搁下。 */
 function upsertPlanCard(plan: AgentPlan, state: 'active' | 'done' | 'closed' | 'abandoned'): void {
@@ -1196,7 +1197,8 @@ function updateToolNote(id: string, patch: { text?: string; tool?: NonNullable<C
  */
 async function runToolAndLog(
   action: AgentAction,
-  externalPolicy?: ExternalToolPolicy
+  externalPolicy?: ExternalToolPolicy,
+  opts?: { confirmed?: boolean }
 ): Promise<ActionOutcome & { tool: ChatMessage['tool'] }> {
   const files = ACTION_TOUCHED_FILES[action.name]
   const label = humanizeToolName(action.name, action.args)
@@ -1207,10 +1209,13 @@ async function runToolAndLog(
   const noteId = action.name === 'update_plan' ? '' : pushToolNote({ name: label, status: 'running', detail: '正在执行…', files }, toolCall)
   const before = await snapshotFileSizes(files)
   try {
-    const outcome = await executeAction(action, externalPolicy)
+    const outcome = await executeAction(action, externalPolicy, opts)
     const after = await snapshotFileSizes(files)
     const tool: NonNullable<ChatMessage['tool']> = {
-      name: label, status: 'ok', detail: outcome.observation || '（无回填信息）', files,
+      // ★ 审计 P1-2：ask/deny 不是成功。原来 status 硬编码 'ok'，于是"请示中"和
+      // "被规则拦下"都显示成「妥」——动作没办却看着像办了。
+      name: label, status: outcome.gated ? 'rejected' : 'ok',
+      detail: outcome.observation || '（无回填信息）', files,
       fileChanges: diffFileSizes(before, after, files), durationMs: Date.now() - startedAt
     }
     if (noteId) updateToolNote(noteId, { text: tool.detail, tool, external: !!outcome.external, toolResult: tool.detail })
@@ -1241,9 +1246,15 @@ interface ActionOutcome {
   seedDraft?: SeedDraft
   options?: AgentQuickOption[]
   external?: ExternalToolPolicy
+  /** 被权限规则拦住：ask=等确认、deny=禁令。**这两种都不是成功**，工具卡要如实标记 */
+  gated?: 'ask' | 'deny'
 }
 
-async function executeAction(action: AgentAction, externalPolicy?: ExternalToolPolicy): Promise<ActionOutcome> {
+async function executeAction(
+  action: AgentAction,
+  externalPolicy?: ExternalToolPolicy,
+  opts?: { confirmed?: boolean }
+): Promise<ActionOutcome> {
   const a = action.args as Record<string, any>
   const ctl = auto()
   // 只读讨论态：只聊不动手——白名单外的工具一律拦下，让她跟公子聊透再切模式
@@ -1251,15 +1262,27 @@ async function executeAction(action: AgentAction, externalPolicy?: ExternalToolP
     return { observation: `当前是只读讨论态（只聊不动手）——「${humanizeToolName(action.name, action.args)}」办不了。先用 discussion 跟公子聊透方案；要动手，请公子把权限切回逐步审批或完全访问。` }
   }
   // 规则级权限（后写优先）：deny 拦死；ask 先请公子示下（哨兵确认，不走 LLM 二次确认）
-  const decision = resolveDecision(useFactoryConfigStore().config.permissionRules, action.name)
+  //
+  // ★ 审计 P1-2：确认后必须**只旁路这一次**。原来 __confirm_tool__ 再走一遍
+  // runToolAndLog → executeAction → 又判成 ask → 又挂起，动作从头到尾没执行过，
+  // 而工具卡还显示「妥」。confirmed 只把 ask 降为 allow，deny 是禁令、确认也打不开。
+  const decision = resolvePermissionGate({
+    rules: useFactoryConfigStore().config.permissionRules,
+    toolName: action.name,
+    confirmed: opts?.confirmed === true
+  })
   if (decision === 'deny') {
-    return { observation: `「${humanizeToolName(action.name, action.args)}」被权限规则拦下了——公子定的规矩不许直接办。向公子如实说明，要办得请公子先放行这条规则` }
+    return {
+      observation: `「${humanizeToolName(action.name, action.args)}」被权限规则拦下了——公子定的规矩不许直接办。向公子如实说明，要办得请公子先放行这条规则`,
+      gated: 'deny'
+    }
   }
   if (decision === 'ask') {
-    pendingToolConfirm.value = action
+    pendingToolConfirm.value = { action, turnId: activeTurnId, at: Date.now() }
     return {
       observation: `这一步要「${humanizeToolName(action.name, action.args)}」，按规矩先请公子示下`,
-      options: [{ label: '确认执行', send: '__confirm_tool__' }, { label: '先别执行', send: '先别执行这个' }]
+      options: [{ label: '确认执行', send: '__confirm_tool__' }, { label: '先别执行', send: '先别执行这个' }],
+      gated: 'ask'
     }
   }
   switch (action.name) {
@@ -2864,13 +2887,14 @@ async function clickOption(opt: AgentQuickOption) {
   }
   if (opt.send === '__confirm_tool__') {
     // 权限规则 ask 的放行：执行挂起的工具（哨兵确认，不走 LLM 二次确认）
-    const act = pendingToolConfirm.value
+    const pending = pendingToolConfirm.value
     pendingToolConfirm.value = null
-    if (!act) {
-      push({ role: 'note', text: '这个确认已过期（可能已有新指令），需要的话重新吩咐一次' })
+    if (isConfirmStale(pending, { turnId: activeTurnId, now: Date.now() })) {
+      push({ role: 'note', text: '这个确认已过期（公子后来又发过指令，或搁置太久），需要的话重新吩咐一次' })
       return
     }
-    await runToolAndLog(act)
+    // confirmed 只旁路这一次；不传它就会再次撞回 ask，动作永远执行不了
+    await runToolAndLog(pending!.action as AgentAction, undefined, { confirmed: true })
     return
   }
   if (opt.send === '__confirm_cancel__') {
