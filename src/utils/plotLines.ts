@@ -7,6 +7,7 @@ import type { CanonCard, CanonForeshadowPlan, StoryCanon } from './storyCanon'
 
 /** 去空白归一（模型偶尔只改空格/换行，那也算没区别） */
 import { normalizeCanonKey } from './canonKeyMatch'
+import { resolveDarkLineAnchor } from './darkLineAnchor'
 
 const norm = (s: string) => (s || '').replace(/\s+/g, '')
 
@@ -156,8 +157,16 @@ export function checkPlotLines(canon: StoryCanon): string[] {
       if (leakSources.length) {
         violations.push(`${label}内容直接携带隐藏知识（${leakSources.join('、')}）：禁止借伏笔计划把谜底/truth/readerBlind 送进史官`)
       }
-      const plantIndex = segmentOrder.get(plantAt)
-      const payoffIndex = payoffAt === '末卷' ? (bright || []).length : segmentOrder.get(payoffAt)
+      // v55 实测：模型把埋设/兑现点写成**暗线 id**（payoffAt="D2"/"D5"）。
+      // 只报"匹配不到明线段 id"没法行动——作者看不出是写错 id 还是伏笔本身有问题。
+      // 暗线自己写着它与哪一段明线交汇，按数据映射回去，真相才露出来：
+      // F3 埋在 B3、兑现写 D2 而 D2 交汇于 B2 → 兑现早于埋设，是时序倒置。
+      const plantAnchor = segmentOrder.has(plantAt) ? plantAt : (resolveDarkLineAnchor(plantAt, dark || []) ?? plantAt)
+      const payoffAnchor = segmentOrder.has(payoffAt) ? payoffAt : (resolveDarkLineAnchor(payoffAt, dark || []) ?? payoffAt)
+      if (plantAnchor !== plantAt) violations.push(`${label} plantAt="${plantAt}" 用的是暗线 id，应写明线段 id（该暗线交汇于 ${plantAnchor}）`)
+      if (payoffAnchor !== payoffAt) violations.push(`${label} payoffAt="${payoffAt}" 用的是暗线 id，应写明线段 id（该暗线交汇于 ${payoffAnchor}）`)
+      const plantIndex = segmentOrder.get(plantAnchor)
+      const payoffIndex = payoffAnchor === '末卷' ? (bright || []).length : segmentOrder.get(payoffAnchor)
       if (plantIndex === undefined) violations.push(`${label} plantAt="${plantAt || '（空）'}" 匹配不到任何明线段 id`)
       if (payoffIndex === undefined) violations.push(`${label} payoffAt="${payoffAt || '（空）'}" 匹配不到任何明线段 id，且不是“末卷”`)
       if (plantIndex !== undefined && payoffIndex !== undefined && plantIndex >= payoffIndex) {

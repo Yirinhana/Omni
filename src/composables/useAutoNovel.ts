@@ -2113,7 +2113,37 @@ async function runStoryCanonGrillLoop(initial: StoryCanon, seed: AutoNovelSeed, 
   return runGrillLoop({
     initial,
     maxRounds: 3,
-    critic: artifact => grillStoryCanon(artifact, seed.targetChapters),
+    // 程序护栏并入同一修订轮（卷纲早就这么做了，canon 一直没接）。
+    //
+    // v55 实测：checkPlotLines 抓到 6 项**真**缺陷（两条终局条件没有暗线服务、
+    // 三条伏笔把兑现点写成暗线 id 且造成时序倒置、一条谜题没有伏笔服务），
+    // 但它们只在 canon 定稿**之后**记了一行日志——没有任何回路去修。
+    // 程序能确定性判死的问题，不该只当报表，要送进修订轮。
+    critic: async artifact => {
+      const modelAssessment = await grillStoryCanon(artifact, seed.targetChapters)
+      const guardProblems = [
+        ...checkPlotLines(artifact),
+        ...checkStoryEngine(artifact),
+        ...checkCharacterEngines(artifact)
+      ]
+      if (!guardProblems.length) return modelAssessment
+      const guardIssues: GrillIssue[] = guardProblems.map(problem => ({
+        severity: '高', branch: '程序护栏', where: 'canon 结构', problem, fix: '按护栏原文修正 canon 对应条目'
+      }))
+      const criticFailure: GrillIssue[] = modelAssessment.valid ? [] : [{
+        severity: '高',
+        branch: '拷问执行',
+        where: 'canon 质量门',
+        problem: modelAssessment.error || '模型拷问未产出可验证结果',
+        fix: '保留程序护栏修订，并在下一轮重新执行模型拷问'
+      }]
+      return {
+        ok: false,
+        valid: true,
+        issues: [...modelAssessment.issues, ...guardIssues, ...criticFailure],
+        authorDecisions: modelAssessment.valid ? modelAssessment.authorDecisions : []
+      }
+    },
     repair: async (artifact, context) => {
       const patched = await repairCanonByPatch(artifact, context.summary, seed)
       return patched ?? await buildStoryCanonOnce(seed, bibleText, context.summary)
