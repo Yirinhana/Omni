@@ -42,6 +42,21 @@ pub struct FactoryConfig {
     /// GitHub 私有仓库名（可选）：砚秋 kb_push/kb_pull 同步目标，默认 "novgen-novels"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_repo: Option<String>,
+    /// 规则级权限表（后写优先，'*' 通配）。
+    ///
+    /// 审计 P2：这个字段前端一直有、后端没有，于是每次保存都被 serde 静默丢弃——
+    /// 用户设的权限规则存不住。**新增字段两边必须同时加**，否则就是这种无声的数据丢失。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_rules: Option<Vec<PermissionRule>>,
+}
+
+/// 单条权限规则。与前端 `src/utils/permissionRules.ts` 的形状一一对应。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRule {
+    pub tool: String,
+    /// allow | ask | deny
+    pub decision: String,
 }
 
 pub fn default_factory_config() -> FactoryConfig {
@@ -152,6 +167,7 @@ pub fn default_factory_config() -> FactoryConfig {
         style_enabled: true,
         tavily_api_key: None,
         github_repo: None,
+        permission_rules: None,
     }
 }
 
@@ -369,6 +385,48 @@ fn normalize_deepseek_roles(config: &mut FactoryConfig) {
             role.model = DEEPSEEK_FLASH_MODEL.to_string();
             role.thinking = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    /// 审计 P2：前端有、后端没有的字段会被 serde 静默丢弃。
+    /// 这条往返测试就是钉子：谁再加单边字段，这里立刻红。
+    #[test]
+    fn permission_rules_survive_round_trip() {
+        let mut config = default_factory_config();
+        config.permission_rules = Some(vec![
+            PermissionRule { tool: "*".into(), decision: "allow".into() },
+            PermissionRule { tool: "update_canon".into(), decision: "ask".into() },
+        ]);
+        let json = serde_json::to_string(&config).expect("serialize");
+        let back: FactoryConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.permission_rules, config.permission_rules, "权限规则不得在往返中丢失");
+    }
+
+    #[test]
+    fn github_repo_survives_round_trip() {
+        let mut config = default_factory_config();
+        config.github_repo = Some("novgen-novels".into());
+        let json = serde_json::to_string(&config).expect("serialize");
+        let back: FactoryConfig = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.github_repo.as_deref(), Some("novgen-novels"));
+    }
+
+    /// 前端保存的 camelCase 负载要能被后端原样吃下（两边同一契约）
+    #[test]
+    fn accepts_frontend_camel_case_payload() {
+        let payload = r#"{
+            "roles": {},
+            "approvalThreshold": 90.0,
+            "styleTemplate": "",
+            "styleEnabled": true,
+            "permissionRules": [{"tool":"kb_push","decision":"deny"}]
+        }"#;
+        let parsed: FactoryConfig = serde_json::from_str(payload).expect("前端负载应当能解析");
+        assert_eq!(parsed.permission_rules.unwrap()[0].decision, "deny");
     }
 }
 

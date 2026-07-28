@@ -30,6 +30,9 @@ export interface FactoryConfig {
   tavilyApiKey?: string
   /** 规则级权限表（后写优先，'*' 通配；有自带确认流的工具不接管） */
   permissionRules?: Array<{ tool: string; decision: 'allow' | 'ask' | 'deny' }>
+  /** GitHub 私有仓库名：kb_push/kb_pull 的同步目标。
+   *  审计 P2：后端一直有这个字段，前端 interface 漏了——加载时读不到、保存时也带不回去。 */
+  githubRepo?: string
 }
 
 export type FactoryRoleKey =
