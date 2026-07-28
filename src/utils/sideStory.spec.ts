@@ -93,3 +93,67 @@ describe('buildSideStoryConstraints', () => {
     expect(c).toContain('最后一段')
   })
 })
+
+import {
+  clampSideStoryChapters, toSideStoryIndexEntry, upsertSideStoryEntry,
+  SIDE_STORY_MIN_CHAPTERS, SIDE_STORY_MAX_CHAPTERS, type SideStory
+} from './sideStory'
+
+describe('clampSideStoryChapters', () => {
+  it('硬限 2-3 章：4 章截到 3', () => {
+    expect(clampSideStoryChapters(['a', 'b', 'c', 'd'])).toEqual(['a', 'b', 'c'])
+  })
+  it('2 章和 3 章都原样放行', () => {
+    expect(clampSideStoryChapters(['a', 'b'])).toEqual(['a', 'b'])
+    expect(clampSideStoryChapters(['a', 'b', 'c'])).toEqual(['a', 'b', 'c'])
+  })
+  it('只有 1 章 → null（让调用方重出章纲，而不是硬凑一章）', () => {
+    expect(clampSideStoryChapters(['a'])).toBeNull()
+    expect(clampSideStoryChapters([])).toBeNull()
+  })
+  it('上下限对外可见，界面与 prompt 用同一组常量', () => {
+    expect(SIDE_STORY_MIN_CHAPTERS).toBe(2)
+    expect(SIDE_STORY_MAX_CHAPTERS).toBe(3)
+  })
+})
+
+describe('番外条目', () => {
+  const story = (over: Partial<SideStory> = {}): SideStory => ({
+    id: 'side_1', kind: 'fill', title: '老铁的工牌', direction: '写他取工牌那夜',
+    createdAt: '2026-07-28T00:00:00.000Z',
+    chapters: [
+      { index: 1, title: '工牌', content: '正文一', summary: '', wordCount: 2100 },
+      { index: 2, title: '沉默', content: '正文二', summary: '', wordCount: 2000 }
+    ],
+    ...over
+  })
+
+  it('索引条目带章数与总字数（书架上要显示）', () => {
+    const e = toSideStoryIndexEntry(story())
+    expect(e).toEqual({
+      id: 'side_1', title: '老铁的工牌', kind: 'fill',
+      chapterCount: 2, totalWords: 4100, createdAt: '2026-07-28T00:00:00.000Z'
+    })
+  })
+
+  it('同一本书多个番外并存，互不覆盖', () => {
+    const a = toSideStoryIndexEntry(story())
+    const b = toSideStoryIndexEntry(story({ id: 'side_2', title: '锈姬的三年', kind: 'ifline' }))
+    const list = upsertSideStoryEntry(upsertSideStoryEntry([], a), b)
+    expect(list.map(x => x.id)).toEqual(['side_1', 'side_2'])
+  })
+
+  it('同 id 重跑覆盖同一条，不追加重复项', () => {
+    const a = toSideStoryIndexEntry(story())
+    const again = toSideStoryIndexEntry(story({ title: '老铁的工牌（重写）' }))
+    const list = upsertSideStoryEntry(upsertSideStoryEntry([], a), again)
+    expect(list).toHaveLength(1)
+    expect(list[0].title).toBe('老铁的工牌（重写）')
+  })
+
+  it('不改原数组（调用方常把它当只读的藏本索引）', () => {
+    const original: ReturnType<typeof toSideStoryIndexEntry>[] = []
+    upsertSideStoryEntry(original, toSideStoryIndexEntry(story()))
+    expect(original).toHaveLength(0)
+  })
+})

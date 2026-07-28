@@ -89,3 +89,64 @@ export function buildSideStoryConstraints(
     ...shared
   ].join('\n')
 }
+
+/** 番外硬限 2-3 章：短到一章撑不起一次更新，长过三章就该考虑开新书 */
+export const SIDE_STORY_MIN_CHAPTERS = 2
+export const SIDE_STORY_MAX_CHAPTERS = 3
+
+/** 多的截掉；不足下限返回 null，让调用方重出章纲而不是硬凑 */
+export function clampSideStoryChapters<T>(list: readonly T[]): T[] | null {
+  if (list.length < SIDE_STORY_MIN_CHAPTERS) return null
+  return list.slice(0, SIDE_STORY_MAX_CHAPTERS)
+}
+
+export interface SideStoryChapter {
+  index: number
+  title: string
+  content: string
+  summary: string
+  wordCount: number
+}
+
+export interface SideStory {
+  id: string
+  kind: SideStoryKind
+  title: string
+  /** 选定的候选，或作者自己写的一句方向 */
+  direction: string
+  chapters: SideStoryChapter[]
+  createdAt: string
+}
+
+/** 藏本索引里挂在母书条目下的摘要（正文快照另存，索引只放门牌） */
+export interface SideStoryIndexEntry {
+  id: string
+  title: string
+  kind: SideStoryKind
+  chapterCount: number
+  totalWords: number
+  createdAt: string
+}
+
+export function toSideStoryIndexEntry(story: SideStory): SideStoryIndexEntry {
+  return {
+    id: story.id,
+    title: story.title,
+    kind: story.kind,
+    chapterCount: story.chapters.length,
+    totalWords: story.chapters.reduce((sum, c) => sum + (c.wordCount || 0), 0),
+    createdAt: story.createdAt
+  }
+}
+
+/** 同 id 覆盖、异 id 追加；不改原数组（调用方常把藏本索引当只读的） */
+export function upsertSideStoryEntry(
+  list: readonly SideStoryIndexEntry[],
+  entry: SideStoryIndexEntry
+): SideStoryIndexEntry[] {
+  const at = list.findIndex(x => x.id === entry.id)
+  if (at < 0) return [...list, entry]
+  const next = [...list]
+  next[at] = entry
+  return next
+}
