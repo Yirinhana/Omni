@@ -23,7 +23,7 @@ const SEVERITY_ALIASES: Record<string, ConsistencyIssueSeverity> = {
   '高': 'high', '中': 'medium', '低': 'low'
 }
 
-function normalizeIssue(value: unknown, chapterText: string): ConsistencyIssue | null {
+function normalizeIssue(value: unknown, textA: string, textB: string): ConsistencyIssue | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
   const severity = SEVERITY_ALIASES[String(raw.severity || '').trim().toLowerCase()]
@@ -33,16 +33,31 @@ function normalizeIssue(value: unknown, chapterText: string): ConsistencyIssue |
   if (!severity || !problem || quoteA.length < 8 || quoteB.length < 8) return null
   if (quoteA.length > 120 || quoteB.length > 120) return null
   // 冲突双方都必须有正文铁证（骨架三级匹配：截断缝合/轻微改写容忍，编造照样拒）
-  if (!evidenceInText(quoteA, chapterText) || !evidenceInText(quoteB, chapterText)) return null
+  if (!evidenceInText(quoteA, textA) || !evidenceInText(quoteB, textB)) return null
   return { severity, problem, quoteA, quoteB }
 }
 
 /** 只接受两句引证都落在正文里的矛盾报告（最多 5 条）。 */
 export function parseConsistencyAudit(value: unknown, chapterText: string): ConsistencyAuditResult | null {
+  return parseCrossTextConsistencyAudit(value, chapterText, chapterText)
+}
+
+/**
+ * 跨文本版：quoteA 必须出自 textA，quoteB 必须出自 textB，两边分开校验。
+ *
+ * 番外校雠的冲突天然分居两份文本（quoteA=番外正文、quoteB=已完本正文），
+ * 把两份合并成一份再校验会开出一条假阳性通道——两句都取自同一侧也能通过，
+ * 那样"番外和正文打架"就变成了"番外自己跟自己打架"也算数。
+ */
+export function parseCrossTextConsistencyAudit(
+  value: unknown,
+  textA: string,
+  textB: string
+): ConsistencyAuditResult | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
   if (!Array.isArray(raw.issues)) return null
-  const issues = raw.issues.slice(0, 5).map(item => normalizeIssue(item, chapterText))
+  const issues = raw.issues.slice(0, 5).map(item => normalizeIssue(item, textA, textB))
   if (issues.some(issue => issue === null)) return null
   const normalized = issues as ConsistencyIssue[]
   return { ok: normalized.length === 0, issues: normalized }

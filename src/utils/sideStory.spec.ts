@@ -158,6 +158,151 @@ describe('番外条目', () => {
   })
 })
 
+import {
+  buildChapterDigest, selectRelevantChapters, buildAuditSourceText,
+  deriveSideStoryTitle, summarizeSideStoryAudits, SIDE_STORY_TITLE_MAX_CHARS,
+  type SideStorySourceChapter, type SideStoryChapterAudit
+} from './sideStory'
+
+describe('buildChapterDigest', () => {
+  const chapter = (i: number, summary = `第${i}章发生的事`): SideStorySourceChapter =>
+    ({ index: i, title: `标题${i}`, content: `正文${i}`.repeat(20), summary })
+
+  it('没超上限时全给，一章一行', () => {
+    const d = buildChapterDigest([chapter(1), chapter(2)], 6000)
+    expect(d.split('\n')).toHaveLength(2)
+    expect(d).toContain('第1章 标题1：第1章发生的事')
+  })
+
+  it('没有摘要时用正文开头顶上，不留空行', () => {
+    const d = buildChapterDigest([{ index: 1, title: 'T', content: '甲乙丙丁', summary: '' }], 6000)
+    expect(d).toBe('第1章 T：甲乙丙丁')
+  })
+
+  it('超上限：保头尾、略中段，且如实写出略掉多少章', () => {
+    const many = Array.from({ length: 800 }, (_, i) => chapter(i + 1))
+    const d = buildChapterDigest(many, 1000)
+    expect(d.length).toBeLessThanOrEqual(1000)
+    expect(d).toContain('第1章')
+    expect(d).toContain('第800章')
+    expect(d).toMatch(/中间 \d+ 章梗概从略/)
+  })
+
+  it('百万字长篇的梗概不会撑爆上下文（默认上限生效）', () => {
+    const many = Array.from({ length: 800 }, (_, i) => chapter(i + 1, '这一章讲了很多事情'.repeat(6)))
+    expect(buildChapterDigest(many).length).toBeLessThanOrEqual(6000)
+  })
+
+  it('空章列表返回空串，不炸', () => {
+    expect(buildChapterDigest([], 100)).toBe('')
+  })
+})
+
+describe('selectRelevantChapters / buildAuditSourceText', () => {
+  const filler = (i: number): SideStorySourceChapter => ({
+    index: i, title: `寻常一章${i}`, content: `街道上人来人往，日子照旧过着，没有什么特别的事情发生。`.repeat(12), summary: ''
+  })
+  const target: SideStorySourceChapter = {
+    index: 7, title: '档案室', content: '老莫说那页纸已经烧掉了，灰都扬进了风里，再没人见过它。'.repeat(12), summary: ''
+  }
+  const chapters = [...Array.from({ length: 12 }, (_, i) => filler(i + 1)).filter(c => c.index !== 7), target]
+
+  it('总量装得下时全给（不裁剪）', () => {
+    const picked = selectRelevantChapters([filler(1), filler(2)], '老莫 那页纸', 100_000)
+    expect(picked.map(c => c.index)).toEqual([1, 2])
+  })
+
+  it('装不下时按相关性挑：番外提到的人物/物件出现在哪章就挑哪章', () => {
+    const picked = selectRelevantChapters(chapters, '老莫说那页纸已经烧掉了', 2000)
+    expect(picked.map(c => c.index)).toContain(7)
+  })
+
+  it('挑出来的章按章号排序（喂给审计员的原文不能乱序）', () => {
+    const picked = selectRelevantChapters(chapters, '老莫 那页纸 街道', 4000)
+    expect(picked.map(c => c.index)).toEqual([...picked.map(c => c.index)].sort((a, b) => a - b))
+  })
+
+  it('总长受上限约束，且带章号章名', () => {
+    const text = buildAuditSourceText(chapters, '老莫说那页纸已经烧掉了', 2000)
+    expect(text.length).toBeLessThanOrEqual(2000)
+    expect(text).toContain('第7章 档案室')
+  })
+
+  it('番外用词与正文毫不重合时也要给出原文，不返回空（宁可粗一点也别退化成没证据）', () => {
+    const text = buildAuditSourceText(chapters, 'ABCDEFG', 2000)
+    expect(text.length).toBeGreaterThan(0)
+  })
+
+  it('空正文返回空串', () => {
+    expect(selectRelevantChapters([], '任意', 100)).toEqual([])
+    expect(buildAuditSourceText([], '任意', 100)).toBe('')
+  })
+})
+
+describe('deriveSideStoryTitle', () => {
+  it('短方向原样当番外名', () => {
+    expect(deriveSideStoryTitle('老铁的工牌')).toBe('老铁的工牌')
+  })
+  it('长方向截到上限加省略号（书架与导出前缀显示得下）', () => {
+    const long = '老铁的工牌：十年前他从程野父亲的尸体上取下那块工牌，然后选择了沉默'
+    const t = deriveSideStoryTitle(long)
+    expect(t.length).toBe(SIDE_STORY_TITLE_MAX_CHARS + 1)
+    expect(t.endsWith('…')).toBe(true)
+  })
+  it('空方向有兜底名，不产出空标题', () => {
+    expect(deriveSideStoryTitle('   ')).toBe('未命名番外')
+  })
+})
+
+describe('summarizeSideStoryAudits', () => {
+  const audit = (over: Partial<SideStoryChapterAudit>): SideStoryChapterAudit =>
+    ({ chapterIndex: 1, status: 'verified', issues: [], ...over })
+  const issue = (severity: 'high' | 'medium' | 'low') =>
+    ({ severity, problem: 'p', quoteA: '番外原句甲甲甲甲', quoteB: '正文原句乙乙乙乙' })
+
+  it('数清高危/中/低与未能核验章数', () => {
+    const s = summarizeSideStoryAudits([
+      audit({ chapterIndex: 1, issues: [issue('high'), issue('low')] }),
+      audit({ chapterIndex: 2, status: 'unverified', note: '引证对不上' }),
+      audit({ chapterIndex: 3, issues: [issue('medium')] })
+    ])
+    expect(s).toEqual({ chapters: 3, verified: 2, unverified: 1, high: 1, medium: 1, low: 1 })
+  })
+
+  it('未能核验不算核验通过（两者必须分得开）', () => {
+    const s = summarizeSideStoryAudits([audit({ status: 'unverified' })])
+    expect(s.verified).toBe(0)
+    expect(s.unverified).toBe(1)
+  })
+
+  it('没有留档时全零，不炸', () => {
+    expect(summarizeSideStoryAudits()).toEqual({ chapters: 0, verified: 0, unverified: 0, high: 0, medium: 0, low: 0 })
+  })
+})
+
+describe('番外条目带校雠读数', () => {
+  const story = (audits?: SideStoryChapterAudit[]): SideStory => ({
+    id: 'side_1', kind: 'fill', title: '老铁的工牌', direction: 'd', createdAt: 'T',
+    chapters: [{ index: 1, title: 'c', content: 'x', summary: '', wordCount: 100 }],
+    ...(audits ? { consistencyAudits: audits } : {})
+  })
+
+  it('有留档时把高危条数与未核验章数写进索引（列表要能一眼看见）', () => {
+    const e = toSideStoryIndexEntry(story([
+      { chapterIndex: 1, status: 'verified', issues: [{ severity: 'high', problem: 'p', quoteA: '甲甲甲甲甲甲甲甲', quoteB: '乙乙乙乙乙乙乙乙' }] },
+      { chapterIndex: 2, status: 'unverified', issues: [] }
+    ]))
+    expect(e.highIssueCount).toBe(1)
+    expect(e.unverifiedChapters).toBe(1)
+  })
+
+  it('没跑过校雠的旧番外不写这两个字段（不把"没记录"显示成"零问题"）', () => {
+    const e = toSideStoryIndexEntry(story())
+    expect(e.highIssueCount).toBeUndefined()
+    expect(e.unverifiedChapters).toBeUndefined()
+  })
+})
+
 import { buildExportBook } from './sideStory'
 
 describe('buildExportBook', () => {

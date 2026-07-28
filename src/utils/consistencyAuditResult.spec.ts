@@ -111,3 +111,60 @@ describe('buildConsistencyAuditRecord', () => {
     expect(r.issues[0].quoteA.length).toBeLessThanOrEqual(120)
   })
 })
+
+import { parseCrossTextConsistencyAudit } from './consistencyAuditResult'
+
+describe('parseCrossTextConsistencyAudit', () => {
+  const sideText = '老莫把那页纸从档案室深处抽出来，纸角还完好。他说这东西一直藏在这里。'
+  const mainText = '老莫说那页纸早烧掉了，灰都扬进了风里。他把柜门关上，再没提过它。'
+
+  it('quoteA 出自番外、quoteB 出自正文 → 采信', () => {
+    const r = parseCrossTextConsistencyAudit({
+      issues: [{
+        severity: 'high', problem: '同一页纸先说烧了又说藏在档案室',
+        quoteA: '老莫把那页纸从档案室深处抽出来',
+        quoteB: '老莫说那页纸早烧掉了'
+      }]
+    }, sideText, mainText)
+    expect(r).not.toBeNull()
+    expect(blockingConsistencyIssues(r!)).toHaveLength(1)
+  })
+
+  it('两句都取自同一侧 → 判废（堵死"番外自己跟自己打架"的假阳性通道）', () => {
+    expect(parseCrossTextConsistencyAudit({
+      issues: [{
+        severity: 'high', problem: '两句都来自番外',
+        quoteA: '老莫把那页纸从档案室深处抽出来',
+        quoteB: '他说这东西一直藏在这里'
+      }]
+    }, sideText, mainText)).toBeNull()
+  })
+
+  it('quoteA 与 quoteB 写反了也判废（方向必须对）', () => {
+    expect(parseCrossTextConsistencyAudit({
+      issues: [{
+        severity: 'high', problem: '引证方向反了',
+        quoteA: '老莫说那页纸早烧掉了',
+        quoteB: '老莫把那页纸从档案室深处抽出来'
+      }]
+    }, sideText, mainText)).toBeNull()
+  })
+
+  it('没有矛盾时 ok=true', () => {
+    const r = parseCrossTextConsistencyAudit({ issues: [] }, sideText, mainText)
+    expect(r).toEqual({ ok: true, issues: [] })
+  })
+
+  it('parseConsistencyAudit 等价于两侧传同一份文本（原有行为一字未变）', () => {
+    const payload = {
+      issues: [{
+        severity: 'medium', problem: '同章内部矛盾',
+        quoteA: '老莫把那页纸从档案室深处抽出来',
+        quoteB: '他说这东西一直藏在这里'
+      }]
+    }
+    expect(parseConsistencyAudit(payload, sideText))
+      .toEqual(parseCrossTextConsistencyAudit(payload, sideText, sideText))
+    expect(parseConsistencyAudit(payload, sideText)).not.toBeNull()
+  })
+})
