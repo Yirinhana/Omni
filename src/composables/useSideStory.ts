@@ -7,21 +7,21 @@
 
 import { ref, type Ref } from 'vue'
 import { useAgentStream, filterThinkingContent } from './useAgentStream'
-import { currentBookLibraryId, type AutoOutlineAct } from './useAutoNovel'
+import { currentBookLibraryId, LIBRARY_INDEX_FILE, type AutoOutlineAct } from './useAutoNovel'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { countProseCharacters } from '@/utils/chapterSurfaceQuality'
 import { normalizeBeatBudget } from '@/utils/beatBudget'
 import { fixParagraphStyle } from '@/utils/paragraphStyle'
 import { buildChroniclerSystemMsg } from '@/prompts/agents/chronicler'
-import { buildConsistencyAuditUserPrompt } from '@/prompts/agents/consistencyAudit'
-import { parseConsistencyAudit, type ConsistencyAuditResult } from '@/utils/consistencyAuditResult'
+import { parseCrossTextConsistencyAudit } from '@/utils/consistencyAuditResult'
 import { type StoryCanon, createEmptyCanon } from '@/utils/storyCanon'
 import {
   coerceSideStoryCandidates, buildSideStoryConstraints, clampSideStoryChapters,
-  toSideStoryIndexEntry, upsertSideStoryEntry,
+  toSideStoryIndexEntry, upsertSideStoryEntry, buildChapterDigest, buildAuditSourceText,
+  deriveSideStoryTitle,
   type SideStoryKind, type SideStoryCandidateSet, type SideStory, type SideStoryChapter,
-  type SideStoryIndexEntry
+  type SideStoryIndexEntry, type SideStorySourceChapter, type SideStoryChapterAudit
 } from '@/utils/sideStory'
 import {
   buildSideStoryCandidateSystemPrompt, buildSideStoryCandidateUserPrompt,
@@ -29,35 +29,28 @@ import {
   buildSideStoryConsistencySystemPrompt
 } from '@/prompts/agents/sideStory'
 
-/** 单章一次校雠记录：证据仍要求原样落在正文里，只是把"正文"的搜索范围放宽到梗概+本章（见下）。 */
-export interface SideStoryChapterAudit {
-  chapterIndex: number
-  audit: ConsistencyAuditResult
-}
+export type { SideStoryChapterAudit }
 
-/** 落盘用的完整结构：在 Task 1-5 定的 SideStory 之上加校雠留档，不改动 utils/sideStory.ts。 */
+/** 落盘用的完整结构：SideStory 之上把校雠留档定为必填（新生成的番外一定跑过校雠）。 */
 export interface PersistedSideStory extends SideStory {
   consistencyAudits: SideStoryChapterAudit[]
 }
 
-interface PublishingChapter {
-  index: number
-  title: string
-  content: string
-  summary: string
-}
+type PublishingChapter = SideStorySourceChapter
 
 interface BookContext {
   canon: StoryCanon
   canonJson: string
   bookTitle: string
-  /** 喂给候选/章纲/校雠的梗概：补白=全书，if 线=分歧点之前 */
+  /** 喂给候选/章纲的梗概（有总长上限）：补白=全书，if 线=分歧点之前 */
   chapterDigest: string
+  /** 校雠对账的正文原料：补白=全书各章，if 线=分歧点之前各章。按相关性逐章裁剪后才进 prompt */
+  auditSourceChapters: PublishingChapter[]
   /** 目标章均字数：取正文各章均值，撑不起均值时退回 2500（网文常见单章体量） */
   targetWordsPerChapter: number
   /** if 线时解出的实际分歧段 id（未传参时落回 canon 最后一段） */
   effectiveDivergeId?: string
-  /** 衔接锚点：本篇第一章要承接的"上一章"（if 线=分歧点章节，补白=全书末章） */
+  /** 衔接锚点：仅 if 线用（它本来就要接分歧点）。补白不接续正文结尾，见 writeSideStory 注释 */
   anchorChapter: PublishingChapter | null
 }
 
@@ -66,8 +59,6 @@ interface OutlineChapterDraft {
   summary: string
   beats: Array<{ emotion: string; function: string; estWords: number }>
 }
-
-const SIDE_STORY_CANDIDATE_TITLE_MAX = 24
 
 /**
  * 番外文件落盘路径的唯一权威构造——写入（writeSideStory）与读取（loadSideStory）
@@ -78,11 +69,6 @@ function sideStoryPath(bookId: string, id: string): string {
 }
 function sideStoryIndexPath(bookId: string): string {
   return `books/${bookId}/sidestories/index.json`
-}
-
-function chapterBrief(c: PublishingChapter): string {
-  const summary = c.summary.trim() || c.content.replace(/\s+/g, '').slice(0, 60)
-  return `第${c.index}章 ${c.title}：${summary}`
 }
 
 /**
@@ -150,17 +136,24 @@ async function loadBookContext(bookId: string, kind: SideStoryKind, divergeSegme
     cutoff = resolveDivergeChapterCutoff(canon, acts, effectiveDivergeId, totalChapters)
   }
   const contextChapters = kind === 'ifline' ? chapters.filter(c => c.index <= cutoff) : chapters
-  const chapterDigest = contextChapters.map(chapterBrief).join('\n')
+  // 梗概只用于候选/章纲两次一次性调用，且带总长上限——百万字长篇的 800 章梗概不加限会撑爆上下文
+  const chapterDigest = buildChapterDigest(contextChapters)
 
   const wordCounts = chapters.map(c => countProseCharacters(c.content)).filter(n => n > 0)
   const targetWordsPerChapter = wordCounts.length
     ? Math.round(wordCounts.reduce((a, b) => a + b, 0) / wordCounts.length)
     : 2500
 
-  const anchorIndex = kind === 'ifline' ? cutoff : totalChapters
-  const anchorChapter = chapters.find(c => c.index === anchorIndex) || chapters[chapters.length - 1] || null
+  // 补白不需要锚点：它写的是正文没写的（前传/配角视角/多年后），拿末章结尾当"上一章"
+  // 会把史官推着从大结局往下续写，与"补正文没写的"直接相左。
+  const anchorChapter = kind === 'ifline'
+    ? (chapters.find(c => c.index === cutoff) || chapters[chapters.length - 1] || null)
+    : null
 
-  return { canon, canonJson: JSON.stringify(canon), bookTitle, chapterDigest, targetWordsPerChapter, effectiveDivergeId, anchorChapter }
+  return {
+    canon, canonJson: JSON.stringify(canon), bookTitle, chapterDigest,
+    auditSourceChapters: contextChapters, targetWordsPerChapter, effectiveDivergeId, anchorChapter
+  }
 }
 
 function parseOutlineChapters(raw: unknown): OutlineChapterDraft[] | null {
@@ -200,22 +193,62 @@ function extractChapterTail(content: string): { body: string; summary: string } 
   return { body, summary }
 }
 
-/** direction 目前身兼"候选名/自写方向"两种来源，没有独立 title 参数——超长时截断成可读的番外名。 */
-function deriveTitle(direction: string): string {
-  const trimmed = direction.trim() || '未命名番外'
-  return trimmed.length > SIDE_STORY_CANDIDATE_TITLE_MAX
-    ? `${trimmed.slice(0, SIDE_STORY_CANDIDATE_TITLE_MAX)}…`
-    : trimmed
+/**
+ * 把番外挂到藏本索引里母书条目的 sideStories[] 上。
+ *
+ * 番外目录自己的 index.json 只是番外面板的门牌，书架读的是 library_index.json——
+ * 不写这一步，「书架上母书下挂一层」就永远不成立（useAutoNovel.archiveToLibrary 里那段
+ * "重复归档时保留 sideStories" 也会一直是死代码）。
+ *
+ * 找不到母书条目（书还没归档过）时静默跳过：番外文件已经写好了，不能因为索引没登记就报错，
+ * 更不能在这里凭空造一条母书条目——母书快照该由 archiveToLibrary 写，这里只补挂字段。
+ */
+async function attachToLibraryIndex(bookId: string, entry: SideStoryIndexEntry): Promise<void> {
+  try {
+    const raw = await readSharedFile(LIBRARY_INDEX_FILE)
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return
+    const at = parsed.findIndex((x: any) => x?.id === bookId)
+    if (at < 0) return
+    const existing = Array.isArray(parsed[at]?.sideStories) ? parsed[at].sideStories : []
+    parsed[at] = { ...parsed[at], sideStories: upsertSideStoryEntry(existing, entry) }
+    await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(parsed, null, 2))
+  } catch (error) {
+    // 索引缺失/损坏/写盘失败都不能影响已经落盘的番外正文
+    console.warn('[useSideStory] 藏本索引挂载番外失败', error)
+  }
+}
+
+/**
+ * 生成态是**模块级**的，不是每个组件实例一份。
+ *
+ * 面板每次挂载都会 useSideStory() 一次，实例级 generating 会让"生成中切走再回来"看起来空闲，
+ * 于是能再点一次生成——两次跑批都对 index.json 做读-改-写，后写覆盖先写，先写那篇就成了
+ * 永久不可见的孤儿文件（list_shared_dirs 只列目录，扫不出来）。
+ * 这几个 ref 提到模块级后，重新挂载能如实反映"正在生成中"，守卫也拦得住并发。
+ */
+const generating = ref(false)
+const progress = ref('')
+const candidates: Ref<SideStoryCandidateSet | null> = ref(null)
+const story: Ref<PersistedSideStory | null> = ref(null)
+
+const BUSY_MESSAGE = '已有一篇番外正在生成，请等它跑完再来'
+
+/** 流实例同样只要一份（同一时刻只允许一次生成）。惰性创建：模块加载时 pinia 还没就绪。 */
+let sharedStream: ReturnType<typeof useAgentStream> | null = null
+function getStream(): ReturnType<typeof useAgentStream> {
+  if (!sharedStream) sharedStream = useAgentStream()
+  return sharedStream
 }
 
 export function useSideStory() {
-  const candidates: Ref<SideStoryCandidateSet | null> = ref(null)
-  const generating = ref(false)
-  const progress = ref('')
-  const story: Ref<PersistedSideStory | null> = ref(null)
-  const stream = useAgentStream()
+  const stream = getStream()
 
   async function proposeCandidates(kind: SideStoryKind, divergeSegmentId?: string): Promise<SideStoryCandidateSet | null> {
+    if (generating.value) {
+      progress.value = BUSY_MESSAGE
+      return null
+    }
     generating.value = true
     candidates.value = null
     progress.value = '出候选中'
@@ -266,7 +299,20 @@ export function useSideStory() {
     }
   }
 
-  async function writeSideStory(kind: SideStoryKind, direction: string, divergeSegmentId?: string): Promise<PersistedSideStory | null> {
+  /**
+   * @param title 番外名。选候选时传候选自己的 name——不传就只能从 direction 截，
+   *              而 direction 是「名：premise（hook）」的长描述，书架和导出前缀会变成一长串。
+   */
+  async function writeSideStory(
+    kind: SideStoryKind,
+    direction: string,
+    opts: { title?: string; divergeSegmentId?: string } = {}
+  ): Promise<PersistedSideStory | null> {
+    if (generating.value) {
+      progress.value = BUSY_MESSAGE
+      return null
+    }
+    const divergeSegmentId = opts.divergeSegmentId
     generating.value = true
     story.value = null
     try {
@@ -321,8 +367,9 @@ export function useSideStory() {
       const total = outlineChapters.length
       const chapters: SideStoryChapter[] = []
       const consistencyAudits: SideStoryChapterAudit[] = []
+      // if 线要从分歧点接着走，所以给它锚点；补白不给（ctx.anchorChapter 对补白恒为 null）
       let lastContent = ctx.anchorChapter?.content || ''
-      let lastLabel = kind === 'ifline' ? '正文分歧点章节结尾' : '正文末章结尾'
+      let lastLabel = '正文分歧点章节结尾'
 
       for (let i = 0; i < total; i++) {
         const chapterIndex = i + 1
@@ -335,7 +382,7 @@ export function useSideStory() {
           .join('\n')
         const prevBlock = lastContent
           ? `【上一章结尾原文（来自${lastLabel}）】\n${lastContent.slice(-200)}`
-          : '【本篇第一章，无前情原文可衔接，请自然起笔】'
+          : '【本篇第一章，不接续正文结尾，请按本章梗概自然起笔】'
         const userMsg = [
           `【本篇方向】${direction}`,
           constraintsBlock,
@@ -375,12 +422,22 @@ export function useSideStory() {
         progress.value = `第 ${chapterIndex}/${total} 章校雠中`
         try {
           stream.reset()
-          const contextLabel = kind === 'fill' ? '全书正文梗概' : '分歧点之前的正文梗概'
+          const contextLabel = kind === 'fill' ? '已完本正文原文' : '分歧点之前的正文原文'
+          // 喂原文而不是一行梗概：「老莫说纸烧了 / 后文说藏在档案室」这类矛盾根本不在
+          // 一行摘要的可引证范围内，只给摘要的校雠闸是有形无力的。全书塞不下，就按相关性
+          // 挑出与本章最相关的若干章原文（buildAuditSourceText），逐章各挑各的——
+          // 顺带也就不会每章重发同一份巨量文本。
+          const auditSource = buildAuditSourceText(
+            ctx.auditSourceChapters,
+            `${direction}\n${outlineChapter.summary}\n${body}`
+          )
           // 正文管线的 buildConsistencyAuditSystemPrompt 明写"只审本章内部"，直接复用会让
-          // 跨文本对账变成哑闸（数据喂了，system prompt 却让模型对它视而不见）——
-          // 番外这里必须用专门写好"这次审的是跨文本"的 buildSideStoryConsistencySystemPrompt，
-          // user 侧仍沿用 buildConsistencyAuditUserPrompt 的"【待审正文】"格式来带番外正文。
-          const auditUserPrompt = `【${contextLabel}（quoteB 必须逐字引自这段梗概，不许转述或编造）】\n${ctx.chapterDigest}\n\n${buildConsistencyAuditUserPrompt(body)}`
+          // 跨文本对账变成哑闸（数据喂了，system prompt 却让模型对它视而不见）。
+          const auditUserPrompt = [
+            `【${contextLabel}（quoteB 必须逐字引自这里，不许转述或编造）】\n${auditSource}`,
+            `【待审番外正文（quoteA 必须逐字引自这里）】\n${body}`,
+            '请输出一致性审计 JSON。'
+          ].join('\n\n')
           const auditResult = await stream.invokeStream('Auditor_Prime', {
             system: buildSideStoryConsistencySystemPrompt(kind),
             messages: [{ role: 'user', content: auditUserPrompt }],
@@ -388,14 +445,19 @@ export function useSideStory() {
           }, 120_000)
           if (!auditResult.success) throw new Error(auditResult.error || '一致性审计调用失败')
           const raw = extractJsonFromText(filterThinkingContent(auditResult.content))
-          // 骨架证据校验（parseConsistencyAudit）原本只认"引证落在被审文本里"，这里被审对象
-          // 变成了两份文本（番外正文 + 提供的正文梗概）——放宽的只是"去哪两份文本里找这句话"，
-          // 不是放宽"允许编造"：quoteA/quoteB 仍必须逐字命中合并文本里的某一段，找不到照样判废。
-          const parsed = parseConsistencyAudit(raw, `${ctx.chapterDigest}\n${body}`)
-          consistencyAudits.push({ chapterIndex, audit: parsed || { ok: true, issues: [], degraded: true } })
-        } catch {
-          // 校雠官自身失败按既有惯例降级跳过（红标，不影响已写好的番外正文）
-          consistencyAudits.push({ chapterIndex, audit: { ok: true, issues: [], degraded: true } })
+          // 两句引证分居两侧分开校验：合成一份文本校验会开出假阳性通道（两句都取自番外
+          // 自己也能过），而喂出去的是哪一份、校验就拿哪一份，不能校验一份发送另一份。
+          const parsed = parseCrossTextConsistencyAudit(raw, body, auditSource)
+          consistencyAudits.push(parsed
+            ? { chapterIndex, status: 'verified', issues: parsed.issues }
+            // 结构坏或引证对不上 → 这一章"未能核验"，不是"核验通过"。
+            // 把审计失败记成 ok:true 是强假阴性：抓不到与没问题被混成同一个读数。
+            : { chapterIndex, status: 'unverified', issues: [], note: '审计输出结构坏或引证对不上原文' })
+        } catch (error) {
+          consistencyAudits.push({
+            chapterIndex, status: 'unverified', issues: [],
+            note: `校雠官调用失败：${error instanceof Error ? error.message : String(error)}`
+          })
         }
       }
 
@@ -403,7 +465,8 @@ export function useSideStory() {
       const finalStory: PersistedSideStory = {
         id: `side_${Date.now()}`,
         kind,
-        title: deriveTitle(direction),
+        // 选候选时用候选自己的 name；作者自写方向时才从方向截前若干字
+        title: (opts.title || '').trim() || deriveSideStoryTitle(direction),
         direction,
         chapters,
         createdAt: new Date().toISOString(),
@@ -422,8 +485,10 @@ export function useSideStory() {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed)) indexList = parsed
       } catch { /* 索引不存在或损坏：当空列表重建，不阻断已经写好的番外文件 */ }
-      const updatedIndex = upsertSideStoryEntry(indexList, toSideStoryIndexEntry(finalStory))
+      const entry = toSideStoryIndexEntry(finalStory)
+      const updatedIndex = upsertSideStoryEntry(indexList, entry)
       await writeSharedFile(indexPath, JSON.stringify(updatedIndex, null, 2))
+      await attachToLibraryIndex(bookId, entry)
 
       story.value = finalStory
       progress.value = '已落盘'
