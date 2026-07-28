@@ -17,6 +17,8 @@ export interface ToolAvailabilityState {
   chapterCount: number
   /** 藏本书库条目数 */
   libraryCount: number
+  /** books/ 下有管线状态的书数（不是藏本条目数）——切任务据此放行 */
+  pipelineTaskCount: number
   /** 有已登记的定时任务 */
   hasSchedules: boolean
 }
@@ -44,7 +46,11 @@ const NEEDS_BOOK: readonly string[] = [
 const NEEDS_CHAPTERS: readonly string[] = ['read_chapter', 'rewrite_chapter', 'undo_chapter', 'draw_chapter']
 
 /** 藏本非空才有意义的。 */
-const NEEDS_LIBRARY: readonly string[] = ['delete_book', 'export_book', 'rename_book', 'switch_book']
+const NEEDS_LIBRARY: readonly string[] = ['delete_book', 'export_book', 'rename_book']
+
+/** 切任务要的是"有第二本书可切"，与藏本（已归档）条目数无关——
+ *  两本都在写、一本都没归档时，藏本是空的，但恰恰最需要切。 */
+const NEEDS_MULTIPLE_TASKS: readonly string[] = ['switch_book']
 
 /** 停靠相位专用的放行工具：相位不对时调了也是错。 */
 const PHASE_GATED: Record<string, readonly string[]> = {
@@ -69,6 +75,7 @@ export function selectAvailableToolNames(state: ToolAvailabilityState): string[]
   }
 
   if (state.libraryCount > 0) for (const n of NEEDS_LIBRARY) names.add(n)
+  if (state.pipelineTaskCount >= 2) for (const n of NEEDS_MULTIPLE_TASKS) names.add(n)
   if (state.hasSchedules) names.add('cancel_schedule')
 
   return [...names]

@@ -9,7 +9,7 @@ import { parseSkillPackage, formatSkillPackage } from '@/utils/skillPackage'
 import { repairUnescapedQuotesInJson } from '@/utils/jsonRepair'
 import { loadSchedules, saveSchedules, makeSchedule, type ScheduleEntry } from '@/utils/scheduler'
 import { startScheduler } from './useScheduler'
-import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull } from '@/api/ipc'
+import { readSharedFile, writeSharedFile, exportTextFile, searchWeb, fetchWebPage, readUserFile, githubEnsureRepo, kbGitSync, kbGitPull, listSharedDirs } from '@/api/ipc'
 import { useAutoNovel, classifyErrorKind, currentBookLibraryId as authoritativeBookId, openNewBook, livePipelines, focusBook, getPipeline, type LongVolume } from './useAutoNovel'
 import { buildConciergeSystemPrompt } from '@/prompts/agents/concierge'
 import { isExternalActionAllowed, preauthorizedExternalActions, parseAgentTurn, shouldAutoPackageBook, shouldAutoResolveAgentOptions, suggestToolsForCommand, parseRewriteCommand, parseRememberCommand, validateAction, escapeControlCharsInJsonStrings, type AgentAction, type AgentActionName, type AgentQuickOption, type ParsedAgentTurn } from '@/utils/agentActions'
@@ -36,6 +36,7 @@ import { seedMissingFields, finalizeSeed, mergeExplicitSeedConstraints, type See
 import { isSameSeed } from '@/utils/seedIdentity'
 import { describeNoopModeSwitch } from '@/utils/noopTool'
 import { resolvePermissionGate, isConfirmStale, type PendingConfirm } from '@/utils/toolConfirm'
+import { isArchivedSession, allowedInArchivedSession } from '@/utils/archivedSessionGate'
 import { pickPinnedPlan } from '@/utils/pinnedPlan'
 import { createWatcherRegistry } from '@/utils/watcherRegistry'
 import { buildStatusDigest, buildVolumeReport, buildCanonDigest } from '@/utils/agentDigest'
@@ -308,6 +309,16 @@ function auto() {
   return useAutoNovel()
 }
 
+/** 定时任务数与在写书数的缓存：工具门控是同步的，这两样得先异步读好。
+ *  审计 P2-3：hasSchedules 曾被写死 false，cancel_schedule 永远不进工具表。 */
+const scheduleCount = ref(0)
+const pipelineTaskCount = ref(0)
+
+async function refreshToolStateSources(): Promise<void> {
+  try { scheduleCount.value = (await loadSchedules()).length } catch { /* 读不到按 0 */ }
+  try { pipelineTaskCount.value = (await listSharedDirs('books')).length } catch { /* 同上 */ }
+}
+
 /** 工具表按当前状态门控：这个状态下调不通的工具不进 tools（省 token + 少无效调用）。 */
 function currentToolState(): ToolAvailabilityState {
   const s = auto().state.value
@@ -317,7 +328,9 @@ function currentToolState(): ToolAvailabilityState {
     phase: s.phase,
     chapterCount: s.chapters.length,
     libraryCount: libraryCache.value.length,
-    hasSchedules: false
+    // 切任务看在写的书数，不看藏本条目数——两本都在写、一本没归档时藏本是空的
+    pipelineTaskCount: pipelineTaskCount.value,
+    hasSchedules: scheduleCount.value > 0
   }
 }
 
@@ -1261,6 +1274,22 @@ async function executeAction(
   if (ctl.state.value.approvalMode === 'discuss' && !DISCUSS_MODE_ALLOWED_TOOLS.has(action.name)) {
     return { observation: `当前是只读讨论态（只聊不动手）——「${humanizeToolName(action.name, action.args)}」办不了。先用 discussion 跟公子聊透方案；要动手，请公子把权限切回逐步审批或完全访问。` }
   }
+  // ★ 审计 P1-3：归档会话执行层只读。
+  // 提示词里声称归档会话只读，但那不是闸——工具门控取的是当前聚焦管线，
+  // 于是在已归档书的会话里，"重写第 3 章"、记忆、伏笔、子代理读书都会落到
+  // **另一部正在创作的书**上。白名单制：没列进来的一律拦，以后新加的写工具默认安全。
+  const sessionMeta = chatIndex.value.find(c => c.id === activeChatId.value)
+  if (isArchivedSession({
+    sessionBookId: sessionMeta?.bookId ?? null,
+    liveBookId: currentBookLibraryId(),
+    hasLiveSeed: !!ctl.state.value.seed
+  }) && !allowedInArchivedSession(action.name)) {
+    return {
+      observation: `这是一本已收进藏本的书的会话，只能读、导出、改名或删除它——「${humanizeToolName(action.name, action.args)}」会落到当前正在写的那本书上，不能办。要对这本书动笔，先把它从藏本恢复成当前书。`,
+      gated: 'deny'
+    }
+  }
+
   // 规则级权限（后写优先）：deny 拦死；ask 先请公子示下（哨兵确认，不走 LLM 二次确认）
   //
   // ★ 审计 P1-2：确认后必须**只旁路这一次**。原来 __confirm_tool__ 再走一遍
@@ -1541,6 +1570,7 @@ async function executeAction(
       const list = await loadSchedules()
       const entry = makeSchedule(String(a.time), a.action as ScheduleEntry['action'], typeof a.note === 'string' ? a.note : undefined)
       await saveSchedules([...list, entry])
+      void refreshToolStateSources()   // 工具门控要看定时任务数，增删后立刻刷新
       return { observation: `定时任务已设：每天 ${entry.timeOfDay} ${entry.action === 'continue-writing' ? '继续写当前书' : '同步 GitHub 私库'}${entry.note ? `（${entry.note}）` : ''}。应用开着就到点自跑` }
     }
     case 'list_schedules': {
@@ -1553,6 +1583,7 @@ async function executeAction(
       const next = list.filter(s => s.id !== String(a.id))
       if (next.length === list.length) return { observation: `没有找到定时任务 ${String(a.id)}` }
       await saveSchedules(next)
+      void refreshToolStateSources()
       return { observation: `定时任务已取消（剩余 ${next.length} 个）` }
     }
     case 'kb_push':
@@ -2723,6 +2754,7 @@ async function migrateLegacyChatIfNeeded(): Promise<boolean> {
 
 async function loadChatState() {
   startPhaseWatcher()
+  void refreshToolStateSources()
   if (loaded) return
   loaded = true
   try {

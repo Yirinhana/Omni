@@ -8,10 +8,10 @@ const chars = (state?: ToolAvailabilityState) => JSON.stringify(buildToolsParam(
 const tok = (n: number) => Math.round(n / 1.5)
 
 const idle: ToolAvailabilityState = {
-  hasBook: false, canStart: true, phase: 'idle', chapterCount: 0, libraryCount: 0, hasSchedules: false
+  hasBook: false, canStart: true, phase: 'idle', chapterCount: 0, libraryCount: 0, pipelineTaskCount: 0, hasSchedules: false
 }
 const writing: ToolAvailabilityState = {
-  hasBook: true, canStart: false, phase: 'writing-chapters', chapterCount: 12, libraryCount: 4, hasSchedules: false
+  hasBook: true, canStart: false, phase: 'writing-chapters', chapterCount: 12, libraryCount: 4, pipelineTaskCount: 0, hasSchedules: false
 }
 
 describe('工具表门控的实际开销', () => {

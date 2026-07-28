@@ -63,7 +63,7 @@ describe('renderConciergeToolDocs', () => {
 
 describe('系统提示词整体', () => {
   const idleTools = selectAvailableToolNames({
-    hasBook: false, canStart: true, phase: 'idle', chapterCount: 0, libraryCount: 0, hasSchedules: false
+    hasBook: false, canStart: true, phase: 'idle', chapterCount: 0, libraryCount: 0, pipelineTaskCount: 0, hasSchedules: false
   })
 
   it('闲聊态的系统提示词明显短于全量', () => {

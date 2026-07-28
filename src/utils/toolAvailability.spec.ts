@@ -14,6 +14,7 @@ const base: ToolAvailabilityState = {
   phase: 'idle',
   chapterCount: 0,
   libraryCount: 0,
+  pipelineTaskCount: 0,
   hasSchedules: false
 }
 const sel = (s: Partial<ToolAvailabilityState>) => selectAvailableToolNames({ ...base, ...s })
@@ -81,9 +82,12 @@ describe('selectAvailableToolNames', () => {
 
   it('藏本非空时这些工具回来', () => {
     const names = sel({ libraryCount: 3 })
-    for (const must of ['delete_book', 'export_book', 'rename_book', 'switch_book']) {
+    for (const must of ['delete_book', 'export_book', 'rename_book']) {
       expect(names).toContain(must)
     }
+    // switch_book 已移出藏本门控（审计 P2-3）：它要的是"有第二本书可切"，
+    // 与"归档过几本"无关——见下面「工具门控的状态源」那组测试
+    expect(names).not.toContain('switch_book')
   })
 
   it('没有定时任务时不给取消定时', () => {
@@ -96,3 +100,21 @@ describe('selectAvailableToolNames', () => {
     expect(new Set(names).size).toBe(names.length)
   })
 })
+
+describe('工具门控的状态源（审计 P2-3）', () => {
+  it('★ 切任务看的是在写的书数，不是藏本条目数', () => {
+    // 两本都在写、一本都没归档时藏本是空的，但恰恰最需要切
+    expect(sel({ libraryCount: 0, pipelineTaskCount: 2 })).toContain('switch_book')
+    expect(sel({ libraryCount: 5, pipelineTaskCount: 1 })).not.toContain('switch_book')
+  })
+
+  it('只有一本书时不给切任务（切了也没处切）', () => {
+    expect(sel({ pipelineTaskCount: 1 })).not.toContain('switch_book')
+  })
+
+  it('★ 有定时任务就该能取消（hasSchedules 曾被写死 false，工具永远不出现）', () => {
+    expect(sel({ hasSchedules: true })).toContain('cancel_schedule')
+    expect(sel({ hasSchedules: false })).not.toContain('cancel_schedule')
+  })
+})
+
