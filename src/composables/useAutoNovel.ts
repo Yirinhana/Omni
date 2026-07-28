@@ -9,6 +9,7 @@
 import { ref, computed, readonly } from 'vue'
 import { installBookFileMapping, setCurrentBookId, getCurrentBookId, migrateFlatStateToBook, resolveBookFileFor } from '@/utils/bookPaths'
 import { createConcurrencyGate, MAX_CONCURRENT_WRITERS, type ConcurrencyToken } from '@/utils/pipelineConcurrency'
+import { withSharedFileLock } from '@/utils/sharedFileLock'
 import { pickResumeBook, type ResumeCandidate } from '@/utils/resumeBook'
 
 // G8 期1：按书分文件（books/<bookId>/ 承载管线私有状态；全局资产不动）
@@ -783,6 +784,14 @@ async function archiveToLibrary(reason: string, completed = state.value.phase ==
   const file = `library_${id}.json`
   try {
     await writeSharedFile(file, JSON.stringify(payload, null, 2))
+    const totalWords = state.value.chapters.reduce((s, c) => s + (c.wordCount || 0), 0)
+    // 进锁前取好：闭包里 TS 认不出外层已经做过的 null 窄化
+    const bookTitle = state.value.outline.title
+    const chapterCount = state.value.chapters.length
+    // ★ 审计 P1-4：藏本索引是**跨书共享**文件，读—改—写中间隔着 await。
+    // 两本书同时归档，后写的会把先写的吞掉。按**文件**串行——按书串行挡不住
+    // "两本书同时写同一个文件"，而那正是出事的场景。
+    const archived = await withSharedFileLock(LIBRARY_INDEX_FILE, async () => {
     let index: any[] = []
     try {
       const raw = await readSharedFile(LIBRARY_INDEX_FILE)
@@ -791,13 +800,12 @@ async function archiveToLibrary(reason: string, completed = state.value.phase ==
         if (Array.isArray(parsed)) index = parsed
       }
     } catch { /* 首次没有索引文件 */ }
-    const totalWords = state.value.chapters.reduce((s, c) => s + (c.wordCount || 0), 0)
     const previous = index.find((x: any) => x?.id === id)
     const entry = {
       id,
       file,
-      title: state.value.outline.title,
-      chapterCount: state.value.chapters.length,
+      title: bookTitle,
+      chapterCount,
       totalWords,
       completed,
       archivedAt: new Date().toISOString(),
@@ -811,7 +819,9 @@ async function archiveToLibrary(reason: string, completed = state.value.phase ==
     if (at >= 0) index[at] = entry
     else index.push(entry)
     await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(index, null, 2))
-    pushLog(`已归档进藏本书库（${reason}）：《${entry.title}》${entry.chapterCount} 章`)
+      return { title: entry.title, chapterCount: entry.chapterCount }
+    })
+    pushLog(`已归档进藏本书库（${reason}）：《${archived.title}》${archived.chapterCount} 章`)
     return true
   } catch (e) {
     console.error('[useAutoNovel] archive to library failed', e)
@@ -1868,6 +1878,9 @@ async function syncCanonForeshadowLedger(canon: StoryCanon): Promise<void> {
   if (!Array.isArray(canon.foreshadowPlan)) return
   const bookId = currentBookLibraryId()
   if (!bookId) throw new Error('伏笔计划无法入账：当前书缺少 bookId')
+  // ★ 审计 P1-4：伏笔台账按 bookId 分键，但**文件是跨书共享的**——
+  // 两本书同时同步伏笔，后写的会把先写的那本的键一起写没。
+  const scheduled = await withSharedFileLock(FORESHADOW_FILE, async () => {
   let store: ForeshadowStore = {}
   try {
     const raw = await readSharedFile(FORESHADOW_FILE)
@@ -1889,10 +1902,11 @@ async function syncCanonForeshadowLedger(canon: StoryCanon): Promise<void> {
   const previous = current || []
   const safePlans = safeForeshadowPlansForWriting(canon)
   const next = syncForeshadowPlan(previous, safePlans)
-  if (next === previous) return
+  if (next === previous) return null
   await writeSharedFile(FORESHADOW_FILE, JSON.stringify({ ...store, [bookId]: next }, null, 2))
-  const scheduled = next.filter(entry => entry.source === 'canon-plan' && entry.status === 'open').length
-  pushLog(`canon 伏笔计划已同步入账：${scheduled} 条待埋/待收`)
+    return next.filter(entry => entry.source === 'canon-plan' && entry.status === 'open').length
+  })
+  if (scheduled !== null) pushLog(`canon 伏笔计划已同步入账：${scheduled} 条待埋/待收`)
 }
 
 async function finalizeCanonPlanningArtifacts(canon: StoryCanon): Promise<void> {
@@ -1957,7 +1971,9 @@ async function generateSkillReport(): Promise<SkillReport> {
     const nextEntry = toSkillReportIndexEntry(report, reportFile)
     const nextIndex = upsertSkillReportIndex(history, nextEntry)
     try {
-      await writeSharedFile(SKILL_REPORT_INDEX_FILE, JSON.stringify(nextIndex, null, 2))
+      // ★ 审计 P1-4：趋势索引同样跨书共享
+      await withSharedFileLock(SKILL_REPORT_INDEX_FILE, () =>
+        writeSharedFile(SKILL_REPORT_INDEX_FILE, JSON.stringify(nextIndex, null, 2)))
     } catch (error) {
       pushLog(`技能报告已生成，但趋势索引写入失败：${error instanceof Error ? error.message : String(error)}`)
     }

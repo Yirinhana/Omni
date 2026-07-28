@@ -8,6 +8,7 @@
 import { ref, type Ref } from 'vue'
 import { useAgentStream, filterThinkingContent } from './useAgentStream'
 import { currentBookLibraryId, LIBRARY_INDEX_FILE, type AutoOutlineAct } from './useAutoNovel'
+import { withSharedFileLock } from '@/utils/sharedFileLock'
 import { readSharedFile, writeSharedFile } from '@/api/ipc'
 import { extractJsonFromText } from '@/utils/sceneAuditParser'
 import { countProseCharacters } from '@/utils/chapterSurfaceQuality'
@@ -205,14 +206,18 @@ function extractChapterTail(content: string): { body: string; summary: string } 
  */
 async function attachToLibraryIndex(bookId: string, entry: SideStoryIndexEntry): Promise<void> {
   try {
-    const raw = await readSharedFile(LIBRARY_INDEX_FILE)
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return
-    const at = parsed.findIndex((x: any) => x?.id === bookId)
-    if (at < 0) return
-    const existing = Array.isArray(parsed[at]?.sideStories) ? parsed[at].sideStories : []
-    parsed[at] = { ...parsed[at], sideStories: upsertSideStoryEntry(existing, entry) }
-    await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(parsed, null, 2))
+    // ★ 审计 P1-4：藏本索引跨书共享，读—改—写要按文件串行——
+    // 番外落盘与另一本书归档可能同时发生，谁后写谁把对方吞了。
+    await withSharedFileLock(LIBRARY_INDEX_FILE, async () => {
+      const raw = await readSharedFile(LIBRARY_INDEX_FILE)
+      const parsed = JSON.parse(raw)
+      if (!Array.isArray(parsed)) return
+      const at = parsed.findIndex((x: any) => x?.id === bookId)
+      if (at < 0) return
+      const existing = Array.isArray(parsed[at]?.sideStories) ? parsed[at].sideStories : []
+      parsed[at] = { ...parsed[at], sideStories: upsertSideStoryEntry(existing, entry) }
+      await writeSharedFile(LIBRARY_INDEX_FILE, JSON.stringify(parsed, null, 2))
+    })
   } catch (error) {
     // 索引缺失/损坏/写盘失败都不能影响已经落盘的番外正文
     console.warn('[useSideStory] 藏本索引挂载番外失败', error)
@@ -479,15 +484,18 @@ export function useSideStory() {
 
       // list_shared_dirs 只列目录不列文件，没法直接扫 sidestories/ 下有哪些番外——
       // 用索引文件当门牌（与 library_index.json 同一套思路），loadSideStories 读它就够。
-      let indexList: SideStoryIndexEntry[] = []
-      try {
-        const raw = await readSharedFile(indexPath)
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) indexList = parsed
-      } catch { /* 索引不存在或损坏：当空列表重建，不阻断已经写好的番外文件 */ }
       const entry = toSideStoryIndexEntry(finalStory)
-      const updatedIndex = upsertSideStoryEntry(indexList, entry)
-      await writeSharedFile(indexPath, JSON.stringify(updatedIndex, null, 2))
+      // 读—改—写按文件串行：并发生成两篇番外时后写的会把先写的门牌吞掉，
+      // 而 list_shared_dirs 列不出文件，被吞掉的那篇就成了永久不可见的孤儿。
+      await withSharedFileLock(indexPath, async () => {
+        let indexList: SideStoryIndexEntry[] = []
+        try {
+          const raw = await readSharedFile(indexPath)
+          const parsed = JSON.parse(raw)
+          if (Array.isArray(parsed)) indexList = parsed
+        } catch { /* 索引不存在或损坏：当空列表重建，不阻断已经写好的番外文件 */ }
+        await writeSharedFile(indexPath, JSON.stringify(upsertSideStoryEntry(indexList, entry), null, 2))
+      })
       await attachToLibraryIndex(bookId, entry)
 
       story.value = finalStory
