@@ -4,6 +4,8 @@
 // 两种形态（补白 / if 线）共用一条生成链，差别只在候选 prompt 与约束块。
 // 这个文件只放不碰 IPC 的部分，方便单测。
 
+import type { ExportBook, ExportChapter } from './platformExport'
+
 export type SideStoryKind = 'fill' | 'ifline'
 
 export interface SideStoryCandidate {
@@ -149,4 +151,31 @@ export function upsertSideStoryEntry(
   const next = [...list]
   next[at] = entry
   return next
+}
+
+/** 导出范围：正文 / 番外 / 正文＋番外 */
+export type SideStoryExportScope = 'main' | 'side' | 'both'
+
+/**
+ * 拼装导出用的书。
+ *
+ * platformExport.ts 只管格式化（各平台的章标题约定），拼装归这里——
+ * 它已经吃 { title, chapters }，所以"导出范围"在这一层决定就够了，不必去改它。
+ *
+ * 番外章标题带「番外·<番外名>」前缀：发到平台上接着更新时，读者一眼看得出这是番外。
+ */
+export function buildExportBook(
+  main: { title: string; chapters: readonly ExportChapter[] },
+  sides: readonly SideStory[],
+  scope: SideStoryExportScope
+): ExportBook {
+  const sideChapters: ExportChapter[] = sides.flatMap(story =>
+    story.chapters.map(c => ({ title: `番外·${story.title} ${c.title}`, content: c.content }))
+  )
+  const chapters =
+    scope === 'main' ? [...main.chapters]
+      : scope === 'side' ? sideChapters
+        : [...main.chapters, ...sideChapters]
+  // 书名始终用母书名：番外是同一本书的更新，不是新书
+  return { title: main.title, chapters }
 }

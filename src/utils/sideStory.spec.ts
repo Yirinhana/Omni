@@ -157,3 +157,58 @@ describe('番外条目', () => {
     expect(original).toHaveLength(0)
   })
 })
+
+import { buildExportBook } from './sideStory'
+
+describe('buildExportBook', () => {
+  const main = {
+    title: '齿轮少年',
+    chapters: [
+      { title: '拾荒少年', content: '正文第一章' },
+      { title: '齿轮', content: '正文第二章' }
+    ]
+  }
+  const side: SideStory = {
+    id: 'side_1', kind: 'fill', title: '老铁的工牌', direction: 'd',
+    createdAt: '2026-07-28T00:00:00.000Z',
+    chapters: [
+      { index: 1, title: '工牌', content: '番外第一章', summary: '', wordCount: 10 },
+      { index: 2, title: '沉默', content: '番外第二章', summary: '', wordCount: 10 }
+    ]
+  }
+
+  it('只导正文', () => {
+    const b = buildExportBook(main, [side], 'main')
+    expect(b.chapters.map(c => c.title)).toEqual(['拾荒少年', '齿轮'])
+  })
+
+  it('只导番外，章标题带「番外·<番外名>」前缀', () => {
+    const b = buildExportBook(main, [side], 'side')
+    expect(b.chapters.map(c => c.title)).toEqual(['番外·老铁的工牌 工牌', '番外·老铁的工牌 沉默'])
+  })
+
+  it('正文＋番外：番外接在正文之后，章序不乱', () => {
+    const b = buildExportBook(main, [side], 'both')
+    expect(b.chapters.map(c => c.content)).toEqual(['正文第一章', '正文第二章', '番外第一章', '番外第二章'])
+  })
+
+  it('多个番外按给定顺序依次追加', () => {
+    const second: SideStory = {
+      ...side, id: 'side_2', title: '锈姬的三年', kind: 'ifline',
+      chapters: [{ index: 1, title: '熔炉', content: '第二篇番外', summary: '', wordCount: 10 }]
+    }
+    const b = buildExportBook(main, [side, second], 'both')
+    expect(b.chapters).toHaveLength(5)
+    expect(b.chapters[4].title).toBe('番外·锈姬的三年 熔炉')
+  })
+
+  it('书名始终用母书名（番外是同一本书的更新，不是新书）', () => {
+    expect(buildExportBook(main, [side], 'side').title).toBe('齿轮少年')
+  })
+
+  it('没有番外时 side 范围返回空章列表，不炸也不冒充正文', () => {
+    const b = buildExportBook(main, [], 'side')
+    expect(b.chapters).toEqual([])
+    expect(b.title).toBe('齿轮少年')
+  })
+})
